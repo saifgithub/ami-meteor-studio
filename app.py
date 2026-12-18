@@ -450,7 +450,7 @@ def export_mask(req: MaskReq):
 # ---------------------------------------------------------------- batch
 class BatchReq(BaseModel):
     folder: str
-    pattern: str = ""   # empty = auto: largest group of frames with the same processing suffix
+    pattern: str = ""   # empty = every image file in the folder
     use_cache: bool = True
     force: bool = False  # rescan every frame, even those already scanned with the same settings
     reference: str = "median"   # median (of these frames) | master (a file)
@@ -462,38 +462,31 @@ class BatchReq(BaseModel):
 
 
 def _frame_set(folder: Path, pattern: str) -> list[Path]:
-    """Frames to use (any of formats.IMAGE_EXTS). With no pattern: skip stacks, group files by
-    extension and processing suffix (10X09078_c_d_r -> c_d_r) and take the largest group, so
-    calibrated and uncalibrated copies of the same frame are not mixed.  Then keep the files
-    whose first image has the most common geometry."""
-    if pattern:
-        files = [f for f in sorted(folder.glob(pattern)) if f.is_file()]
-    else:
-        files = [f for f in sorted(folder.iterdir()) if f.is_file() and f.suffix.lower() in IMAGE_EXTS]
-    files = [f for f in files if not f.name.startswith(".") and not f.name.endswith("_meteors.xisf")
+    """The frames the user asked for, taken at face value: every image file in the folder
+    (formats.IMAGE_EXTS), or the files matching `pattern`. No guessing from file names.
+    All frames must have the same size; if they don't, say so rather than drop files."""
+    cand = sorted(folder.glob(pattern)) if pattern else sorted(folder.iterdir())
+    files = [f for f in cand if f.is_file() and not f.name.startswith(".")
              and f.suffix.lower() in IMAGE_EXTS]
-    if not pattern:
-        files = [f for f in files if not re.search(r"integration|master|stack|drizzle", f.stem, re.I)]
-        groups: dict[tuple, list[Path]] = {}
-        for f in files:
-            groups.setdefault((f.suffix.lower(), f.stem.split("_", 1)[1] if "_" in f.stem else ""), []).append(f)
-        if groups:
-            # prefer the most-processed copy (c_d_r over d_r) if it is nearly as big
-            big = max(len(g) for g in groups.values())
-            files = max((g for g in groups.values() if len(g) >= 0.8 * big),
-                        key=lambda g: (len(g[0].stem.split("_", 1)[-1]), len(g)))
     geo: dict[Path, tuple] = {}
+    bad: list[str] = []
     for f in files:
         try:
             im = open_image(f).images[0]
             geo[f] = (im.width, im.height, im.channels)
-        except Exception:
-            continue
-    if not geo:
-        return []
-    vals = list(geo.values())
-    common = max(set(vals), key=vals.count)
-    return [f for f, g in geo.items() if g == common]
+        except Exception as e:
+            bad.append(f"{f.name} ({e})")
+    if bad:
+        raise ValueError(f"Can't read {len(bad)} file(s): " + "; ".join(bad[:5]))
+    sizes: dict[tuple, list[str]] = {}
+    for f, g in geo.items():
+        sizes.setdefault(g, []).append(f.name)
+    if len(sizes) > 1:
+        desc = "; ".join(f"{len(n)} at {g[0]}x{g[1]}x{g[2]} (e.g. {n[0]})"
+                         for g, n in sorted(sizes.items(), key=lambda kv: -len(kv[1])))
+        raise ValueError(f"The selected files are not all the same size: {desc}. "
+                         "Use the Files pattern to pick one set of registered frames.")
+    return list(geo)
 
 
 # ---- sessions (results and edits saved next to the frames)
@@ -697,7 +690,10 @@ def session_open(folder: str, pattern: str = "", only_existing: bool = False):
         raise HTTPException(409, "A batch is running")
     sess = get_session(f)
     pattern = pattern or sess.data.get("setup", {}).get("pattern", "")
-    files = _frame_set(f, pattern)
+    try:
+        files = _frame_set(f, pattern)
+    except ValueError as e:
+        raise HTTPException(400, str(e))
     ref_loaded = False
     if len(files) >= 1:
         ref_loaded = _load_reference(f, files, sess)

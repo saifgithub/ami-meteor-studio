@@ -185,7 +185,7 @@ kbd{font-family:var(--mono);font-size:10px;border:1px solid var(--line);border-r
         <div class="row" id="flipRow" style="display:none" title="Flip the frames vertically before comparing (FITS and TIFF only)"><label>Flip frames</label><input type="checkbox" id="batchFlip"></div>
         <div id="orient"><span id="orientTxt"></span> <button id="btnFlipScan" style="display:none">Flip and scan</button></div>
         <div class="row" title="Leave empty for automatic"><label>Workers</label><input type="number" id="batchWorkers" min="1" max="64" style="width:90px" placeholder="auto"><span class="hint" id="workersHint"></span></div>
-        <div class="row" title="Leave empty to pick the largest set of frames sharing a suffix such as _c_d_r"><label>Files</label><input type="text" id="batchPat" style="width:170px" placeholder="auto, or e.g. *_c_d_r.xisf"></div>
+        <div class="row" title="Leave empty to use every image file in the folder; otherwise a pattern such as *.xisf"><label>Files</label><input type="text" id="batchPat" style="width:170px" placeholder="all images, or e.g. *.fits"></div>
         <div class="row" title="Scan every frame again, even those already scanned with the same settings"><label>Rescan all</label><input type="checkbox" id="batchForce"></div>
         <div class="row"><button class="primary" id="btnBatch" style="flex:1">Scan folder</button><button id="btnRescore" title="Re-rank and re-flag the saved scan with a radiant, without scanning again">Re-score</button><button id="btnBatchOpen" title="Load the saved session of this folder without scanning">Open folder</button><button id="btnBatchStop" disabled>Cancel</button></div>
         <div class="bar"><div id="batchBar"></div></div>
