@@ -1,0 +1,84 @@
+# Unregistered and landscape subs: options
+
+Status: discussion notes, nothing built yet (2026-12-18).
+
+## The problem
+
+The app finds meteors by subtracting a reference (the master, or a median of the subs) from each sub. That only cancels stars if every sub lines up with the reference, so the subs must be registered first.
+
+Meteor shooting often uses wide lenses with a foreground (horizon, trees, buildings) in the frame. Star-based registration often fails on these subs. A real case: PixInsight failed to register a batch of Geminid subs because of the foreground. Those subs can't go through the app's normal path either: scanning them as they are turns every misaligned star into a difference, giving a flood of false candidates.
+
+### Why foreground breaks registration
+
+- **Fake stars:** lights, bright branches, roof edges and noisy dark ground get detected as stars. They don't move with the sky, so the matcher sees two inconsistent sets of points.
+- **Weak stars low down:** stars near the horizon are dimmed and blurred by haze and thick air, so usable stars bunch into the upper part of the frame.
+- **Rotation and distortion:** on a fixed tripod the sky turns around the pole during the night. With a wide lens, distortion at the edges changes as stars move across the frame, and a simple shift, rotation and scale can't follow it.
+
+### Foreground also causes false detections
+
+Even when subs *are* registered to the stars, the foreground then shifts from frame to frame and lights up the difference image along the horizon. Swaying trees, passing car lights and lit windows add more. The app has nothing for this today.
+
+## What users can do today (no app changes)
+
+1. **Single-frame detection.** Open a sub, untick **Subtract set reference** in the Meteors tab, press **Find meteor streaks**. Finds straight lines in that sub alone, so registration doesn't matter. Less sensitive: faint meteors are missed. One sub at a time, not batch.
+2. **Help PixInsight register them** (StarAlignment; exact option names vary by version):
+   - Crop the foreground away first (DynamicCrop on the batch through an ImageContainer), then register only the sky. The most reliable fix.
+   - Turn on distortion correction for wide lenses.
+   - Raise the maximum number of stars and the RANSAC tolerance; switch off triangle similarity so it uses polygon matching.
+   - Use a reference sub from the middle of the session, to keep the rotation to the first and last subs small.
+3. **Use a landscape stacker:** Sequator (Windows) or Starry Landscape Stacker (Mac) separate sky and ground. Siril is another free option to try.
+4. **Placing meteors on the final image:** exported layers are in each sub's own geometry. Without registration, putting them onto a registered master is a manual job (Photoshop, GIMP), as many landscape shooters already do.
+
+## Options for the app
+
+### A. Foreground mask (smallest, useful on its own)
+
+The user marks the foreground once per folder (draw a horizon line, or paint a region) and the app ignores everything below it when detecting.
+
+- Cuts false candidates from trees, lights and the shifting horizon on landscape subs, registered or not.
+- Stored with the session; reused by Option C if that is built.
+- Work: a drawing tool in the viewer, a mask saved in `meteor_session`, applied to the difference image before detection.
+
+### B. Compare each sub with its neighbours (cheaper alternative to registration)
+
+Instead of one reference for the whole night, compare each sub with the median of the few subs just before and after it (e.g. 3 to 5 on each side).
+
+- Neighbouring subs are taken seconds apart, so they are nearly aligned already.
+  - **Tracker:** stars barely move between neighbours, so this may work on unregistered subs with no alignment at all.
+  - **Fixed tripod:** stars drift a few pixels between neighbours, so a small shift (or a small local registration) is still needed. Much easier than full registration across the night.
+- Also copes better with clouds, dew and a changing sky than one night-long reference.
+- A meteor in a neighbour sub would show as a dark streak in the difference; the median over several neighbours mostly removes it, and negative differences are ignored anyway.
+- Exported layers stay in each sub's own geometry, so placing them on a master still needs registration somewhere (see point 4 above).
+- Work: a third Reference choice ("Neighbours") in Batch, a rolling median, optionally a per-pair shift estimate. Moderate.
+
+### C. Built-in registration with a sky mask (biggest)
+
+The app registers subs itself, using only stars in the sky region from Option A.
+
+- Steps: find stars (already done for the star mask), match them between sub and reference with triangle or polygon descriptors, fit the transform with outlier rejection (RANSAC), resample with good interpolation (Lanczos). The MIT-licensed `astroalign` library covers shift, rotation and scale.
+- **The hard part is lens distortion.** Wide lenses need a flexible warp (thin-plate splines fitted to all matched stars), otherwise the corners are off by several pixels.
+- **Accuracy matters more here than for stacking:** stars off by half a pixel leave bright and dark pairs in the difference that look like short streaks.
+- Cost: resampling hundreds of 240 MB subs adds a lot of time; it can run in parallel like the scan.
+- Benefit: exported layers would line up with the master directly, and this is exactly the data where PixInsight struggles, so it would set the app apart.
+- Work: large, plus careful testing on wide-field landscape sets.
+
+### D. Check the subs instead of fixing them
+
+Before scanning, measure each sub and warn:
+
+- **Not registered:** star offsets against the reference above about half a pixel ("these 12 subs don't look registered").
+- **Not debayered:** a fine 2x2 checker pattern in a colour-camera sub.
+- **Not calibrated:** for example a strong vignette.
+
+Catches the most common user mistakes without risking worse results than a proper tool. Shares the star-matching code with Option C. Work: small to moderate.
+
+## Suggested order
+
+1. **A (foreground mask):** small, and helps every landscape set.
+2. **D (checks):** stops people wasting a scan on unprepared subs.
+3. **B (neighbours):** try it on the failed Geminid subs. If it works well enough, C may not be needed.
+4. **C (registration):** only if B isn't enough, or if lining layers up with the master without another program becomes a priority.
+
+## Not planned: calibration and debayering
+
+Both are simpler maths than registration but need a lot of user interface: picking and matching dark, flat and bias frames, building masters, and handling Bayer patterns and DSLR raw files. Difference imaging is forgiving about calibration (hot pixels, dust shadows, vignetting and gradients largely cancel), and every user already has a stacker that does both well. Option D's checks cover the mistakes instead.
