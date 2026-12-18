@@ -10,9 +10,12 @@ Supports:
     zstd (if `zstandard` is installed), each with optional byte shuffling.
   * FITSKeyword and Property elements (scalars, strings, vectors).
 
-Writing produces an uncompressed monolithic XISF file that keeps every
-element of the original header (keywords, properties, metadata, ICC, ...)
-and rewrites only the block locations.
+Writing produces a monolithic XISF file that keeps every element of the
+original header (keywords, properties, metadata, ICC, ...) and rewrites only
+the block locations. Pixel data can be written uncompressed or with lossless
+zlib + byte shuffling (`compression="zlib+sh"`), which PixInsight reads
+natively. `XISFFile.blank()` / `XISFImage.from_array()` build a new file from
+arrays (used for FITS/TIFF sources).
 """
 from __future__ import annotations
 
@@ -134,6 +137,31 @@ class XISFImage:
             return ((d - lo) / (hi - lo)).astype(np.float32)
         return d.astype(np.float32, copy=False)
 
+    @classmethod
+    def from_array(cls, data: np.ndarray, keywords: list[FITSKeyword] | None = None,
+                   properties: dict[str, str] | None = None, id: str | None = None,
+                   image_type: str | None = None) -> "XISFImage":
+        """A new image from (C,H,W) or (H,W) data. String properties only."""
+        data = np.asarray(data)
+        if data.ndim == 2:
+            data = data[None]
+        el = ET.Element(_Q + "Image")
+        if id:
+            el.set("id", id)
+        if image_type:
+            el.set("imageType", image_type)
+        el.set("colorSpace", "RGB" if data.shape[0] == 3 else "Gray")
+        for k, v in (properties or {}).items():
+            p = ET.SubElement(el, _Q + "Property", id=k, type="String")
+            p.text = str(v)
+        img = cls(id=id, element=el, geometry=(data.shape[2], data.shape[1], data.shape[0]),
+                  sample_format=DTYPE_SAMPLES[data.dtype], color_space=el.get("colorSpace"),
+                  image_type=image_type, bounds=(0.0, 1.0) if data.dtype.kind == "f" else None)
+        img._data = data
+        img.keywords = list(keywords or [])
+        img.properties = dict(properties or {})
+        return img
+
     def keyword(self, name: str, default=None):
         for k in self.keywords:
             if k.name == name:
@@ -141,15 +169,24 @@ class XISFImage:
         return default
 
 
+BLANK_HEADER = ('<?xml version="1.0" encoding="UTF-8"?><xisf version="1.0" xmlns="http://www.pixinsight.com/xisf">'
+                '<Metadata><Property id="XISF:CreatorApplication" type="String">XISF Meteor Studio</Property>'
+                '</Metadata></xisf>')
+
+
 class XISFFile:
-    def __init__(self, path: str | Path):
-        self.path = Path(path)
-        with open(self.path, "rb") as f:
-            head = f.read(16)
-            if head[:8] != SIGNATURE:
-                raise XISFError("not a monolithic XISF 1.0 file")
-            (hlen,) = struct.unpack("<I", head[8:12])
-            self.header_xml = f.read(hlen).decode("utf-8")
+    kind = "xisf"
+
+    def __init__(self, path: str | Path | None, header_xml: str | None = None):
+        self.path = Path(path) if path is not None else None
+        if header_xml is None:
+            with open(self.path, "rb") as f:
+                head = f.read(16)
+                if head[:8] != SIGNATURE:
+                    raise XISFError("not a monolithic XISF 1.0 file")
+                (hlen,) = struct.unpack("<I", head[8:12])
+                header_xml = f.read(hlen).decode("utf-8")
+        self.header_xml = header_xml
         self.root = ET.fromstring(self.header_xml)
         if self.root.tag != _Q + "xisf":
             raise XISFError("root element is not <xisf>")
@@ -165,6 +202,13 @@ class XISFFile:
                 for p in el.findall(_Q + "Property"):
                     k, v = self._parse_property(p)
                     self.properties[k] = v
+
+    @classmethod
+    def blank(cls, images: list["XISFImage"] | None = None, path=None) -> "XISFFile":
+        """A new, empty document (no pixel data on disk); add images with from_array."""
+        doc = cls(path, BLANK_HEADER)
+        doc.images = list(images or [])
+        return doc
 
     # ------------------------------------------------------------------ read
     def image(self, key: int | str = 0) -> XISFImage:
@@ -260,8 +304,11 @@ class XISFFile:
 
     # ----------------------------------------------------------------- write
     def save(self, path: str | Path, images: list[XISFImage] | None = None,
-             extra_properties: dict[str, str] | None = None):
-        """Write an uncompressed monolithic XISF.
+             extra_properties: dict[str, str] | None = None, compression: str | None = None,
+             level: int = 6):
+        """Write a monolithic XISF.
+
+        `compression`: None (uncompressed) or "zlib+sh" / "zlib" (lossless).
 
         `images` defaults to all images. Each image's current `data`,
         `keywords` and string `properties` override its original XML.
@@ -320,8 +367,11 @@ class XISFFile:
                         p.attrib.pop(a, None)
                     p.set("location", "inline:base64")
                     p.text = base64.b64encode(raw).decode()
+            blob = data.tobytes()
+            if compression:
+                blob = _compress(blob, compression, data.dtype.itemsize, level, el)
             elements.append(el)
-            blobs.append(data.tobytes())
+            blobs.append(blob)
 
         # Placeholder locations, then fix up once header size is known.
         align = 4096
@@ -357,6 +407,23 @@ class XISFFile:
 
 def _align(n: int, a: int) -> int:
     return (n + a - 1) // a * a
+
+
+def _compress(raw: bytes, codec: str, item: int, level: int, el: ET.Element) -> bytes:
+    """Compress a pixel block and set the element's compression attribute."""
+    usize = len(raw)
+    if codec not in ("zlib", "zlib+sh"):
+        raise XISFError(f"unsupported compression for writing: {codec}")
+    if usize >= 0xFFFFFFFF:
+        raise XISFError("blocks over 4 GiB cannot be compressed without sub-blocks")
+    if codec.endswith("+sh") and item > 1:
+        n = usize // item
+        a = np.frombuffer(raw[: n * item], dtype=np.uint8).reshape(n, item).T
+        raw = a.tobytes() + raw[n * item:]
+        el.set("compression", f"zlib+sh:{usize}:{item}")
+    else:
+        el.set("compression", f"zlib:{usize}")
+    return zlib.compress(raw, level)
 
 
 def _decompress(raw: bytes, comp: str, subblocks: str | None) -> bytes:

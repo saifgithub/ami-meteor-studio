@@ -1,0 +1,302 @@
+"""Per-folder session: scan results, your decisions and settings, on disk.
+
+Layout (next to the frames, falling back to the cache when the folder is
+read-only):
+
+    <folder>/meteor_session/
+        scan.jsonl          one line per scanned frame, appended as it goes
+        session.json        set-up, your decisions, settings, export log
+        session.json.bak    previous version of session.json
+
+Rules
+  * The detector's output (scan.jsonl) and your decisions (session.json) are
+    kept apart. A frame you have edited shows your list; a rescan never
+    undoes an accept, a reject, a delete or a hand-drawn streak. New
+    detections from a rescan are added as candidates to review.
+  * A frame whose file changed (size or mtime) since it was scanned is stale.
+  * Writes are atomic (temp file + rename).
+"""
+from __future__ import annotations
+
+import hashlib
+import json
+import os
+import shutil
+import threading
+import time
+from pathlib import Path
+
+import numpy as np
+
+from reference import CACHE_DIR
+
+DIRNAME = "meteor_session"
+VERSION = 1
+
+
+def _atomic_write(path: Path, text: str, backup: bool = False):
+    tmp = path.with_name(path.name + ".tmp")
+    with open(tmp, "w", encoding="utf-8") as f:
+        f.write(text)
+        f.flush()
+        os.fsync(f.fileno())
+    if backup and path.exists():
+        shutil.copy2(path, path.with_name(path.name + ".bak"))
+    tmp.replace(path)
+
+
+def file_id(path: Path) -> dict:
+    st = path.stat()
+    return {"size": st.st_size, "mtime": int(st.st_mtime)}
+
+
+def params_key(d: dict) -> str:
+    return hashlib.sha1(json.dumps(d, sort_keys=True, default=str).encode()).hexdigest()[:12]
+
+
+def same_trail(a: dict, b: dict, offset: float = 25.0, angle: float = 6.0) -> bool:
+    """True if two streak dicts describe the same trail (same line, overlapping)."""
+    da = np.array([a["x2"] - a["x1"], a["y2"] - a["y1"]], float)
+    db = np.array([b["x2"] - b["x1"], b["y2"] - b["y1"]], float)
+    la, lb = np.linalg.norm(da), np.linalg.norm(db)
+    if la < 1 or lb < 1:
+        return False
+    ua, ub = da / la, db / lb
+    if abs(float(ua @ ub)) < np.cos(np.radians(angle)):
+        return False
+    ref, oth, u = (a, b, ua) if la >= lb else (b, a, ub)
+    n = np.array([-u[1], u[0]])
+    o = np.array([ref["x1"], ref["y1"]], float)
+    pts = np.array([[oth["x1"], oth["y1"]], [oth["x2"], oth["y2"]]], float) - o
+    if np.abs(pts @ n).max() > offset + 0.5 * max(a.get("width", 4), b.get("width", 4)):
+        return False
+    t = np.sort(pts @ u)
+    L = max(la, lb)
+    overlap = min(t[1], L) - max(t[0], 0.0)
+    return overlap > 0.3 * min(la, lb)
+
+
+class Session:
+    def __init__(self, folder: str | Path):
+        self.folder = Path(folder).expanduser().resolve()
+        self.dir, self.fallback = self._choose_dir()
+        self.lock = threading.RLock()
+        self.scan: dict[str, dict] = {}      # frame name -> latest scan record
+        self.data: dict = {"version": VERSION, "folder": str(self.folder), "created": time.time(),
+                           "setup": {}, "decisions": {}, "settings": {}, "exports": []}
+        self._load()
+
+    # ------------------------------------------------------------ storage
+    def _choose_dir(self) -> tuple[Path, bool]:
+        d = self.folder / DIRNAME
+        if d.is_dir() and os.access(d, os.W_OK):
+            return d, False
+        try:
+            d.mkdir(exist_ok=True)
+            probe = d / ".write_test"
+            probe.write_text("ok")
+            probe.unlink()
+            return d, False
+        except OSError:
+            h = hashlib.sha1(str(self.folder).encode()).hexdigest()[:16]
+            d = CACHE_DIR / "sessions" / h
+            d.mkdir(parents=True, exist_ok=True)
+            return d, True
+
+    @property
+    def scan_file(self) -> Path:
+        return self.dir / "scan.jsonl"
+
+    @property
+    def session_file(self) -> Path:
+        return self.dir / "session.json"
+
+    def _load(self):
+        if self.session_file.exists():
+            try:
+                self.data.update(json.loads(self.session_file.read_text()))
+            except Exception:
+                bak = self.session_file.with_name("session.json.bak")
+                if bak.exists():
+                    self.data.update(json.loads(bak.read_text()))
+        if self.scan_file.exists():
+            with open(self.scan_file, encoding="utf-8") as f:
+                for line in f:
+                    line = line.strip()
+                    if not line:
+                        continue
+                    try:
+                        r = json.loads(line)
+                    except json.JSONDecodeError:
+                        continue          # a line cut short by a crash
+                    if r.get("type") == "reset":
+                        self.scan = {}
+                    elif "name" in r:
+                        self.scan[r["name"]] = r
+
+    def save(self):
+        with self.lock:
+            self.data["saved"] = time.time()
+            _atomic_write(self.session_file, json.dumps(self.data, indent=1), backup=True)
+
+    def exists(self) -> bool:
+        return self.session_file.exists() or self.scan_file.exists()
+
+    # ------------------------------------------------------------ scan records
+    def add_scan(self, rec: dict):
+        """Append one frame's detector result (crash-safe: one line per frame)."""
+        with self.lock:
+            rec = {**rec, "t": time.time()}
+            with open(self.scan_file, "a", encoding="utf-8") as f:
+                f.write(json.dumps(rec) + "\n")
+                f.flush()
+                os.fsync(f.fileno())
+            self.scan[rec["name"]] = rec
+
+    def compact(self):
+        """Rewrite scan.jsonl with only the latest record per frame."""
+        with self.lock:
+            text = "".join(json.dumps(r) + "\n" for r in self.scan.values())
+            _atomic_write(self.scan_file, text)
+
+    def needs_scan(self, path: Path, key: str) -> str | None:
+        """Why this frame must be (re)scanned, or None if its result is current."""
+        r = self.scan.get(path.name)
+        if r is None:
+            return "new"
+        if r.get("status") != "done":
+            return "unfinished"
+        fid = file_id(path)
+        if (r.get("size"), r.get("mtime")) != (fid["size"], fid["mtime"]):
+            return "changed"
+        if r.get("key") != key:
+            return "settings"
+        return None
+
+    # ------------------------------------------------------------ decisions
+    def set_setup(self, **kw):
+        with self.lock:
+            self.data["setup"].update(kw)
+            self.save()
+
+    def set_decision(self, name: str, streaks: list[dict]):
+        """Your full streak list for a frame (accepts, rejects, hand-drawn, colour settings).
+        Detections missing from your list count as deleted, so a rescan won't bring them back."""
+        with self.lock:
+            d = self.data["decisions"].get(name, {})
+            d["streaks"] = streaks
+            detected = (self.scan.get(name) or {}).get("streaks", [])
+            removed = [s for s in d.get("removed", []) if not any(same_trail(s, m) for m in streaks)]
+            for s in detected:
+                if not any(same_trail(s, m) for m in streaks) and not any(same_trail(s, r) for r in removed):
+                    removed.append({k: s[k] for k in ("x1", "y1", "x2", "y2", "width") if k in s})
+            d["removed"] = removed
+            d["edited"] = time.time()
+            r = self.scan.get(name)
+            if r:
+                d["scan_t"] = r.get("t")
+            self.data["decisions"][name] = d
+            self.save()
+
+    def frame_streaks(self, name: str) -> tuple[list[dict], bool]:
+        """Streaks to show for a frame: your decisions merged with the latest scan."""
+        r = self.scan.get(name)
+        detected = (r or {}).get("streaks", [])
+        d = self.data["decisions"].get(name)
+        if not d:
+            return [dict(s) for s in detected], False
+        mine = [dict(s) for s in d.get("streaks", [])]
+        if r and d.get("scan_t") and r.get("t", 0) > d["scan_t"]:
+            # rescanned after your edits: add only detections that are new
+            removed = d.get("removed", [])
+            nid = max([s.get("id", 0) for s in mine] + [0]) + 1
+            for s in detected:
+                if any(same_trail(s, m) for m in mine) or any(same_trail(s, m) for m in removed):
+                    continue
+                mine.append({**s, "id": nid, "accepted": False, "note": "new in rescan: review"})
+                nid += 1
+        return mine, True
+
+    # ------------------------------------------------------------ settings / log
+    def set_settings(self, **kw):
+        with self.lock:
+            self.data["settings"].update(kw)
+            self.save()
+
+    def log_export(self, entry: dict):
+        with self.lock:
+            self.data["exports"].append({**entry, "t": time.time()})
+            self.save()
+
+    # ------------------------------------------------------------ views
+    def frames(self, current: list[Path] | None = None) -> list[dict]:
+        """Batch-list entries: one per scanned frame (or per file in `current`)."""
+        names = [p.name for p in current] if current is not None else list(self.scan)
+        out = []
+        for name in names:
+            r = self.scan.get(name, {})
+            path = Path(r.get("path") or self.folder / name)
+            streaks, edited = self.frame_streaks(name)
+            stale = False
+            try:
+                fid = file_id(path)
+                stale = bool(r) and (r.get("size"), r.get("mtime")) != (fid["size"], fid["mtime"])
+            except OSError:
+                stale = True
+            acc = sum(1 for s in streaks if s.get("accepted"))
+            out.append({"path": str(path), "name": name, "status": r.get("status", "pending"),
+                        "seconds": r.get("seconds"), "streaks": streaks, "edited": edited,
+                        "stale": stale, "accepted": acc, "candidates": len(streaks) - acc,
+                        "flags": r.get("flags", {}), "time": r.get("time"),
+                        "match": r.get("match"), "error": r.get("error")})
+        return out
+
+    def clear(self) -> str:
+        """Move the session aside (kept as a backup) and start empty."""
+        with self.lock:
+            stamp = time.strftime("%Y%m%d-%H%M%S")
+            bak = self.dir.with_name(self.dir.name + f".bak-{stamp}")
+            if self.exists():
+                shutil.move(str(self.dir), str(bak))
+            self.dir.mkdir(parents=True, exist_ok=True)
+            self.scan = {}
+            self.data = {"version": VERSION, "folder": str(self.folder), "created": time.time(),
+                         "setup": {}, "decisions": {}, "settings": {}, "exports": []}
+            return str(bak)
+
+    def summary(self) -> dict:
+        return {"dir": str(self.dir), "fallback": self.fallback, "folder": str(self.folder),
+                "frames": len(self.scan), "edited": len(self.data["decisions"]),
+                "setup": self.data.get("setup", {}), "settings": self.data.get("settings", {}),
+                "exports": self.data.get("exports", [])[-20:], "saved": self.data.get("saved")}
+
+
+def rebuild_from_exports(session: Session, export_dir: Path) -> int:
+    """Recreate decisions from exported meteor layers (Meteor:Streaks / .meteors.json)."""
+    from xisf import open_xisf
+    n = 0
+    for f in sorted(export_dir.rglob("*_meteor.*")):
+        streaks = None
+        if f.suffix.lower() == ".xisf":
+            try:
+                props = open_xisf(f).images[0].properties
+                streaks = json.loads(props.get("Meteor:Streaks", "null"))
+            except Exception:
+                continue
+        elif f.name.endswith(".meteors.json"):
+            try:
+                streaks = json.loads(f.read_text()).get("streaks")
+            except Exception:
+                continue
+        if not streaks:
+            continue
+        stem = f.name.split("_meteor.")[0]
+        for src in session.folder.glob(stem + ".*"):
+            if src.is_file() and src.name not in session.data["decisions"]:
+                session.data["decisions"][src.name] = {"streaks": streaks, "edited": time.time(),
+                                                       "from_export": str(f)}
+                n += 1
+                break
+    if n:
+        session.save()
+    return n
