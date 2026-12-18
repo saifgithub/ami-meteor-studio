@@ -89,6 +89,7 @@ class ExportOptions:
     # shared stretch (None = automatic from the base, else the reference)
     black: list[float] | float | None = None
     stretch: float | None = None
+    sky: float | None = None             # UI only: sky brightness target (0..1) the stretch factor was solved from; the export uses `stretch`
     neutral: bool = True                 # base white balance (sky neutral, stars white) for stretched outputs
     # colour
     colour_mode: str = "none"            # none | auto | manual

@@ -1080,51 +1080,109 @@ def export_estimate(req: ExportReq):
 NEU_CACHE: dict = {}
 
 
-@app.get("/api/histogram")
-def api_histogram(path: str = "", image: int = 0, black: str = "", stretch: float = 0.0, bins: int = 256,
-                  log: bool = True, neutral: bool = False):
-    """RGB histogram of a subsampled image: the file at `path` (default: the set's reference).
-    With `stretch` > 0 the shared arcsinh stretch is applied first (black = comma separated).
-    `neutral`: use the base white balance (neutral background, white stars) black and gains."""
-    full = None
+def _hist_source(path: str, image: int):
+    """(cache key, 4x-subsampled data, full-resolution data or None, file path or None) of the
+    image the shared stretch is judged on: the file at `path`, else the set's reference."""
     if path:
         p = Path(path).expanduser()
         if not p.is_file():
             raise HTTPException(404, f"Not found: {p}")
         key = (str(p), image, p.stat().st_mtime)
         data = HIST_CACHE.get(key)
+        full = None
         if data is None:
             full = open_image(p).images[image].normalized()
             data = np.ascontiguousarray(full[:, ::4, ::4])
             HIST_CACHE.clear()
             HIST_CACHE[key] = data
-    elif S.ref is not None:
-        key = ("ref", id(S.ref))
-        data = np.ascontiguousarray(S.ref[:, ::4, ::4])
-        full = S.ref
-    else:
-        raise HTTPException(400, "No image: scan a folder or give a base file")
-    neu = None
-    if neutral and data.shape[0] == 3:
-        neu = NEU_CACHE.get(key)
-        if neu is None:                      # star photometry needs the full resolution
-            if full is None:
-                full = open_image(Path(path).expanduser()).images[image].normalized()
-            neu = colour_mod.neutralize_params(full)
-            NEU_CACHE.clear()
-            NEU_CACHE[key] = neu
+        return key, data, full, p
+    if S.ref is not None:
+        return ("ref", id(S.ref)), np.ascontiguousarray(S.ref[:, ::4, ::4]), S.ref, None
+    raise HTTPException(400, "No image: scan a folder or give a base file")
+
+
+def _neutral_for(key, data, full, p, image: int):
+    """Base white balance parameters (cached; star photometry needs the full resolution)."""
+    if data.shape[0] != 3:
+        return None
+    neu = NEU_CACHE.get(key)
+    if neu is None:
+        if full is None:
+            full = open_image(p).images[image].normalized()
+        neu = colour_mod.neutralize_params(full)
+        NEU_CACHE.clear()
+        NEU_CACHE[key] = neu
+    return neu
+
+
+@app.get("/api/histogram")
+def api_histogram(path: str = "", image: int = 0, black: str = "", stretch: float = 0.0, bins: int = 256,
+                  log: bool = True, neutral: bool = False, sky: float = 0.0):
+    """RGB histogram of a subsampled image: the file at `path` (default: the set's reference).
+    The shared arcsinh stretch is applied first when `sky` > 0 or `stretch` > 0 (black = comma
+    separated, 0..1 units, default auto).  `sky` (0..1) is the brightness the sky median gets in
+    the stretched picture: the factor is solved from it and the black point (the same rule as the
+    automatic stretch).  Else `stretch` is the factor and the implied sky level is reported.
+    `neutral`: use the base white balance (neutral background, white stars) black and gains.
+    The reply has `solved` {stretch, sky}."""
+    key, data, full, p = _hist_source(path, image)
+    neu = _neutral_for(key, data, full, p, image) if neutral else None
     auto = colour_mod.auto_stretch_params(data, neutral=neu)
+    bl = [float(x) for x in black.split(",") if x.strip()] or list(auto["black"])
+    if len(bl) == 1:
+        bl = bl * data.shape[0]
+    # sky level above black, as auto_stretch_params measures it (after the gains when neutral)
+    med, _ = colour_mod._sky(np.asarray(data, np.float32))
+    gains = np.asarray(neu["gains"], np.float32) if neu else 1.0
+    x = float(np.mean((med - np.asarray(bl, np.float32)) * gains))
+    low = x < 2e-5                      # black at or above the sky: the factor is meaningless
+    x = max(x, 1e-9)
+    if sky > 0:
+        sf = colour_mod.solve_stretch(x, min(max(sky, 0.01), 0.95))
+        solved_sky = min(max(sky, 0.01), 0.95)
+    elif stretch > 0:
+        sf = stretch
+        solved_sky = colour_mod.sky_after_stretch(x, sf)
+    else:
+        sf, solved_sky = 0.0, None
     shown = data
-    if stretch > 0:
-        bl = [float(x) for x in black.split(",") if x.strip()] or auto["black"]
-        if len(bl) == 1:
-            bl = bl * data.shape[0]
-        shown = colour_mod.arcsinh_stretch(data, bl, stretch, gains=neu["gains"] if neu else None)
+    if sf > 0:
+        shown = colour_mod.arcsinh_stretch(data, bl, sf, gains=neu["gains"] if neu else None)
     h = colour_mod.histogram(shown, bins=bins, log=log, subsample=1)
     h["auto"] = {"black": [float(x) for x in auto["black"]], "stretch": float(auto["stretch"]),
                  "gains": auto.get("gains")}
+    h["solved"] = {"stretch": float(sf), "sky": solved_sky, "above_black": x, "warn": "Black point is at or above the sky level: lower it" if low else None}
     h["shape"] = list(data.shape)
     return h
+
+
+@app.get("/api/sample_black")
+def api_sample_black(x: int, y: int, r: int = 12, path: str = "", image: int = 0, neutral: bool = False,
+                     sigmas: float = 2.5):
+    """Black point from a sky patch (2r+1 square centred on image pixel x, y) of the base file
+    (`path`, else the set's reference): per-channel median and robust sigma, zero pixels ignored,
+    stars sigma-clipped.  black = median - `sigmas` * sigma per channel, the rule the automatic
+    stretch uses.  With `neutral` it is the neutral-background rule of neutralize_params
+    instead: one common headroom (sigmas * mean(sigma * gain)) divided by each channel's gain,
+    so the patch comes out neutral exactly like Auto does for the whole image.  0..1 units."""
+    key, data, full, p = _hist_source(path, image)
+    if full is None:
+        full = open_image(p).images[image].normalized()
+    try:
+        smp = colour_mod.sample_patch(full, x, y, max(2, min(r, 100)))
+    except ValueError as e:
+        raise HTTPException(400, str(e))
+    med = np.array(smp["median"]); sig = np.array(smp["sigma"])
+    neu = _neutral_for(key, data, full, p, image) if neutral else None
+    if neu:
+        g = np.asarray(neu["gains"], np.float64)
+        head = max(sigmas * float(np.mean(sig * g)), 1e-9)
+        bl = np.maximum(med - head / g, 0.0)
+    else:
+        bl = np.maximum(med - sigmas * sig, 0.0)
+    smp["black"] = [float(v) for v in bl]
+    smp["neutral"] = bool(neu)
+    return smp
 
 
 class MeasureReq(BaseModel):

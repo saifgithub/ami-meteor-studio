@@ -62,7 +62,9 @@ aside{background:var(--panel);overflow:auto;border-right:1px solid var(--line)}
 .row label{flex:1;color:var(--dim)}
 #viewer{position:relative;overflow:hidden;background:#050607}
 #cv{position:absolute;inset:0;width:100%;height:100%;cursor:grab}
-#cv.draw{cursor:crosshair}
+#cv.draw,#cv.pick{cursor:crosshair}
+#fb-list .off{color:var(--dim);cursor:default;opacity:.55}
+#fb-list .off:hover{background:none}
 #hud{position:absolute;left:10px;bottom:10px;font-family:var(--mono);font-size:11px;background:#000a;padding:4px 8px;border-radius:5px;pointer-events:none}
 #busy{position:absolute;inset:0;display:none;align-items:center;justify-content:center;background:#0008;font-size:14px}
 #busy.show{display:flex}
@@ -151,7 +153,7 @@ kbd{font-family:var(--mono);font-size:10px;border:1px solid var(--line);border-r
         <span class="k"><kbd>A</kbd></span><span class="a">accept</span>
         <span class="k"><kbd>R</kbd></span><span class="a">reject</span>
         <span class="k"><kbd>⌫</kbd></span><span class="a">delete</span>
-        <span class="k"><kbd>Esc</kbd></span><span class="a">deselect / stop drawing</span>
+        <span class="k"><kbd>Esc</kbd></span><span class="a">deselect / stop drawing / cancel black Pick</span>
         <h4>Editing</h4>
         <span class="k"><kbd>D</kbd></span><span class="a">draw a streak (drag)</span>
         <span class="k"><kbd>E</kbd></span><span class="a">fit ends to the trail</span>
@@ -174,7 +176,7 @@ kbd{font-family:var(--mono);font-size:10px;border:1px solid var(--line);border-r
   </main>
 
   <aside id="right">
-    <div class="tabs"><button data-tab="t-met" class="on">Meteors</button><button data-tab="t-batch">Batch</button><button data-tab="t-hdr">Header</button><button data-tab="t-save">Save / Export</button></div>
+    <div class="tabs"><button data-tab="t-met" class="on">Meteors</button><button data-tab="t-batch">Batch</button><button data-tab="t-exp">Export</button><button data-tab="t-hdr">Header</button><button data-tab="t-save">Save</button></div>
 
     <div class="tab on" id="t-met">
       <div class="sec">
@@ -208,13 +210,19 @@ kbd{font-family:var(--mono);font-size:10px;border:1px solid var(--line);border-r
       </div>
       <div class="sortrow"><label>Sort</label><select class="sortSel"><option value="time">time</option><option value="score">score</option></select></div>
       <div id="list"></div>
+      <details class="sec" id="remDet"><summary>Remove streaks from this image</summary>
+        <div class="hint">Replaces pixels under accepted streaks with local background and matching noise, for single subs or a stack that kept a trail. Anything underneath, stars included, is replaced too.</div>
+        <div class="row"><label>Image</label><select id="remImg"></select></div>
+        <div class="row"><button id="btnRemove" style="flex:1">Remove accepted streaks</button><button id="btnRevert">Revert</button></div>
+        <div class="msg" id="remMsg"></div>
+      </details>
     </div>
 
     <div class="tab" id="t-batch">
       <div class="sec">
         <h3>Scan a folder of registered subs</h3>
         <div class="hint">Builds the per-pixel median of all frames (stars, nebulosity and gradients), subtracts it from each frame and finds what is left. Much more sensitive than single-frame detection. The reference is cached, so a second scan of the same folder is quicker.</div>
-        <div class="row" style="margin-top:8px"><input type="text" id="batchDir" style="flex:1" placeholder="/path/to/registered"></div>
+        <div class="row" style="margin-top:8px"><input type="text" id="batchDir" style="flex:1" placeholder="/path/to/registered"><button id="btnBatchBrowse">Browse</button></div>
         <div class="row" title="What each frame is compared with"><label>Reference</label>
           <label style="flex:none"><input type="radio" name="refMode" id="refMedian" value="median" checked> Median of these frames</label>
           <label style="flex:none"><input type="radio" name="refMode" id="refMaster" value="master"> Master file</label></div>
@@ -234,10 +242,15 @@ kbd{font-family:var(--mono);font-size:10px;border:1px solid var(--line);border-r
       </div>
       <div class="sec"><div class="stats"><div><b id="bFrames">0</b> frames</div><div><b id="bWith">0</b> with meteors</div><div><b id="bAcc">0</b> meteors</div></div>
         <div class="hint" style="margin-top:6px">Click a frame to open it with its streaks. Yellow counts are candidates to review.</div></div>
+      <div class="sortrow"><label>Sort</label><select class="sortSel"><option value="time">time</option><option value="score">score</option></select></div>
+      <div id="frames"></div>
+    </div>
+
+    <div class="tab" id="t-exp">
       <div class="sec" id="expSec">
         <h3>Export</h3>
         <div class="hint">Frame minus reference, kept inside the accepted trails (zero elsewhere). Linear files are never stretched; add them to a master with PixelMath <code>$T + meteors_combined</code>.</div>
-        <div class="row" style="margin-top:8px"><input type="text" id="expDir" style="flex:1" placeholder="output folder"></div>
+        <div class="row" style="margin-top:8px"><input type="text" id="expDir" style="flex:1" placeholder="output folder (typed folders are created)"><button id="btnExpDirBrowse">Browse</button></div>
         <div class="row"><button id="preLC" style="flex:1" title="Per-frame layers + meteors composite">Layers + composite</button><button id="preAll" style="flex:1" title="Everything, with base composite, stretched pictures and extras">Everything</button></div>
         <div class="chks">
           <label><input type="checkbox" id="oLayers" checked> Layers</label>
@@ -254,8 +267,11 @@ kbd{font-family:var(--mono);font-size:10px;border:1px solid var(--line);border-r
         <div class="row"><label>Colour</label><select id="expColour"><option value="none">None (raw)</option><option value="auto">Auto</option><option value="manual">Auto + manual</option></select></div>
         <div class="hint" style="margin:-2px 0 6px">Per-meteor colour (mode, saturation, brightness) is set in the Meteors tab for the selected meteor.</div>
         <details open><summary>Shared stretch</summary>
-          <div class="row"><label>Black</label><input type="text" id="expBlack" style="width:130px" placeholder="auto"><button id="btnStrAuto">Auto</button></div>
-          <div class="row"><label>Stretch</label><input type="number" id="expStrength" style="width:90px" step="100" placeholder="auto"></div>
+          <div class="row" title="Black point on a 16-bit scale, whole numbers 0 to 65535 (0 to 255 would be far too coarse: in linear astro data the sky sits around 1% of full scale, a few hundred on this scale). One number is used for all channels; three separated by commas are R, G, B. Empty = automatic."><label>Black (0-65535)</label><input type="text" id="expBlack" style="width:130px" placeholder="auto"><button id="btnBlackPick" title="Click an empty patch of sky in the image to set the black point from it (Esc cancels)">Pick</button><button id="btnStrAuto" title="Automatic black point, sky brightness 20%">Auto</button></div>
+          <div class="msg" id="pickMsg" style="margin:0 0 4px"></div>
+          <div class="row" title="How bright the sky background becomes in the stretched pictures. The stretch factor is solved from this and the black point."><label>Sky brightness</label><input type="range" id="expSkyR" min="5" max="50" step="1" value="20" style="flex:1"><input type="number" id="expSky" min="1" max="90" step="1" value="20" style="width:56px"><span class="hint">%</span></div>
+          <input type="hidden" id="expStrength">
+          <div class="hint" id="strInfo" style="margin:-2px 0 6px">stretch factor: -</div>
           <canvas id="hist" width="300" height="90" style="width:100%;height:90px;background:#0b0d10;border:1px solid var(--line);border-radius:4px"></canvas>
           <div class="hint" id="histInfo"></div>
         </details>
@@ -278,8 +294,6 @@ kbd{font-family:var(--mono);font-size:10px;border:1px solid var(--line);border-r
         <div class="msg" id="expMsg"></div>
         <div id="expRes" class="hint" style="max-height:180px;overflow:auto;word-break:break-all"></div>
       </div>
-      <div class="sortrow"><label>Sort</label><select class="sortSel"><option value="time">time</option><option value="score">score</option></select></div>
-      <div id="frames"></div>
     </div>
 
     <div class="tab" id="t-hdr">
@@ -303,13 +317,7 @@ kbd{font-family:var(--mono);font-size:10px;border:1px solid var(--line);border-r
         <button class="primary" id="btnSave" style="width:100%">Save XISF</button>
         <div class="msg" id="saveMsg"></div>
       </div>
-      <div class="sec"><h3>Remove streaks from an image</h3>
-        <div class="hint">Replaces pixels under accepted streaks with local background and matching noise, for single subs or a stack that kept a trail. Anything underneath, stars included, is replaced too.</div>
-        <div class="row"><label>Image</label><select id="remImg"></select></div>
-        <div class="row"><button id="btnRemove" style="flex:1">Remove accepted streaks</button><button id="btnRevert">Revert</button></div>
-        <div class="msg" id="remMsg"></div>
-      </div>
-      <div class="sec"><h3>Export</h3>
+      <div class="sec"><h3>Streaks, mask, snapshot</h3>
         <div class="row"><button id="btnCsv" style="flex:1">Streaks CSV</button><button id="btnJson" style="flex:1">Streaks JSON</button></div>
         <div class="row"><input type="text" id="maskPath" style="flex:1"></div>
         <div class="row"><button id="btnMaskPng" style="flex:1">Mask PNG</button><button id="btnMaskXisf" style="flex:1">Mask XISF</button></div>
@@ -324,7 +332,7 @@ kbd{font-family:var(--mono);font-size:10px;border:1px solid var(--line);border-r
 <dialog id="fb">
   <div class="sec" style="display:flex;gap:6px"><input type="text" id="fbPath" style="flex:1"><button id="fbGo">Go</button></div>
   <div id="fb-list"></div>
-  <div class="sec" style="display:flex;justify-content:flex-end;gap:6px;border:0"><span class="hint" style="flex:1" id="fbMsg"></span><button id="fbClose">Cancel</button></div>
+  <div class="sec" style="display:flex;justify-content:flex-end;gap:6px;border:0"><span class="hint" style="flex:1" id="fbMsg"></span><button class="primary" id="fbChoose" style="display:none">Choose this folder</button><button id="fbClose">Cancel</button></div>
 </dialog>
 
 <script>
@@ -337,7 +345,7 @@ const api = async (url, body) => {
 const fmtBytes = n => n > 1e9 ? (n/1e9).toFixed(2)+' GB' : (n/1e6).toFixed(1)+' MB';
 
 const st = {
-  info:null, cur:0, streaks:[], sel:-1, radiant:null, drawMode:false,
+  info:null, cur:0, streaks:[], sel:-1, radiant:null, drawMode:false, pickMode:false, pickPatch:null,
   view:{s:0.1, ox:0, oy:0}, preview:null, previewW:0, hi:null, hiKey:'', W:0, H:0,
 };
 const cv = $('#cv'), ctx = cv.getContext('2d');
@@ -650,19 +658,39 @@ const EXP_BOOL = {layers:'oLayers', meteors_composite:'oMeteors', base_composite
   mask:'oMask', recipe:'oRecipe', sheet:'oSheet', csv:'oCsv', compress_layers:'expCompL', compress_composites:'expCompC', neutral:'expNeutral'};
 const EXP_VAL = {linear_format:'expLin', stretched_format:'expStr', colour_mode:'expColour', combine:'expComb', base_path:'expBase',
   pad:'expPad', extend:'expExt', feather:'expFeather'};
-function parseBlack(){ const v = $('#expBlack').value.split(/[ ,]+/).filter(Boolean).map(Number); return v.length && v.every(isFinite) ? v : null; }
+// Black point: the box shows whole numbers on a 16-bit scale (0..65535); everything stored or sent
+// to the backend (session, export options, histogram, colour preview) stays in 0..1 linear units.
+const BL = 65535;
+let blackShown = '', blackExact = null;       // the exact 0..1 values behind the text last written by setBlack()
+function setBlack(v){
+  const a = v ? [].concat(v).map(Number) : null;
+  const t = a ? a.map(x => Math.round(Math.min(Math.max(x, 0), 1) * BL)).join(', ') : '';
+  $('#expBlack').value = t; blackShown = t; blackExact = a;     // untouched text keeps the exact stored values
+}
+function parseBlack(){
+  const t = $('#expBlack').value;
+  if (blackExact && t === blackShown) return blackExact;
+  const v = t.split(/[ ,]+/).filter(Boolean).map(Number);
+  return v.length && v.length <= 3 && v.every(isFinite) ? v.map(x => Math.min(Math.max(x, 0), BL) / BL) : null;
+}
+// Sky brightness target (percent in the UI, 0..1 stored as `sky`); the stretch factor is solved from it.
+let skyLegacy = false;                         // restored session has a stretch factor but no sky target
+const skyFrac = () => Math.min(Math.max((+$('#expSky').value || 20), 1), 90) / 100;
+function setSky(f){ const p = Math.round(f*100); $('#expSky').value = p; $('#expSkyR').value = p; }
 function expOptions(){
   const o = {};
   for (const [k,id] of Object.entries(EXP_BOOL)) o[k] = $('#'+id).checked;
   for (const [k,id] of Object.entries(EXP_VAL)){ const e = $('#'+id); o[k] = e.type==='number' ? +e.value : e.value; }
-  o.black = parseBlack(); o.stretch = +$('#expStrength').value || null; o.overwrite = $('#expOver').checked;
+  o.black = parseBlack(); o.stretch = +$('#expStrength').value || null; o.sky = skyLegacy ? null : skyFrac(); o.overwrite = $('#expOver').checked;
   return o;
 }
 function setExpOptions(o){
   for (const [k,id] of Object.entries(EXP_BOOL)) if (o[k] !== undefined) $('#'+id).checked = !!o[k];
   for (const [k,id] of Object.entries(EXP_VAL)) if (o[k] !== undefined && o[k] !== null) $('#'+id).value = o[k];
-  $('#expBlack').value = o.black ? [].concat(o.black).map(x=>(+x).toPrecision(4)).join(', ') : '';
+  setBlack(o.black);
   $('#expStrength').value = o.stretch || '';
+  skyLegacy = !(o.sky > 0) && !!o.stretch;       // old session: keep its factor, show the sky level it implies
+  setSky(o.sky > 0 ? o.sky : 0.2);
   $('#expOver').checked = false;
   updateColourPanel(); refreshEst(); loadHist();
 }
@@ -695,6 +723,7 @@ let expTimer = null;
 async function exportMeteors(frames, single){
   if (!frames.length) return;
   const folder = st.sess ? st.sess.folder : '';
+  try { await histP; } catch(e){}               // the stretch factor must match the black point and sky target
   const opts = expOptions();
   if (single){ opts.meteors_composite = false; opts.base_composite = false; opts.layers = true; }
   const body = {frames: expFrames(frames), folder, out_dir: $('#expDir').value, options: opts};
@@ -734,25 +763,48 @@ $('#btnExpOne').onclick = () => { const f = curFrame(); if (f) exportMeteors([f]
 $('#btnExpStop').onclick = () => api('/api/export/cancel', {});
 document.querySelectorAll('#expSec input, #expSec select').forEach(e => e.addEventListener('change', () => {
   if (e.id === 'expColour') updateColourPanel();
-  else if (['expNeutral','expBlack','expStrength','expPad','expExt','expFeather'].includes(e.id)) schedulePreview();
-  if (e.id === 'expNeutral') loadHist();
-  if (['expBase','expBlack','expStrength','oBase','oStretched'].includes(e.id)) loadHist();
+  else if (['expPad','expExt','expFeather'].includes(e.id)) schedulePreview();
+  if (['expBlack','expSky','expSkyR'].includes(e.id)) skyLegacy = false;
+  if (['expNeutral','expBase','expBlack','expSky','expSkyR','oStretched'].includes(e.id)) loadHist();   // refreshes the estimate and the colour preview when done
   refreshEst();
 }));
 $('#btnBaseSub').onclick = () => { if (st.info){ $('#expBase').value = st.info.path; $('#expBase').dispatchEvent(new Event('change')); } };
 let fbTarget = null;
-$('#btnMasterBrowse').onclick = () => { fbTarget = 'batchMaster'; $('#fb').showModal(); browse($('#batchMaster').value ? dirOf($('#batchMaster').value) : ($('#batchDir').value || '')); };
-$('#btnBaseBrowse').onclick = () => { fbTarget = 'expBase'; $('#fb').showModal(); browse($('#expBase').value ? dirOf($('#expBase').value) : (st.sess ? st.sess.folder : '')); };
+let fbDir = false, fbCur = '';   // fbDir: folder-picking mode (a "Choose this folder" button, files are not selectable)
+function openFb(target, dir, start){ fbTarget = target; fbDir = dir; $('#fbChoose').style.display = dir ? '' : 'none'; $('#fb').showModal(); browse(start); }
+$('#btnMasterBrowse').onclick = () => openFb('batchMaster', false, $('#batchMaster').value ? dirOf($('#batchMaster').value) : ($('#batchDir').value || ''));
+$('#btnBaseBrowse').onclick = () => openFb('expBase', false, $('#expBase').value ? dirOf($('#expBase').value) : (st.sess ? st.sess.folder : ''));
+$('#btnBatchBrowse').onclick = () => openFb('batchDir', true, $('#batchDir').value.trim() || (st.sess ? st.sess.folder : ''));
+$('#btnExpDirBrowse').onclick = () => openFb('expDir', true, $('#expDir').value.trim() || (st.sess ? st.sess.folder : ''));
+$('#fbChoose').onclick = () => {
+  if (!fbTarget || !fbCur) return;
+  const t = $('#'+fbTarget); t.value = fbCur; $('#fb').close(); fbTarget = null;
+  t.dispatchEvent(new Event('change'));     // nothing else listens on the subs folder box: typing it does nothing until Scan / Open folder
+};
 // ---- shared stretch + histogram
-async function loadHist(auto){
+let histSeq = 0, histP = Promise.resolve();
+function loadHist(auto){ histP = loadHist_(auto); return histP; }
+async function loadHist_(auto){
+  const my = ++histSeq;
   const cv_ = $('#hist'), g = cv_.getContext('2d'), W = cv_.width, H = cv_.height;
-  const base = $('#expBase').value.trim(), bl = parseBlack(), sf = +$('#expStrength').value;
-  const showStretched = !auto && sf > 0;
+  const base = $('#expBase').value.trim(), bl = auto ? null : parseBlack();
   let q = '/api/histogram?bins=128' + (base ? '&path='+encodeURIComponent(base) : '') + ($('#expNeutral').checked ? '&neutral=1' : '');
-  if (showStretched) q += '&stretch='+sf+(bl ? '&black='+bl.join(',') : '');
+  const sf = +$('#expStrength').value;
+  if (auto) q += '&sky=0.2';
+  else if (skyLegacy && sf > 0) q += '&stretch=' + sf;                 // old session: its factor, not a solved one
+  else q += '&sky=' + skyFrac();
+  if (bl) q += '&black=' + bl.join(',');
   try {
     const h = await api(q);
-    if (auto){ $('#expBlack').value = h.auto.black.map(x=>x.toPrecision(4)).join(', '); $('#expStrength').value = Math.round(h.auto.stretch); refreshEst(); return loadHist(); }
+    if (my !== histSeq) return;
+    if (auto){ setBlack(h.auto.black); skyLegacy = false; setSky(0.2); }
+    const sv = h.solved || {};
+    if (sv.stretch > 0){
+      if (skyLegacy){ if (sv.sky != null) setSky(sv.sky); }
+      else $('#expStrength').value = +sv.stretch.toPrecision(6);
+      $('#strInfo').textContent = sv.warn ? sv.warn : `stretch factor ${Math.round(sv.stretch)}` + (skyLegacy ? ' (from the saved session)' : '');
+      $('#strInfo').style.color = sv.warn ? 'var(--bad)' : '';
+    }
     g.clearRect(0,0,W,H); g.fillStyle = '#0b0d10'; g.fillRect(0,0,W,H);
     const ch = h.channels, col = {r:'#f2766b', g:'#5fd38a', b:'#5b9cf2', k:'#cfd6df'}, n = h.r ? h.r.length : h.k.length;
     const mx = Math.max(1e-9, ...ch.map(c => Math.max(...h[c])));
@@ -760,11 +812,37 @@ async function loadHist(auto){
     ch.forEach(c => { g.fillStyle = col[c] + '66'; g.strokeStyle = col[c]; g.beginPath(); g.moveTo(0,H);
       h[c].forEach((v,i) => g.lineTo(i*W/(n-1), H - v/mx*(H-4))); g.lineTo(W,H); g.fill(); });
     g.globalCompositeOperation = 'source-over';
-    $('#histInfo').textContent = (showStretched ? 'Stretched' : 'Linear') + ' ' + (base ? 'base' : 'reference') +
-      ` · median ${h.median.map(x=>x.toFixed(4)).join(' / ')} · clipped high ${(Math.max(...h.clipped_high)*100).toFixed(2)}%`;
-  } catch(e){ $('#histInfo').textContent = e.message; }
+    $('#histInfo').textContent = (sv.stretch > 0 ? 'Stretched' : 'Linear') + ' ' + (base ? 'base' : 'reference') +
+      ` · median ${h.median.map(x=>x.toFixed(4)).join(' / ')} (${h.median.map(x=>Math.round(x*BL)).join(' / ')} of 65535) · clipped high ${(Math.max(...h.clipped_high)*100).toFixed(2)}%`;
+    refreshEst(); schedulePreview();
+  } catch(e){ if (my === histSeq){ $('#histInfo').textContent = e.message; $('#strInfo').textContent = 'stretch factor: -'; } }
 }
-$('#btnStrAuto').onclick = () => loadHist(true);
+// sky slider: keep the number in step while dragging, solve the factor when the value settles
+let skyTimer = 0;
+$('#expSkyR').addEventListener('input', () => { $('#expSky').value = $('#expSkyR').value; skyLegacy = false; clearTimeout(skyTimer); skyTimer = setTimeout(loadHist, 150); });
+$('#expSky').addEventListener('change', () => { $('#expSkyR').value = $('#expSky').value; });
+$('#btnStrAuto').onclick = () => { setPick(false); loadHist(true); };
+// ---- background picker: click an empty patch of sky, black = median - 2.5 sigma of the patch (per channel)
+const PICK_R = 12;     // patch half-size: 25 x 25 px
+function setPick(on){
+  st.pickMode = on; cv.classList.toggle('pick', on); $('#btnBlackPick').classList.toggle('on', on);
+  if (on){ setDraw(false); msg('#pickMsg', 'Click an empty patch of sky (Esc cancels)'); }
+  else if ($('#pickMsg').textContent.startsWith('Click')) msg('#pickMsg', '');
+  draw();
+}
+$('#btnBlackPick').onclick = () => setPick(!st.pickMode);
+async function doPick(ix, iy){
+  const x = Math.floor(ix), y = Math.floor(iy);
+  setPick(false);
+  st.pickPatch = {x, y, r: PICK_R}; draw(); clearTimeout(st.pickT); st.pickT = setTimeout(() => { st.pickPatch = null; draw(); }, 4000);
+  try {
+    const base = $('#expBase').value.trim();
+    const r = await api(`/api/sample_black?x=${x}&y=${y}&r=${PICK_R}` + (base ? '&path='+encodeURIComponent(base) : '') + ($('#expNeutral').checked ? '&neutral=1' : ''));
+    skyLegacy = false; setBlack(r.black);
+    msg('#pickMsg', `Patch at ${x}, ${y}: sky ${r.median.map(v=>Math.round(v*BL)).join(' / ')}, noise ${r.sigma.map(v=>Math.round(v*BL)).join(' / ')} (of 65535) -> black ${$('#expBlack').value}`, 'ok');
+    loadHist();
+  } catch(e){ msg('#pickMsg', e.message, 'err'); }
+}
 $('#btnBatchStop').onclick = () => api('/api/batch/cancel', {});
 function renderImages(){
   $('#images').innerHTML = st.info.images.map(i => `
@@ -798,21 +876,27 @@ const loadImg = url => new Promise((res, rej) => { const im = new Image(); im.on
 // ---------------------------------------------------------------- file browser
 async function browse(p){
   try {
-    const r = await api('/api/browse?path='+encodeURIComponent(p||''));
+    let r;
+    try { r = await api('/api/browse?path='+encodeURIComponent(p||'')); }
+    catch(e){   // a folder that does not exist yet (e.g. an output folder to be created): start at its nearest existing parent
+      const up = p ? dirOf(p) : ''; if (!fbDir || !p || up === p || !up) throw e;
+      return browse(up);
+    }
+    fbCur = r.path;
     $('#fbPath').value = r.path;
     $('#fb-list').innerHTML = `<div class="d" data-d="${r.parent}">⬑ ..</div>` +
       r.dirs.map(d => `<div class="d" data-d="${r.path}/${d}">▸ ${d}</div>`).join('') +
-      r.files.map(f => `<div data-f="${r.path}/${f.name}">${f.name} <span class="hint">${fmtBytes(f.size)}</span></div>`).join('') ||
+      r.files.map(f => fbDir ? `<div class="off">${f.name} <span class="hint">${fmtBytes(f.size)}</span></div>` : `<div data-f="${r.path}/${f.name}">${f.name} <span class="hint">${fmtBytes(f.size)}</span></div>`).join('') ||
       '<div class="hint">empty</div>';
-    $('#fbMsg').textContent = `${r.files.length} image file(s)`;
+    $('#fbMsg').textContent = fbDir ? `${r.files.length} image file(s) here. Open subfolders, then press Choose this folder.` : `${r.files.length} image file(s)`;
     document.querySelectorAll('#fb-list div').forEach(e => e.onclick = () => {
       if (e.dataset.d) browse(e.dataset.d);
       else if (e.dataset.f){ $('#fb').close(); if (fbTarget){ $('#'+fbTarget).value = e.dataset.f; $('#'+fbTarget).dispatchEvent(new Event('change')); fbTarget = null; } else openPath(e.dataset.f); }
     });
   } catch(e){ $('#fbMsg').textContent = e.message }
 }
-$('#btnOpen').onclick = () => { fbTarget = null; $('#fb').showModal(); browse(st.info ? st.info.path : ''); };
-$('#fbGo').onclick = () => { const p = $('#fbPath').value.trim(); if (/\.(xisf|fits?|fts|tiff?)$/i.test(p)){ $('#fb').close(); if (fbTarget){ $('#'+fbTarget).value = p; $('#'+fbTarget).dispatchEvent(new Event('change')); fbTarget = null; } else openPath(p); } else browse(p); };
+$('#btnOpen').onclick = () => openFb(null, false, st.info ? st.info.path : '');
+$('#fbGo').onclick = () => { const p = $('#fbPath').value.trim(); if (!fbDir && /\.(xisf|fits?|fts|tiff?)$/i.test(p)){ $('#fb').close(); if (fbTarget){ $('#'+fbTarget).value = p; $('#'+fbTarget).dispatchEvent(new Event('change')); fbTarget = null; } else openPath(p); } else browse(p); };
 $('#fbPath').onkeydown = e => { if (e.key==='Enter') $('#fbGo').click(); };
 $('#fbClose').onclick = () => { fbTarget = null; $('#fb').close(); };
 
@@ -850,7 +934,7 @@ function draw(){
   // request a full-res crop when zoomed past the preview resolution
   clearTimeout(hiTimer);
   if (s > (st.previewW/st.W)*1.15 && !(st.hi && st.hi.key === hiKeyNow())) hiTimer = setTimeout(fetchHi, 180);
-  $('#hud').textContent = `zoom ${(s*100).toFixed(s<0.1?1:0)}%`;
+  $('#hud').textContent = (st.pickMode ? 'Click an empty patch of sky (Esc cancels)   ' : '') + `zoom ${(s*100).toFixed(s<0.1?1:0)}%`;
 }
 function visible(){
   const r = cv.getBoundingClientRect(); const {s,ox,oy} = st.view;
@@ -868,6 +952,11 @@ async function fetchHi(){
 }
 function streakColor(t){ return t.accepted ? 'rgba(255,106,61,0.95)' : 'rgba(242,193,78,0.85)'; }
 function drawOverlays(){
+  if (st.pickPatch){   // the patch just sampled for the black point
+    const q = st.pickPatch, [a,b] = toScreen(q.x - q.r, q.y - q.r), w = Math.max((2*q.r+1)*st.view.s, 6);
+    ctx.save(); ctx.lineWidth = 3; ctx.strokeStyle = 'rgba(0,0,0,.7)'; ctx.strokeRect(a, b, w, w);
+    ctx.lineWidth = 1.5; ctx.strokeStyle = '#4fd1ff'; ctx.strokeRect(a, b, w, w); ctx.restore();
+  }
   if (!$('#ovl').checked) return;
   const showCand = $('#ovlCand').checked;
   // radiant back-projection
@@ -935,8 +1024,8 @@ cv.addEventListener('wheel', e => {
 }, {passive:false});
 cv.addEventListener('mousedown', e => {
   const r = cv.getBoundingClientRect(); const mx = e.clientX-r.left, my = e.clientY-r.top;
-  if (st.drawMode){ const [x,y] = toImage(mx,my); drawing = {x1:x,y1:y,x2:x,y2:y}; return; }
-  const hk = handleAt(mx, my);
+  if (st.drawMode && !st.pickMode){ const [x,y] = toImage(mx,my); drawing = {x1:x,y1:y,x2:x,y2:y}; return; }
+  const hk = st.pickMode ? 0 : handleAt(mx, my);
   if (hk){ epDrag = {end: hk, moved: false}; cv.style.cursor = 'move'; e.preventDefault(); return; }
   drag = {mx, my, ox: st.view.ox, oy: st.view.oy, moved:false}; cv.style.cursor='grabbing';
 });
@@ -960,12 +1049,12 @@ window.addEventListener('mousemove', e => {
   if (drag){ const dx = mx-drag.mx, dy = my-drag.my; if (Math.abs(dx)+Math.abs(dy)>3) drag.moved=true;
     st.view.ox = drag.ox - dx/st.view.s; st.view.oy = drag.oy - dy/st.view.s; fitted = false; draw(); return; }
   if (!st.preview || e.target !== cv) return;
-  if (!st.drawMode) cv.style.cursor = handleAt(mx, my) ? 'move' : '';
+  if (!st.drawMode && !st.pickMode) cv.style.cursor = handleAt(mx, my) ? 'move' : '';
   const [x,y] = toImage(mx,my).map(Math.floor);
   clearTimeout(pixTimer);
   pixTimer = setTimeout(async () => {
     try { const p = await api(`/api/pixel?image=${st.cur}&x=${x}&y=${y}`);
-      $('#hud').textContent = `zoom ${(st.view.s*100).toFixed(st.view.s<0.1?1:0)}%   x ${x}  y ${y}` + (p.values ? '   ' + p.values.map(v=>v.toFixed(5)).join(' ') : '');
+      $('#hud').textContent = (st.pickMode ? 'Click an empty patch of sky (Esc cancels)   ' : '') + `zoom ${(st.view.s*100).toFixed(st.view.s<0.1?1:0)}%   x ${x}  y ${y}` + (p.values ? '   ' + p.values.map(v=>v.toFixed(5)).join(' ') : '');
     } catch(e){}
   }, 120);
 });
@@ -987,7 +1076,8 @@ window.addEventListener('mouseup', e => {
     drawing = null; setDraw(false); draw(); return;
   }
   if (drag && !drag.moved){
-    const r = cv.getBoundingClientRect(); pick(e.clientX-r.left, e.clientY-r.top);
+    const r = cv.getBoundingClientRect();
+    if (st.pickMode) doPick(...toImage(e.clientX-r.left, e.clientY-r.top)); else pick(e.clientX-r.left, e.clientY-r.top);
   }
   drag = null;
 });
@@ -1002,7 +1092,7 @@ function pick(mx, my){
   });
   st.sel = best; renderList(); draw();
 }
-function setDraw(on){ st.drawMode = on; cv.classList.toggle('draw', on); $('#btnDraw').classList.toggle('on', on); }
+function setDraw(on){ if (on && st.pickMode) setPick(false); st.drawMode = on; cv.classList.toggle('draw', on); $('#btnDraw').classList.toggle('on', on); }
 
 // ---------------------------------------------------------------- endpoint edit panel + brightness profile
 let profKey = '', profBusy = false, profPending = false, profData = null;
@@ -1246,6 +1336,7 @@ $('#btnRejCand').onclick = () => { pushUndo(); st.streaks = st.streaks.filter(t=
 $('#btnDraw').onclick = () => setDraw(!st.drawMode);
 
 window.addEventListener('keydown', e => {
+  if (e.key === 'Escape' && st.pickMode && !$('#fb').open){ setPick(false); return; }
   if (['INPUT','SELECT','TEXTAREA'].includes(document.activeElement.tagName) || $('#fb').open) return;
   if ((e.metaKey || e.ctrlKey) && !e.altKey){
     const k = e.key.toLowerCase();
@@ -1325,6 +1416,8 @@ $('#btnSnap').onclick = () => { const a = document.createElement('a'); a.href = 
 document.querySelectorAll('.tabs button').forEach(b => b.onclick = () => {
   document.querySelectorAll('.tabs button').forEach(x => x.classList.toggle('on', x===b));
   document.querySelectorAll('.tab').forEach(t => t.classList.toggle('on', t.id === b.dataset.tab));
+  if (b.dataset.tab === 't-exp'){ loadHist(); refreshEst(); }
+  else setPick(false);
 });
 ['#stretch','#channel'].forEach(s => $(s).onchange = async () => { await loadPreview(); draw(); });
 ['#ovl','#ovlCand','#ovlRad'].forEach(s => $(s).onchange = draw);

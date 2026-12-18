@@ -20,6 +20,8 @@ Status: **implemented** (see the status section below). Design recorded 2026-12-
 
 - UI: the per-meteor Colour panel sits in the Meteors tab and shows for any selected meteor. Its mode defaults to "Same as export". The sliders are active in Manual, and there is a Reset colour button; changes can be undone. A live before/after preview (`POST /api/colour_preview`) shows the brightest 140 px of the trail at 1:1 with the export's shared stretch. When the trail is faint, both images get the same display-only boost. List rows show the measured colour swatch and a badge for a per-meteor mode.
 
+- Shared stretch UI: Black is shown and typed on a 16-bit scale (0-65535; 0-255 would be too coarse for linear sky at about 1% of full scale) but stored in 0-1. Pick samples a 25 px sky patch of the base (`GET /api/sample_black`) and sets black by the Auto rule. Stretch is set as Sky brightness (%, default 20). The factor is solved by `solve_stretch()` and shown read-only. The batch export has its own Export tab.
+
 **Remains**
 
 - Test the core tint on a set that has clipped cores.

@@ -150,6 +150,54 @@ def _sky(data: np.ndarray, sub: int = 8) -> tuple[np.ndarray, np.ndarray]:
     return np.array(med, np.float32), np.array(sig, np.float32)
 
 
+def solve_stretch(sky_above_black: float, target: float = 0.2) -> float:
+    """Arcsinh factor s such that asinh(s x)/asinh(s) = target for x = sky level above black
+    (0..1 units).  The ratio rises monotonically with s, so bisect (geometrically)."""
+    x = max(float(sky_above_black), 1e-9)
+    lo, hi = 1e-3, 1e9
+    for _ in range(100):
+        mid = np.sqrt(lo * hi)
+        if np.arcsinh(mid * x) / np.arcsinh(mid) < target:
+            lo = mid
+        else:
+            hi = mid
+    return float(np.sqrt(lo * hi))
+
+
+def sky_after_stretch(sky_above_black: float, stretch: float) -> float:
+    """Inverse of solve_stretch: where the sky ends up (0..1) for a given factor."""
+    return float(np.arcsinh(stretch * max(float(sky_above_black), 1e-9)) / np.arcsinh(stretch))
+
+
+def sample_patch(data: np.ndarray, x: int, y: int, r: int = 12, clip: float = 3.0) -> dict:
+    """Per-channel (median, robust sigma) of the (2r+1)^2 patch centred on (x, y).
+
+    Zero pixels (registration borders) are ignored; stars/outliers are rejected by iterative
+    sigma clipping around the median (MAD-based sigma)."""
+    C, H, W = data.shape
+    x0, x1 = max(0, x - r), min(W, x + r + 1)
+    y0, y1 = max(0, y - r), min(H, y + r + 1)
+    if x1 <= x0 or y1 <= y0:
+        raise ValueError("Patch is outside the image")
+    med, sig, used = [], [], []
+    for c in range(C):
+        v = np.asarray(data[c, y0:y1, x0:x1], np.float64).ravel()
+        v = v[(v > 0) & np.isfinite(v)]
+        if v.size < 25:
+            raise ValueError("Patch has too few valid pixels (outside the registered area?)")
+        for _ in range(8):
+            m = float(np.median(v))
+            sg = 1.4826 * float(np.median(np.abs(v - m)))
+            keep = np.abs(v - m) <= clip * max(sg, 1e-12)
+            if keep.all() or keep.sum() < 25:
+                break
+            v = v[keep]
+        med.append(float(np.median(v)))
+        sig.append(1.4826 * float(np.median(np.abs(v - med[-1]))))
+        used.append(int(v.size))
+    return {"median": med, "sigma": sig, "n": used, "box": [x0, y0, x1, y1]}
+
+
 def auto_stretch_params(data: np.ndarray, target: float = 0.2,
                         black_sigmas: float = 2.5, neutral: dict | None = None) -> dict:
     """Automatic settings from a master / background-rich image.
@@ -165,15 +213,7 @@ def auto_stretch_params(data: np.ndarray, target: float = 0.2,
     else:
         black = np.maximum(med - black_sigmas * sig, 0.0)
         x = float(np.mean(med - black))                    # sky level above black
-    x = max(x, 1e-9)
-    lo, hi = 1e-3, 1e9                                     # asinh(s x)/asinh(s) rises with s
-    for _ in range(100):
-        mid = np.sqrt(lo * hi)
-        if np.arcsinh(mid * x) / np.arcsinh(mid) < target:
-            lo = mid
-        else:
-            hi = mid
-    out = {"black": [float(v) for v in black], "stretch": float(np.sqrt(lo * hi))}
+    out = {"black": [float(v) for v in black], "stretch": solve_stretch(x, target)}
     if neutral is not None:
         out["gains"] = [float(v) for v in neutral["gains"]]
     return out
