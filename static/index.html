@@ -139,7 +139,7 @@ kbd{font-family:var(--mono);font-size:10px;border:1px solid var(--line);border-r
   <aside id="left">
     <div class="sec"><h3>Images in file</h3><div id="images" class="hint">Open an .xisf file</div></div>
     <div class="sec"><h3>Display</h3>
-      <div class="row"><label>Stretch</label><select id="stretch"><option value="auto">Auto (STF)</option><option value="linear">Linear</option></select></div>
+      <div class="row"><label>Stretch</label><select id="stretch"><option value="auto">Auto (STF)</option><option value="linear">Linear</option><option value="export" title="Previews the shared export stretch on the frame shown. The stretched export itself is base + meteors; this is the displayed frame with the same black, sky brightness and white balance.">Export stretch</option></select></div>
       <div class="row"><label>Channel</label><select id="channel"><option value="rgb">RGB</option><option value="lum">Luminance</option><option value="r">R</option><option value="g">G</option><option value="b">B</option></select></div>
       <div class="row"><label>Overlays</label><input type="checkbox" id="ovl" checked></div>
       <div class="row"><label>Candidates</label><input type="checkbox" id="ovlCand" checked></div>
@@ -171,6 +171,7 @@ kbd{font-family:var(--mono);font-size:10px;border:1px solid var(--line);border-r
 
   <main id="viewer">
     <canvas id="cv"></canvas>
+    <div id="expTag" style="display:none;position:absolute;left:10px;top:10px;font-size:11px;background:#000a;padding:4px 8px;border-radius:5px" title="Previews the shared export stretch on the frame shown"></div>
     <div id="hud">—</div>
     <div id="busy"><div id="busyText">Working…</div></div>
   </main>
@@ -765,6 +766,7 @@ document.querySelectorAll('#expSec input, #expSec select').forEach(e => e.addEve
   if (e.id === 'expColour') updateColourPanel();
   else if (['expPad','expExt','expFeather'].includes(e.id)) schedulePreview();
   if (['expBlack','expSky','expSkyR'].includes(e.id)) skyLegacy = false;
+  if (['expNeutral','expBase','expBlack','expSky','expSkyR'].includes(e.id)) expTouched = true;
   if (['expNeutral','expBase','expBlack','expSky','expSkyR','oStretched'].includes(e.id)) loadHist();   // refreshes the estimate and the colour preview when done
   refreshEst();
 }));
@@ -815,13 +817,14 @@ async function loadHist_(auto){
     $('#histInfo').textContent = (sv.stretch > 0 ? 'Stretched' : 'Linear') + ' ' + (base ? 'base' : 'reference') +
       ` · median ${h.median.map(x=>x.toFixed(4)).join(' / ')} (${h.median.map(x=>Math.round(x*BL)).join(' / ')} of 65535) · clipped high ${(Math.max(...h.clipped_high)*100).toFixed(2)}%`;
     refreshEst(); schedulePreview();
+    if (expTouched){ expTouched = false; expPreviewSoon(); } else if ($('#stretch').value === 'export') expPreviewSoon();
   } catch(e){ if (my === histSeq){ $('#histInfo').textContent = e.message; $('#strInfo').textContent = 'stretch factor: -'; } }
 }
 // sky slider: keep the number in step while dragging, solve the factor when the value settles
 let skyTimer = 0;
-$('#expSkyR').addEventListener('input', () => { $('#expSky').value = $('#expSkyR').value; skyLegacy = false; clearTimeout(skyTimer); skyTimer = setTimeout(loadHist, 150); });
+$('#expSkyR').addEventListener('input', () => { $('#expSky').value = $('#expSkyR').value; skyLegacy = false; expTouched = true; clearTimeout(skyTimer); skyTimer = setTimeout(loadHist, 150); });
 $('#expSky').addEventListener('change', () => { $('#expSkyR').value = $('#expSky').value; });
-$('#btnStrAuto').onclick = () => { setPick(false); loadHist(true); };
+$('#btnStrAuto').onclick = () => { setPick(false); expTouched = true; loadHist(true); };
 // ---- background picker: click an empty patch of sky, black = median - 2.5 sigma of the patch (per channel)
 const PICK_R = 12;     // patch half-size: 25 x 25 px
 function setPick(on){
@@ -838,7 +841,7 @@ async function doPick(ix, iy){
   try {
     const base = $('#expBase').value.trim();
     const r = await api(`/api/sample_black?x=${x}&y=${y}&r=${PICK_R}` + (base ? '&path='+encodeURIComponent(base) : '') + ($('#expNeutral').checked ? '&neutral=1' : ''));
-    skyLegacy = false; setBlack(r.black);
+    skyLegacy = false; setBlack(r.black); expTouched = true;
     msg('#pickMsg', `Patch at ${x}, ${y}: sky ${r.median.map(v=>Math.round(v*BL)).join(' / ')}, noise ${r.sigma.map(v=>Math.round(v*BL)).join(' / ')} (of 65535) -> black ${$('#expBlack').value}`, 'ok');
     loadHist();
   } catch(e){ msg('#pickMsg', e.message, 'err'); }
@@ -862,14 +865,44 @@ async function selectImage(i){
   if (first || !st.preview) fit();
   draw();
 }
-async function loadPreview(){
+// Export-stretch mode of the viewer: the shared stretch controls drive the image shown.
+function expQuery(){
+  if ($('#stretch').value !== 'export') return '';
+  const bl = parseBlack(), base = $('#expBase').value.trim();
+  return '&factor=' + (+$('#expStrength').value || 0) + (bl ? '&black=' + bl.join(',') : '') + ($('#expNeutral').checked ? '&neutral=1' : '') + (base ? '&base=' + encodeURIComponent(base) : '');
+}
+const expSkyText = () => (skyLegacy ? 'saved factor' : 'sky ' + Math.round(skyFrac()*100) + ' %');
+async function loadPreview(quiet){
   const im = st.info.images[st.cur];
   const outw = Math.min(2400, im.width);
-  const url = `/api/preview?image=${st.cur}&outw=${outw}&stretch=${$('#stretch').value}&channel=${$('#channel').value}&t=${Date.now()}`;
-  busy(true, 'Rendering preview…');
+  const url = `/api/preview?image=${st.cur}&outw=${outw}&stretch=${$('#stretch').value}&channel=${$('#channel').value}${expQuery()}&t=${Date.now()}`;
+  if (!quiet) busy(true, 'Rendering preview…');
   try {
     st.preview = await loadImg(url); st.previewW = st.preview.width; st.hi = null; st.hiKey='';
-  } finally { busy(false) }
+  } finally { if (!quiet) busy(false) }
+}
+let expPrev = 'auto', expTouched = false, pvTimer = 0, expBusy = false, expAgain = false;
+function expTagUpdate(){
+  const on = $('#stretch').value === 'export';
+  $('#expTag').style.display = on ? '' : 'none';
+  if (!on) return;
+  $('#expTag').innerHTML = 'Export stretch preview · ' + expSkyText() + ' · <a href="#" id="expBack" style="color:#4fd1ff">Back to ' + (expPrev === 'linear' ? 'Linear' : 'Auto (STF)') + '</a>';
+  $('#expBack').onclick = e => { e.preventDefault(); setStretchMode(expPrev); };
+}
+async function setStretchMode(m){ $('#stretch').value = m; expTagUpdate(); await loadPreview(); draw(); }
+function expPreviewSoon(){      // debounced; one request in flight, the latest settings win
+  if (!st.info) return;
+  if ($('#stretch').value !== 'export'){ expPrev = $('#stretch').value; $('#stretch').value = 'export'; }
+  expTagUpdate();
+  clearTimeout(pvTimer); pvTimer = setTimeout(expRun, 120);
+}
+async function expRun(){
+  if (expBusy){ expAgain = true; return; }
+  expBusy = true;
+  try {
+    do { expAgain = false; if ($('#stretch').value === 'export' && +$('#expStrength').value > 0){ await loadPreview(true); expTagUpdate(); draw(); } } while (expAgain);
+  } catch(e){ msg('#pickMsg', 'Export stretch preview: ' + e.message, 'err'); }
+  finally { expBusy = false; }
 }
 const loadImg = url => new Promise((res, rej) => { const im = new Image(); im.onload = () => res(im); im.onerror = () => rej(new Error('image load failed')); im.src = url; });
 
@@ -942,12 +975,12 @@ function visible(){
   const x2 = Math.min(st.W, Math.ceil(ox + r.width/s)), y2 = Math.min(st.H, Math.ceil(oy + r.height/s));
   return {x, y, w: x2-x, h: y2-y, outw: Math.min(Math.ceil((x2-x)*s*devicePixelRatio), 2600)};
 }
-const hiKeyNow = () => { const v = visible(); return [st.cur, v.x, v.y, v.w, v.h, v.outw, $('#stretch').value, $('#channel').value].join(','); };
+const hiKeyNow = () => { const v = visible(); return [st.cur, v.x, v.y, v.w, v.h, v.outw, $('#stretch').value, $('#channel').value, expQuery()].join(','); };
 async function fetchHi(){
   const v = visible(); if (v.w<=0||v.h<=0) return;
   const key = hiKeyNow();
   if (st.hiKey === key) return; st.hiKey = key;
-  const url = `/api/crop?image=${st.cur}&x=${v.x}&y=${v.y}&w=${v.w}&h=${v.h}&outw=${Math.max(64,v.outw)}&stretch=${$('#stretch').value}&channel=${$('#channel').value}`;
+  const url = `/api/crop?image=${st.cur}&x=${v.x}&y=${v.y}&w=${v.w}&h=${v.h}&outw=${Math.max(64,v.outw)}&stretch=${$('#stretch').value}&channel=${$('#channel').value}${expQuery()}`;
   try { const img = await loadImg(url); if (hiKeyNow() === key){ st.hi = {img, key, ...v}; draw(); } } catch(e){}
 }
 function streakColor(t){ return t.accepted ? 'rgba(255,106,61,0.95)' : 'rgba(242,193,78,0.85)'; }
@@ -1419,7 +1452,9 @@ document.querySelectorAll('.tabs button').forEach(b => b.onclick = () => {
   if (b.dataset.tab === 't-exp'){ loadHist(); refreshEst(); }
   else setPick(false);
 });
-['#stretch','#channel'].forEach(s => $(s).onchange = async () => { await loadPreview(); draw(); });
+['#stretch','#channel'].forEach(s => $(s).onchange = async () => {
+  if (s === '#stretch' && $('#stretch').value === 'export' && !(+$('#expStrength').value > 0)) await loadHist();   // the factor comes from the Export tab's solve
+  expTagUpdate(); await loadPreview(); draw(); });
 ['#ovl','#ovlCand','#ovlRad'].forEach(s => $(s).onchange = draw);
 $('#btnFit').onclick = fit;
 $('#btn100').onclick = () => { const r=cv.getBoundingClientRect(); const [cx,cy]=toImage(r.width/2,r.height/2); zoomTo(1/devicePixelRatio,cx,cy); };

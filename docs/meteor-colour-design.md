@@ -22,6 +22,8 @@ Status: **implemented** (see the status section below). Design recorded 2026-12-
 
 - Shared stretch UI: Black is shown and typed on a 16-bit scale (0-65535; 0-255 would be too coarse for linear sky at about 1% of full scale) but stored in 0-1. Pick samples a 25 px sky patch of the base (`GET /api/sample_black`) and sets black by the Auto rule. Stretch is set as Sky brightness (%, default 20). The factor is solved by `solve_stretch()` and shown read-only. The batch export has its own Export tab.
 
+- Viewer "Export stretch" mode (Display > Stretch): shows the displayed frame with the shared export stretch (black, sky brightness, neutral). `/api/preview` and `/api/crop` take `stretch=export`. Touching a shared-stretch control switches to it automatically and updates live (debounced). An overlay link goes back to the previous mode.
+
 **Remains**
 
 - Test the core tint on a set that has clipped cores.

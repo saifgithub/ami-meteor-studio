@@ -105,7 +105,7 @@ def _stretch_params(i: int, mode: str):
     return params
 
 
-def _render(i: int, region=None, outw: int = 1600, mode: str = "auto", channel: str = "rgb") -> bytes:
+def _render(i: int, region=None, outw: int = 1600, mode: str = "auto", channel: str = "rgb", exp=None) -> bytes:
     img = _doc().images[i]
     d = img.normalized()
     H, W = d.shape[1:]
@@ -119,13 +119,22 @@ def _render(i: int, region=None, outw: int = 1600, mode: str = "auto", channel: 
     if step > 1:
         hh, ww = (h // step) * step, (w // step) * step
         view = view[:, :hh, :ww].reshape(view.shape[0], hh // step, step, ww // step, step).mean(axis=(2, 4))
-    params = _stretch_params(i, mode)
     out = []
-    for c, (lo, hi, m) in zip(view, params):
-        v = np.clip((c - lo) / (hi - lo), 0, 1)
-        if mode != "linear" and abs(m - 0.5) > 1e-6:
-            v = _mtf(m, v)
-        out.append(v)
+    if mode == "export":       # the shared export stretch on the (downsampled) frame shown
+        if not exp or not exp.get("factor", 0) > 0:
+            raise HTTPException(400, "Export stretch needs a factor")
+        bl = np.asarray(exp["black"], np.float32)
+        if bl.size != view.shape[0]:
+            bl = np.full(view.shape[0], float(bl.mean()), np.float32)
+        g = exp.get("gains")
+        g = np.asarray(g, np.float32) if g is not None and len(g) == view.shape[0] else None
+        out = list(colour_mod.arcsinh_stretch(view, bl, exp["factor"], gains=g))
+    else:
+        for c, (lo, hi, m) in zip(view, _stretch_params(i, mode)):
+            v = np.clip((c - lo) / (hi - lo), 0, 1)
+            if mode != "linear" and abs(m - 0.5) > 1e-6:
+                v = _mtf(m, v)
+            out.append(v)
     if channel in ("r", "g", "b") and len(out) == 3:
         out = [out["rgb".index(channel)]]
     if channel == "lum" or len(out) == 1:
@@ -237,17 +246,24 @@ def info():
 
 
 @app.get("/api/preview")
-def preview(image: int = 0, outw: int = 2000, stretch: str = "auto", channel: str = "rgb"):
+def preview(image: int = 0, outw: int = 2000, stretch: str = "auto", channel: str = "rgb",
+            black: str = "", factor: float = 0.0, neutral: bool = False, base: str = ""):
+    """stretch=export: the shared export stretch (black = comma list 0..1, empty = auto; factor =
+    arcsinh factor; neutral = the base white balance gains; base = the base file the export uses,
+    default the set's reference) applied to the downsampled frame."""
     with LOCK:
-        return Response(_render(image, None, outw, stretch, channel), media_type="image/jpeg",
+        exp = _export_stretch(black, factor, neutral, base) if stretch == "export" else None
+        return Response(_render(image, None, outw, stretch, channel, exp), media_type="image/jpeg",
                         headers={"Cache-Control": "no-store"})
 
 
 @app.get("/api/crop")
 def crop(image: int, x: float, y: float, w: float, h: float, outw: int = 1200,
-         stretch: str = "auto", channel: str = "rgb"):
+         stretch: str = "auto", channel: str = "rgb",
+         black: str = "", factor: float = 0.0, neutral: bool = False, base: str = ""):
     with LOCK:
-        return Response(_render(image, (x, y, w, h), outw, stretch, channel), media_type="image/jpeg",
+        exp = _export_stretch(black, factor, neutral, base) if stretch == "export" else None
+        return Response(_render(image, (x, y, w, h), outw, stretch, channel, exp), media_type="image/jpeg",
                         headers={"Cache-Control": "no-store"})
 
 
@@ -1113,6 +1129,26 @@ def _neutral_for(key, data, full, p, image: int):
         NEU_CACHE.clear()
         NEU_CACHE[key] = neu
     return neu
+
+
+EXP_AUTO: dict = {}
+
+
+def _export_stretch(black: str, factor: float, neutral: bool, base: str) -> dict:
+    """Black / factor / white balance gains for the viewer's export-stretch preview, from the same
+    source the export uses (the base file, else the reference).  Gains and the automatic black
+    point are cached per source."""
+    key, data, full, p = _hist_source(base.strip(), 0)
+    neu = _neutral_for(key, data, full, p, 0) if neutral else None
+    bl = [float(x) for x in black.split(",") if x.strip()]
+    if not bl:
+        ak = (key, bool(neu))
+        bl = EXP_AUTO.get(ak)
+        if bl is None:
+            bl = [float(x) for x in colour_mod.auto_stretch_params(data, neutral=neu)["black"]]
+            EXP_AUTO.clear()
+            EXP_AUTO[ak] = bl
+    return {"black": bl, "factor": factor, "gains": neu["gains"] if neu else None}
 
 
 @app.get("/api/histogram")
