@@ -322,13 +322,10 @@ def _profile_map(im) -> tuple[np.ndarray, bool]:
     return lum, diff
 
 
-@app.get("/api/profile")
-def api_profile(x1: float, y1: float, x2: float, y2: float, image: int = 0, step: float = 2.0):
-    """Brightness along a line, extended past both ends: core (5 px across) minus the median of side
-    bands 8-10 px out. t = distance in px from (x1, y1); `ends` are the t of the two ends."""
-    with LOCK:
-        im = _doc().images[image]
-        lum, diff = _profile_map(im)
+def _line_profile(lum: np.ndarray, x1: float, y1: float, x2: float, y2: float, ext: float, step: float):
+    """Sample the brightness profile along (x1,y1)->(x2,y2), extended `ext` px past both ends: core
+    (5 px across) minus the median of side bands 8-10 px out. Returns t (px from (x1, y1)), d, the
+    noise of one sample, the unit direction and the line length."""
     H, W = lum.shape
     v = np.array([x2 - x1, y2 - y1], float)
     L = float(np.hypot(*v))
@@ -336,7 +333,6 @@ def api_profile(x1: float, y1: float, x2: float, y2: float, image: int = 0, step
         raise HTTPException(400, "Line too short")
     u = v / L
     nrm = np.array([-u[1], u[0]])
-    ext = max(40.0, 0.3 * L)
     t = np.arange(-ext, L + ext + 1e-6, max(step, 0.5))
     core_o = np.arange(-2, 3, 1.0)
     side_o = np.array([-10, -9, -8, 8, 9, 10], float)
@@ -354,9 +350,89 @@ def api_profile(x1: float, y1: float, x2: float, y2: float, image: int = 0, step
     sig_px = float(np.median(np.abs(sv - np.median(sv))) * 1.4826) if sv.size > 20 else 0.0
     # noise of one profile sample: mean of 5 core px minus the median of 6 side px
     noise = sig_px * float(np.sqrt(1 / 5 + 1.57 / 6))
+    return t, d, noise, u, L
+
+
+@app.get("/api/profile")
+def api_profile(x1: float, y1: float, x2: float, y2: float, image: int = 0, step: float = 2.0):
+    """Brightness along a line, extended past both ends. t = distance in px from (x1, y1); `ends`
+    are the t of the two ends."""
+    with LOCK:
+        im = _doc().images[image]
+        lum, diff = _profile_map(im)
+    L0 = float(np.hypot(x2 - x1, y2 - y1))
+    t, d, noise, u, L = _line_profile(lum, x1, y1, x2, y2, max(40.0, 0.3 * L0), step)
     return {"t": [round(float(a), 2) for a in t],
             "d": [None if not np.isfinite(a) else float(a) for a in d],
             "noise": noise, "ends": [0.0, L], "length": L, "diff": diff}
+
+
+def _fit_run(t, d, noise, L, step, penalty=0.7, min_score=8.0):
+    """Where the trail starts and ends along the profile. Maximum-scoring segment of the per-sample
+    significance (d / noise - penalty): a segment is worth extending while its samples average more
+    than `penalty` sigma, so the ends sit where the trail fades to the noise and short dips or
+    patches of correlated background do not move them. This is equivalent to the 30 px running-mean
+    > ~3 sigma criterion for a flat trail but does not depend on where an exact threshold crossing
+    falls in the noise. Prefers the segment that covers the middle of the line; failing that, the
+    best one overlapping the line. Returns (i0, i1) sample indices or None."""
+    n = len(d)
+    ok = np.isfinite(d)
+    z = np.where(ok, np.nan_to_num(d) / noise, 0.0) - penalty
+    z[~ok] = -penalty
+    S = np.concatenate([[0.0], np.cumsum(z)])          # S[k] = sum of z[:k]
+    m = int(np.argmin(np.abs(t - L / 2)))
+    a = int(np.argmin(S[:m + 1]))                      # segment start: lowest cumulative before the middle
+    b = int(np.argmax(S[m + 1:])) + m + 1              # end (exclusive index into S): highest after it
+    if S[b] - S[a] >= min_score and ok[a:b].any():
+        i0, i1 = a, b - 1
+    else:                                              # best segment anywhere (Kadane)
+        best, cur, st0, bs, be = 0.0, 0.0, 0, -1, -1
+        for i in range(n):
+            if cur <= 0:
+                cur, st0 = 0.0, i
+            cur += z[i]
+            if cur > best:
+                best, bs, be = cur, st0, i
+        if best < min_score or bs < 0:
+            return None
+        i0, i1 = bs, be
+    while i0 < i1 and not ok[i0]:
+        i0 += 1
+    while i1 > i0 and not ok[i1]:
+        i1 -= 1
+    if min(t[i1], L) - max(t[i0], 0.0) <= 0:           # nothing on the line itself
+        return None
+    return i0, i1
+
+
+@app.get("/api/fit_ends")
+def api_fit_ends(x1: float, y1: float, x2: float, y2: float, image: int = 0, step: float = 2.0,
+                 penalty: float = 0.7):
+    """Move both ends of a line to where the trail fades into the noise, along the line direction."""
+    with LOCK:
+        im = _doc().images[image]
+        lum, _ = _profile_map(im)
+    H, W = lum.shape
+    L0 = float(np.hypot(x2 - x1, y2 - y1))
+    ext = max(40.0, 0.3 * L0)
+    for _ in range(5):
+        t, d, noise, u, L = _line_profile(lum, x1, y1, x2, y2, ext, step)
+        if noise <= 0:
+            raise HTTPException(422, "Cannot fit: no usable noise estimate here")
+        r = _fit_run(t, d, noise, L, max(step, 0.5), penalty=penalty)
+        if r is None:
+            raise HTTPException(422, "Cannot fit ends: no trail brighter than the noise along this line")
+        i0, i1 = r
+        if (i0 > 0 and i1 < len(t) - 1) or ext > 4 * max(H, W):
+            break
+        ext *= 2
+    ta, tb = float(t[i0]), float(t[i1])
+    if tb - ta < 10:
+        raise HTTPException(422, f"Cannot fit ends: the trail found is only {tb - ta:.0f} px long")
+    nx1, ny1 = x1 + ta * u[0], y1 + ta * u[1]
+    nx2, ny2 = x1 + tb * u[0], y1 + tb * u[1]
+    return {"x1": nx1, "y1": ny1, "x2": nx2, "y2": ny2, "length": float(np.hypot(nx2 - nx1, ny2 - ny1)),
+            "angle": float(np.degrees(np.arctan2(ny2 - ny1, nx2 - nx1)))}
 
 
 class StreakList(BaseModel):

@@ -135,6 +135,8 @@ kbd{font-family:var(--mono);font-size:10px;border:1px solid var(--line);border-r
         <kbd>N</kbd>/<kbd>P</kbd> next / previous streak<br>
         <kbd>A</kbd> accept · <kbd>R</kbd> reject · <kbd>⌫</kbd> delete<br>
         <kbd>D</kbd> draw a streak (drag)<br>
+        <kbd>E</kbd> fit the selected streak's ends to the trail<br>
+        <kbd>⌘Z</kbd>/<kbd>Ctrl Z</kbd> undo · <kbd>⇧⌘Z</kbd>/<kbd>Ctrl Y</kbd> redo<br>
         scroll = zoom · drag = pan
       </div>
     </div>
@@ -172,10 +174,11 @@ kbd{font-family:var(--mono);font-size:10px;border:1px solid var(--line);border-r
         <div class="row" style="margin-top:6px">
           <button id="btnAccAll">Accept all</button><button id="btnRejCand">Reject candidates</button><button id="btnDraw">Draw <kbd>D</kbd></button>
         </div>
+        <div class="row" style="margin-top:6px"><button id="btnUndo" disabled title="Undo the last change to this frame's streaks (Cmd/Ctrl+Z)">Undo</button><button id="btnRedo" disabled title="Redo (Cmd/Ctrl+Shift+Z or Ctrl+Y)">Redo</button></div>
       </div>
       <div id="colPanel"></div>
       <div id="epPanel" style="display:none">
-        <div class="row"><span class="hint" id="epInfo">Drag an end handle to lengthen or shorten the streak.</span><button id="btnResetDet" disabled title="Restore the detected line">Reset to detected</button></div>
+        <div class="row"><span class="hint" id="epInfo">Drag an end handle to lengthen or shorten the streak.</span><span style="display:flex;gap:4px"><button id="btnFitEnds" title="Move both ends to where the trail fades into the noise (E)">Fit ends</button><button id="btnResetDet" disabled title="Restore the detected line">Reset to detected</button></span></div>
         <canvas id="profCv" title="Brightness along the line (core minus sides). Blue band: ±2 sigma. Dashed: current ends."></canvas>
       </div>
       <div class="sortrow"><label>Sort</label><select class="sortSel"><option value="time">time</option><option value="score">score</option></select></div>
@@ -482,6 +485,35 @@ async function autoSession(usedPending){
     }
   } catch(e){} finally { autoBusy = false }
 }
+// ---- undo / redo: per-frame history of st.streaks (and the selection), kept for the session
+const hist = {};
+const HIST_MAX = 50;
+function histFor(){ const k = curName(); return hist[k] || (hist[k] = {u: [], r: []}); }
+function histSnap(){ return {streaks: JSON.parse(JSON.stringify(st.streaks)), sel: st.sel}; }
+function pushUndo(){      // call BEFORE changing st.streaks
+  if (!st.info) return;
+  const h = histFor(); h.u.push(histSnap()); if (h.u.length > HIST_MAX) h.u.shift(); h.r = [];
+  updateUndoBtns();
+}
+function clearHist(){ delete hist[curName()]; updateUndoBtns(); }
+function updateUndoBtns(){
+  const h = st.info ? hist[curName()] : null;
+  $('#btnUndo').disabled = !(h && h.u.length); $('#btnRedo').disabled = !(h && h.r.length);
+}
+function histRestore(snap){
+  st.streaks = snap.streaks; st.sel = snap.sel < st.streaks.length ? snap.sel : -1;
+  profKey = ''; profData = null; epDrag = null;
+  updateRadiant(); renderList(); draw(); queueSave();
+}
+function undo(){
+  const h = histFor(); if (!h.u.length) return;
+  h.r.push(histSnap()); histRestore(h.u.pop()); updateUndoBtns();
+}
+function redo(){
+  const h = histFor(); if (!h.r.length) return;
+  h.u.push(histSnap()); histRestore(h.r.pop()); updateUndoBtns();
+}
+$('#btnUndo').onclick = undo; $('#btnRedo').onclick = redo;
 // ---- autosave
 let saveTimer = null, saveSnap = null;
 function setSaveInd(text, kind){ const e = $('#saveInd'); e.textContent = text; e.className = kind || ''; }
@@ -889,7 +921,7 @@ window.addEventListener('mousemove', e => {
     const [x, y] = toImage(mx, my);
     if (!epDrag.moved){
       if (Math.hypot(x - t['x'+epDrag.end], y - t['y'+epDrag.end]) * st.view.s < 1) return;
-      epDrag.moved = true;
+      epDrag.moved = true; pushUndo();
       if (!t.det) t.det = {x1:t.x1, y1:t.y1, x2:t.x2, y2:t.y2, length:t.length, angle:t.angle};
       t.edited = true;
     }
@@ -920,7 +952,7 @@ window.addEventListener('mouseup', e => {
   if (drawing){
     const L = Math.hypot(drawing.x2-drawing.x1, drawing.y2-drawing.y1);
     if (L > 10){
-      const id = Math.max(0, ...st.streaks.map(t=>t.id)) + 1;
+      const id = Math.max(0, ...st.streaks.map(t=>t.id)) + 1; pushUndo();
       st.streaks.push({id, ...drawing, width:5, accepted:true, manual:true, source:'manual', line_snr:0, coverage:0, snr:0,
         length:L, angle: Math.atan2(drawing.y2-drawing.y1, drawing.x2-drawing.x1)*180/Math.PI});
       st.sel = st.streaks.length-1; updateRadiant(); renderList(); queueSave();
@@ -1012,9 +1044,26 @@ function updateEditPanel(){
 }
 $('#btnResetDet').onclick = () => {
   const t = st.streaks[st.sel]; if (!t || !t.det) return;
-  Object.assign(t, t.det); delete t.det; delete t.edited;
+  pushUndo(); Object.assign(t, t.det); delete t.det; delete t.edited;
   updateRadiant(); renderList(); draw(); queueSave();
 };
+let fitBusy = false;
+async function fitEnds(){
+  const t = st.streaks[st.sel]; if (!t || fitBusy) return;
+  fitBusy = true; $('#btnFitEnds').disabled = true;
+  const keep = t.id;
+  try {
+    const r = await api(`/api/fit_ends?image=${st.cur}&x1=${t.x1}&y1=${t.y1}&x2=${t.x2}&y2=${t.y2}`);
+    const c = st.streaks[st.sel];
+    if (!c || c.id !== keep) return;
+    pushUndo();
+    if (!c.det) c.det = {x1:c.x1, y1:c.y1, x2:c.x2, y2:c.y2, length:c.length, angle:c.angle};
+    c.edited = true; c.x1 = r.x1; c.y1 = r.y1; c.x2 = r.x2; c.y2 = r.y2; c.length = r.length; c.angle = r.angle;
+    updateRadiant(); renderList(); draw(); queueSave();
+  } catch(e){ msg('#detMsg', 'Fit ends: ' + e.message, 'err'); }
+  finally { fitBusy = false; $('#btnFitEnds').disabled = false; }
+}
+$('#btnFitEnds').onclick = fitEnds;
 window.addEventListener('resize', () => drawProfile());
 
 // ---------------------------------------------------------------- streak list
@@ -1039,7 +1088,7 @@ function renderList(){
     </div>`; }).join('') || '<div class="sec hint">No streaks yet. Run detection, or press D and drag on the image to mark one by hand.</div>';
   document.querySelectorAll('.st').forEach(e => e.onclick = ev => {
     const i = +e.dataset.i;
-    if (ev.target.dataset.a !== undefined){ st.streaks[i].accepted = !st.streaks[i].accepted; updateRadiant(); renderList(); draw(); queueSave(); return; }
+    if (ev.target.dataset.a !== undefined){ pushUndo(); st.streaks[i].accepted = !st.streaks[i].accepted; updateRadiant(); renderList(); draw(); queueSave(); return; }
     focusStreak(i);
   });
   const t = st.streaks[st.sel];
@@ -1047,8 +1096,10 @@ function renderList(){
   const sel = document.querySelector('.st.sel'); if (sel) sel.scrollIntoView({block:'nearest'});
   updateColourPanel();
   updateEditPanel();
+  updateUndoBtns();
 }
 // ---- per-meteor colour (manual mode)
+let colUndoT = 0, colUndoId = null;
 function updateColourPanel(){
   const box = $('#colPanel'), manual = $('#expColour').value === 'manual', t = st.streaks[st.sel];
   if (!manual || !t){ box.innerHTML = ''; return; }
@@ -1065,6 +1116,8 @@ function updateColourPanel(){
   const sync = () => { $('#cGainV').textContent = (+$('#cGain').value).toFixed(2); $('#cSatV').textContent = (+$('#cSat').value).toFixed(2); $('#cSmV').textContent = (+$('#cSm').value).toFixed(2); };
   sync();
   const set = () => { const c = st.streaks[st.sel]; if (!c) return;
+    if (!colUndoT || performance.now() - colUndoT > 1000 || colUndoId !== c.id) pushUndo();   // one entry per burst of slider moves
+    colUndoT = performance.now(); colUndoId = c.id;
     c.colour_mode = $('#cMode').value || undefined; c.gain = +$('#cGain').value; c.saturation = +$('#cSat').value;
     c.smooth = +$('#cSm').value; c.core_tint = $('#cCore').checked; sync(); queueSave(); };
   ['cMode','cGain','cSat','cSm','cCore'].forEach(id => $('#'+id).oninput = set);
@@ -1106,25 +1159,33 @@ $('#btnDetect').onclick = async () => {
   try {
     const r = await api('/api/detect', {image: +$('#detSrc').value, params, reference: $('#useRef').checked});
     const manual = st.streaks.filter(t => t.manual);
+    clearHist();
     st.streaks = r.streaks.concat(manual.map((t,k) => ({...t, id: r.streaks.length + k + 1})));
     st.sel = -1; updateRadiant(); renderList(); draw(); queueSave();
     const acc = r.streaks.filter(t=>t.accepted).length;
     msg('#detMsg', `Found ${acc} streaks and ${r.streaks.length-acc} weaker candidates in ${r.info.seconds}s${r.info.reference?' (reference subtracted)':''}.`, 'ok');
   } catch(e){ msg('#detMsg', e.message, 'err') } finally { busy(false) }
 };
-$('#btnAccAll').onclick = () => { st.streaks.forEach(t=>t.accepted=true); updateRadiant(); renderList(); draw(); queueSave(); };
-$('#btnRejCand').onclick = () => { st.streaks = st.streaks.filter(t=>t.accepted); st.sel=-1; renderList(); draw(); queueSave(); };
+$('#btnAccAll').onclick = () => { pushUndo(); st.streaks.forEach(t=>t.accepted=true); updateRadiant(); renderList(); draw(); queueSave(); };
+$('#btnRejCand').onclick = () => { pushUndo(); st.streaks = st.streaks.filter(t=>t.accepted); st.sel=-1; renderList(); draw(); queueSave(); };
 $('#btnDraw').onclick = () => setDraw(!st.drawMode);
 
 window.addEventListener('keydown', e => {
   if (['INPUT','SELECT','TEXTAREA'].includes(document.activeElement.tagName) || $('#fb').open) return;
+  if ((e.metaKey || e.ctrlKey) && !e.altKey){
+    const k = e.key.toLowerCase();
+    if (k === 'z'){ e.preventDefault(); e.shiftKey ? redo() : undo(); return; }
+    if (k === 'y' && e.ctrlKey){ e.preventDefault(); redo(); return; }
+    return;
+  }
   const n = st.streaks.length;
   if (e.key==='n'||e.key==='N'||e.key==='ArrowDown'){ if(n){ focusStreak((st.sel+1)%n); e.preventDefault(); } }
   else if (e.key==='p'||e.key==='P'||e.key==='ArrowUp'){ if(n){ focusStreak((st.sel-1+n)%n); e.preventDefault(); } }
-  else if ((e.key==='a'||e.key==='A') && st.streaks[st.sel]){ st.streaks[st.sel].accepted = true; updateRadiant(); renderList(); draw(); queueSave(); }
-  else if ((e.key==='r'||e.key==='R') && st.streaks[st.sel]){ st.streaks[st.sel].accepted = false; updateRadiant(); renderList(); draw(); queueSave(); }
-  else if ((e.key==='Backspace'||e.key==='Delete') && st.streaks[st.sel]){ st.streaks.splice(st.sel,1); st.sel=-1; updateRadiant(); renderList(); draw(); queueSave(); }
+  else if ((e.key==='a'||e.key==='A') && st.streaks[st.sel]){ pushUndo(); st.streaks[st.sel].accepted = true; updateRadiant(); renderList(); draw(); queueSave(); }
+  else if ((e.key==='r'||e.key==='R') && st.streaks[st.sel]){ pushUndo(); st.streaks[st.sel].accepted = false; updateRadiant(); renderList(); draw(); queueSave(); }
+  else if ((e.key==='Backspace'||e.key==='Delete') && st.streaks[st.sel]){ pushUndo(); st.streaks.splice(st.sel,1); st.sel=-1; updateRadiant(); renderList(); draw(); queueSave(); }
   else if (e.key==='d'||e.key==='D') setDraw(!st.drawMode);
+  else if (e.key==='e'||e.key==='E'){ if (st.streaks[st.sel]) fitEnds(); }
   else if (e.key==='f'||e.key==='F') fit();
   else if (e.key==='1'){ const r=cv.getBoundingClientRect(); const [cx,cy]=toImage(r.width/2,r.height/2); zoomTo(1/devicePixelRatio,cx,cy); }
   else if (e.key==='Escape'){ setDraw(false); st.sel=-1; renderList(); draw(); }

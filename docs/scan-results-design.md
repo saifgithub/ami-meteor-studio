@@ -22,6 +22,8 @@ Status: **implemented** (see the status section below). Design recorded 2026-12-
 - Nothing from the build order. The fix to the median key (above) is open.
 
 - Streak end editing: with a streak selected, drag either end handle to lengthen, shorten or re-aim it. The first drag stores the detected line (`det`) and marks the streak `edited`, which shows as a tag. A rescan never moves an edited or hand-drawn streak. "Reset to detected" restores the line. A brightness profile under the streak (`GET /api/profile`) shows the frame minus the set's median along the line and past both ends: raw samples, a ~30 px running mean, the ±2σ noise band and the current ends. It updates live while you drag.
+- Fit ends (button or E, `GET /api/fit_ends`) moves both ends along the line to where the trail fades into the noise. It takes the maximum-scoring stretch of the profile's per-sample significance (d/sigma - 0.7) and widens the window if the trail runs past it. It is conservative at a very faint head, where it may stop 30-45 px short. Plain 2-sigma threshold crossings were tried first and moved by 50 px under half-pixel shifts. A fit counts as an edit.
+- Undo/redo (Cmd/Ctrl+Z, Cmd/Ctrl+Shift+Z or Ctrl+Y, plus buttons) covers drags, Fit ends, Reset, draw, delete, accept/reject (single and bulk) and per-meteor colour. History is per frame, up to 50 steps, and lasts for the browser session. A fresh detection run clears that frame's history.
 
 ## Problem
 
