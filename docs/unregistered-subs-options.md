@@ -51,7 +51,9 @@ Instead of one reference for the whole night, compare each sub with the median o
 - Exported layers stay in each sub's own geometry, so placing them on a master still needs registration somewhere (see point 4 above).
 - Work: a third Reference choice ("Neighbours") in Batch, a rolling median, optionally a per-pair shift estimate. Moderate.
 
-### C. Built-in registration with a sky mask (biggest)
+### C. Built-in registration with a sky mask (biggest): not planned
+
+**Decision (December 2026): we will not build this.** Users register in PixInsight, Siril or a landscape stacker; the app checks the result (Option D) and copes with what it can (A and B). The notes below are kept for reference.
 
 The app registers subs itself, using only stars in the sky region from Option A.
 
@@ -79,7 +81,7 @@ Catches the most common user mistakes without risking worse results than a prope
 1. **A (foreground mask):** small, and helps every landscape set.
 2. **D (checks):** the registration check is done; the debayer and calibration checks are left, plus a pre-scan check so a wrong master is caught before a full scan.
 3. **B (neighbours):** try it on the failed Geminid subs. If it works well enough, C may not be needed.
-4. **C (registration):** only if B isn't enough, or if lining layers up with the master without another program becomes a priority.
+4. ~~**C (registration)**~~: not planned (see C).
 
 ## Not planned: calibration and debayering
 
