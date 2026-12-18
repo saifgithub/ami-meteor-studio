@@ -14,6 +14,9 @@ Status: **implemented** (see the status section below). Design recorded 2026-12-
 - Endpoints: `POST /api/batch/start`, `GET /api/batch`, `POST /api/batch/cancel`, `POST /api/session/rescore`. The Batch tab has the flags, sorting and a hits-only list.
 - All image formats are accepted (`formats.open_image`). The orientation check runs first and offers a flip.
 
+- Trail length (engine `scan-2`, median mode). The strict star mask in `detect.signal_map` chops a bright trail whose core breaks into short pieces, so lines covered only a trail's faint ends (10X09516: 82 px of about 290; 10X09418: two pieces of one trail). Detection still uses the strict mask, which keeps faint satellite trails out. A found trail's ends are walked on a second map (`signal_maps`) where pieces within 2 px count as one component, masked pixels are "no data" and short dips are bridged. Pieces whose endpoints lie on one line are joined (`_join_refined`). Significance is still judged on the strict map, so a chain of star residuals doesn't score higher. On the 21-frame set: the same 15 meteors plus 09418 and 09433 accepted, the 4 meteor-free frames have no accepts, and lines are longer throughout.
+- Rescan after review (`Session.frame_streaks`): a detected streak you accepted or rejected takes the rescan's line, and keeps your choice and your own fields. Pieces of one trail collapse into one line. Hand-drawn streaks are never touched.
+
 **Differs from the design**
 
 - Scan key: detector parameters plus the reference identity. Decision: for a median reference the identity is "median-of-set", not the frame-list hash, so one changed frame does not force a full rescan. Stale frames are found by size and mtime. In the code, `run_scan` keys a median by its mode only ("median-all" or "median-sample").

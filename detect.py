@@ -18,6 +18,8 @@ from __future__ import annotations
 
 from dataclasses import dataclass, asdict
 
+import warnings
+
 import numpy as np
 from scipy import ndimage as ndi
 from scipy.signal import fftconvolve
@@ -86,9 +88,23 @@ def _robust_sigma(a: np.ndarray) -> tuple[float, float]:
 def signal_map(data: np.ndarray, kind: str, star_clip: float = 8.0,
                reference: np.ndarray | None = None) -> np.ndarray:
     """data is (C,H,W) or (H,W). Returns float32 (H,W) where streaks are > 0."""
+    return signal_maps(data, kind, star_clip, reference)[0]
+
+
+def signal_maps(data: np.ndarray, kind: str, star_clip: float = 8.0,
+                reference: np.ndarray | None = None) -> tuple[np.ndarray, np.ndarray]:
+    """(detection map, measuring map).
+
+    The detection map masks every short or round bright component as a star.
+    That also chops a bright trail whose core noise breaks into short pieces,
+    so once a trail is found its length and strength are measured on the
+    second map, where pieces within a couple of px count as one component and
+    a fragmented trail survives as a whole. Detecting on that map instead
+    would also unmask faint satellite trails, which the strict mask keeps out.
+    """
     lum = data.mean(axis=0, dtype=np.float32) if data.ndim == 3 else data.astype(np.float32)
     if kind == "rejection":
-        return lum
+        return lum, lum
     # Registered frames have an empty (exactly 0) border where the frame was
     # shifted; its edge looks like a perfect line, so exclude it.
     invalid = (data == 0).all(axis=0) if data.ndim == 3 else (data == 0)
@@ -113,21 +129,34 @@ def signal_map(data: np.ndarray, kind: str, star_clip: float = 8.0,
     res = lum - bg[: lum.shape[0], : lum.shape[1]]
     _, sig = _robust_sigma(res)
     z = res / sig
+    zm = z.copy()
     z[_star_mask(z)] = 0.0
+    zm[_star_mask(zm, link=2)] = 0.0
     if has_border:
-        z[ndi.binary_dilation(invalid, iterations=40)] = 0.0
-    return np.clip(z, -star_clip, star_clip).astype(np.float32)
+        bd = ndi.binary_dilation(invalid, iterations=40)
+        z[bd] = 0.0
+        zm[bd] = 0.0
+    return (np.clip(z, -star_clip, star_clip).astype(np.float32),
+            np.clip(zm, -star_clip, star_clip).astype(np.float32))
 
 
-def _star_mask(z: np.ndarray, k: float = 4.0, max_elong: float = 3.0, grow: int = 3) -> np.ndarray:
+def _star_mask(z: np.ndarray, k: float = 4.0, max_elong: float = 3.0, grow: int = 3,
+               link: int = 0) -> np.ndarray:
     """Mask compact bright sources (stars), keeping elongated ones (trails).
 
     Components above k-sigma are measured by their second moments; anything
     that is short or round is a star and gets masked (dilated a bit to
     cover the halo). A meteor's component is long and thin, so it stays.
+    Pixels within `link` px of each other count as one component: noise breaks
+    a faint trail's bright core into short pieces, and judged one by one each
+    piece looks like a star and the core gets masked out.
     """
     hot = z > k
-    lab, n = ndi.label(hot, structure=np.ones((3, 3)))
+    if link > 0:
+        lab, n = ndi.label(ndi.binary_dilation(hot, iterations=link), structure=np.ones((3, 3)))
+        lab = np.where(hot, lab, 0)
+    else:
+        lab, n = ndi.label(hot, structure=np.ones((3, 3)))
     if n == 0:
         return hot
     idx = np.arange(1, n + 1)
@@ -190,7 +219,10 @@ def detect(data: np.ndarray | None, kind: str = "image", params: DetectParams | 
     is not used. Used by scan.py, which builds its own difference image."""
     diff = reference is not None or signal is not None
     p = params or (reference_params() if diff else DetectParams())
-    full = signal if signal is not None else signal_map(data, kind, p.star_clip, reference)
+    if signal is not None:
+        full = meas = signal
+    else:
+        full, meas = signal_maps(data, kind, p.star_clip, reference)
     H, W = full.shape
     small = _block_mean(full, p.bin)
     score, best_ang = anisotropy(small, p)
@@ -215,9 +247,19 @@ def detect(data: np.ndarray | None, kind: str = "image", params: DetectParams | 
         raw.append(seg)
 
     segs = _merge(raw, p)
+    def refine(s):
+        # significance on the strict map (as accepted before), ends on the measuring map
+        a = _refine(full, s, kind, robust=diff)
+        if meas is full:
+            return a
+        b = _refine(meas, a, kind, robust=diff)
+        b["line_snr"], b["coverage"] = a["line_snr"], a["coverage"]
+        return b
+
+    segs = [refine(s) for s in segs]
+    segs = _join_refined(segs, p, refine)
     streaks = []
     for s in segs:
-        s = _refine(full, s, kind, robust=diff)
         L = float(np.hypot(s["x2"] - s["x1"], s["y2"] - s["y1"]))
         if L < p.min_length:
             continue
@@ -316,6 +358,58 @@ def _merge(segs, p):
     return segs
 
 
+def _join_refined(segs, p, refine):
+    """Join pieces of one trail that the first merge kept apart.
+
+    A trail's bright stretch can be lost (masked as a star, saturated), leaving
+    its two ends as separate short pieces whose own angles are too rough for
+    _merge. Two pieces belong together when all four endpoints lie close to the
+    line through their two outermost ends; the joined line is walked again.
+    """
+    segs = list(segs)
+    changed = True
+    while changed:
+        changed = False
+        for i in range(len(segs)):
+            for j in range(i + 1, len(segs)):
+                a, b = segs[i], segs[j]
+                pts = np.array([[a["x1"], a["y1"]], [a["x2"], a["y2"]],
+                                [b["x1"], b["y1"]], [b["x2"], b["y2"]]], float)
+                d = np.linalg.norm(pts[:, None] - pts[None], axis=2)
+                k, m = np.unravel_index(np.argmax(d), d.shape)
+                if {k, m} in ({0, 1}, {2, 3}):
+                    continue                      # one contains the other: duplicates, not pieces
+                u = (pts[m] - pts[k]) / d[k, m]
+                nrm = np.array([-u[1], u[0]])
+                off = np.abs((pts - pts[k]) @ nrm).max()
+                if off > 0.5 * p.merge_offset + 0.5 * max(a["width"], b["width"]):
+                    continue
+                t = np.sort([((pts[0] + pts[1]) / 2 - pts[k]) @ u, ((pts[2] + pts[3]) / 2 - pts[k]) @ u])
+                la, lb = np.hypot(*(pts[1] - pts[0])), np.hypot(*(pts[3] - pts[2]))
+                gap = d[k, m] - la - lb
+                if gap > min(p.merge_gap, la + lb):
+                    continue
+                j_seg = {"x1": pts[k][0], "y1": pts[k][1], "x2": pts[m][0], "y2": pts[m][1],
+                         "width": max(a["width"], b["width"]), "snr": max(a["snr"], b["snr"])}
+                js = refine(j_seg)
+                # each piece was measured already: the joined trail spans at least both
+                q = np.array([[js["x1"], js["y1"]], [js["x2"], js["y2"]], pts[k], pts[m]], float)
+                tq = (q - pts[k]) @ u
+                lo, hi = q[np.argmin(tq)], q[np.argmax(tq)]
+                js.update(x1=float(lo[0]), y1=float(lo[1]), x2=float(hi[0]), y2=float(hi[1]))
+                # the joined trail is at least as significant as its best piece
+                # (its bright middle may be what the strict star mask removed)
+                js["line_snr"] = max(js["line_snr"], a["line_snr"], b["line_snr"])
+                js["coverage"] = max(js["coverage"], a["coverage"], b["coverage"])
+                segs[i] = js
+                segs.pop(j)
+                changed = True
+                break
+            if changed:
+                break
+    return segs
+
+
 def _refine(full, s, kind, robust=False):
     """Walk along the fitted line on full-res data to trim/extend ends and
     measure width and mean signal."""
@@ -323,7 +417,7 @@ def _refine(full, s, kind, robust=False):
     u, L = _seg_dir(s)
     nrm = np.array([-u[1], u[0]])
     c = np.array([(s["x1"] + s["x2"]) / 2, (s["y1"] + s["y2"]) / 2])
-    ext = 0.25 * L + 40
+    ext = 0.5 * L + 100
     t = np.arange(-L / 2 - ext, L / 2 + ext, 2.0)
     offs = np.arange(-10, 11, 1.0)
     P = c[None, None, :] + t[:, None, None] * u + offs[None, :, None] * nrm  # (T,O,2)
@@ -331,10 +425,21 @@ def _refine(full, s, kind, robust=False):
     inside = (xs >= 0) & (xs < W - 1) & (ys >= 0) & (ys < H - 1)
     vals = ndi.map_coordinates(full, [ys.clip(0, H - 1), xs.clip(0, W - 1)], order=1)
     vals = np.where(inside, vals, np.nan)
+    vals0 = vals          # masked pixels as 0: what the trail's significance is judged on
+    if robust:
+        vals = np.where(vals == 0, np.nan, vals)   # for the walk: masked = no data, not "no trail"
     # background from the outer bands, along-track profile from the core
-    core = np.nanmean(vals[:, 8:13], axis=1)
-    side = np.nanmedian(np.concatenate([vals[:, :4], vals[:, -4:]], axis=1), axis=1)
-    prof = ndi.uniform_filter1d(np.nan_to_num(core - side), 15)
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore", RuntimeWarning)
+        if True:
+            core = np.nanmean(vals[:, 8:13], axis=1)
+            side = np.nanmedian(np.concatenate([vals[:, :4], vals[:, -4:]], axis=1), axis=1)
+    d = core - side
+    if robust:   # fill short no-data stretches (a masked star on the trail) from their neighbours
+        ok = np.isfinite(d)
+        if ok.sum() > 2:
+            d = np.interp(np.arange(d.size), np.nonzero(ok)[0], d[ok])
+    prof = ndi.uniform_filter1d(np.nan_to_num(d), 15)
     sides = np.concatenate([vals[:, :4], vals[:, -4:]], axis=1)
     sides = sides[np.isfinite(sides)]
     if robust:
@@ -347,6 +452,8 @@ def _refine(full, s, kind, robust=False):
         bg_noise = float(np.std(sides)) if sides.size else 1.0
     bg_noise = max(bg_noise, 1e-12)
     on = prof > max(2.0 * bg_noise / np.sqrt(5 * 15 / 2), 1e-9)
+    if robust:   # a faint trail dips below the bar for a few px: don't cut it in two
+        on = ndi.binary_closing(on, structure=np.ones(15)) | on
     # keep the longest run that overlaps the originally detected span
     orig = (t >= -L / 2) & (t <= L / 2)
     lab, n = ndi.label(on)
@@ -363,7 +470,9 @@ def _refine(full, s, kind, robust=False):
         t0, t1 = -L / 2, L / 2
     p1, p2 = c + u * t0, c + u * t1
     seg_mask = (t >= t0) & (t <= t1)
-    cross = np.nanmean(vals[seg_mask] - side[seg_mask, None], axis=0) if seg_mask.any() else np.zeros_like(offs)
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore", RuntimeWarning)
+        cross = np.nanmean(vals[seg_mask] - side[seg_mask, None], axis=0) if seg_mask.any() else np.zeros_like(offs)
     cross = np.clip(np.nan_to_num(cross), 0, None)
     if cross.sum() > 0:
         mu = (cross * offs).sum() / cross.sum()
@@ -375,7 +484,13 @@ def _refine(full, s, kind, robust=False):
     # Significance of the trail. Use the MEDIAN of ~20 px along-track bins so
     # that a couple of bright blobs (star residuals, hot pixels) chained
     # into a "line" do not count: a real trail is bright along its length.
-    raw_core = np.nan_to_num(core - side)[seg_mask]
+    # Masked pixels count as 0 here, so a chain of star residuals between masks
+    # does not score as a bright line.
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore", RuntimeWarning)
+        core0 = np.nanmean(vals0[:, 8:13], axis=1)
+        side0 = np.nanmedian(np.concatenate([vals0[:, :4], vals0[:, -4:]], axis=1), axis=1)
+    raw_core = np.nan_to_num(core0 - side0)[seg_mask]
     n = int(seg_mask.sum())
     bs = 10  # samples per bin (2 px step -> 20 px)
     nb = n // bs

@@ -210,6 +210,20 @@ class Session:
             # rescanned after your edits: add only detections that are new
             removed = d.get("removed", [])
             nid = max([s.get("id", 0) for s in mine] + [0]) + 1
+            # A detected streak you only accepted or rejected (not drawn by hand; endpoints
+            # can't be edited) takes the rescan's line: a better detector may find the
+            # trail's full length or join its pieces. Your accept/reject is kept.
+            for s in detected:
+                hits = [i for i, m in enumerate(mine)
+                        if not m.get("manual") and same_trail(s, m, angle=12.0)]
+                if not hits:
+                    continue
+                first = mine[hits[0]]
+                # keep your own fields (per-meteor colour etc.), take the detector's geometry
+                upd = {**{k: v for k, v in first.items() if k not in s}, **s, "id": first.get("id"),
+                       "accepted": any(mine[i].get("accepted") for i in hits), "note": s.get("note", "")}
+                mine = [m for i, m in enumerate(mine) if i not in hits[1:]]
+                mine[hits[0]] = upd
             for s in detected:
                 if any(same_trail(s, m) for m in mine) or any(same_trail(s, m) for m in removed):
                     continue

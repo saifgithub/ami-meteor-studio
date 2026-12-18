@@ -56,7 +56,7 @@ from detect import (DetectParams, _block_mean, _robust_sigma, _star_mask, detect
                     radiant as _radiant, reference_params)
 from session import Session, file_id, params_key
 
-ENGINE_VERSION = "scan-1"
+ENGINE_VERSION = "scan-2"   # 2: trail ends walked on a trail-preserving map, broken pieces joined
 CACHE = _ref.CACHE_DIR / "scan"
 
 
