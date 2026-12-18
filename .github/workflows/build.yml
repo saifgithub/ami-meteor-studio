@@ -20,7 +20,7 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - { arch: arm64,  runner: macos-14 }
+          - { arch: arm64,  runner: macos-15 }   # Apple Silicon runner (macos-14 is no longer offered)
           # GitHub retired macos-13 (the old Intel runner); macos-15-intel is its replacement.
           - { arch: x86_64, runner: macos-15-intel }
     runs-on: ${{ matrix.runner }}
@@ -55,6 +55,10 @@ jobs:
             echo "NOTARY_PROFILE=ci-notary" >> "$GITHUB_ENV"
           fi
       - name: Build ${{ matrix.arch }}
+        # use the Python set up above, not a python.org copy that may be on the runner image
+        env:
+          ARM_PYTHON: ${{ env.pythonLocation }}/bin/python3
+          INTEL_PYTHON: ${{ env.pythonLocation }}/bin/python3
         run: ./packaging/build_mac.sh ${{ matrix.arch }}
       - uses: actions/upload-artifact@v4
         with:
