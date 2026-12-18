@@ -183,10 +183,14 @@ def reference_params() -> DetectParams:
                         short_accept_snr=13.0)
 
 
-def detect(data: np.ndarray, kind: str = "image", params: DetectParams | None = None,
-           source: str = "", reference: np.ndarray | None = None) -> tuple[list[Streak], dict]:
-    p = params or (reference_params() if reference is not None else DetectParams())
-    full = signal_map(data, kind, p.star_clip, reference)
+def detect(data: np.ndarray | None, kind: str = "image", params: DetectParams | None = None,
+           source: str = "", reference: np.ndarray | None = None,
+           signal: np.ndarray | None = None) -> tuple[list[Streak], dict]:
+    """`signal`: optional ready-made (H,W) signal map (as signal_map returns); then `data`
+    is not used. Used by scan.py, which builds its own difference image."""
+    diff = reference is not None or signal is not None
+    p = params or (reference_params() if diff else DetectParams())
+    full = signal if signal is not None else signal_map(data, kind, p.star_clip, reference)
     H, W = full.shape
     small = _block_mean(full, p.bin)
     score, best_ang = anisotropy(small, p)
@@ -213,7 +217,7 @@ def detect(data: np.ndarray, kind: str = "image", params: DetectParams | None = 
     segs = _merge(raw, p)
     streaks = []
     for s in segs:
-        s = _refine(full, s, kind, robust=reference is not None)
+        s = _refine(full, s, kind, robust=diff)
         L = float(np.hypot(s["x2"] - s["x1"], s["y2"] - s["y1"]))
         if L < p.min_length:
             continue
