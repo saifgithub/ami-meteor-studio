@@ -233,7 +233,7 @@ kbd{font-family:var(--mono);font-size:10px;border:1px solid var(--line);border-r
     <div class="tab on" id="t-batch">
       <div class="sec">
         <h3>Scan a folder of registered subs</h3>
-        <div class="hint">Compares every sub with a reference (the median of the subs, or your stacked master), so stars, nebulosity and gradients cancel and only moving things such as meteors are left. Much more sensitive than single-frame detection. Median references are cached, so a second scan of the same folder is quicker.</div>
+        <div class="hint">Compares every sub with a reference (the median of the subs, or your stacked master), so stars, nebulosity and gradients cancel and only moving things such as meteors are left. Much more sensitive than single-frame detection. For best results the subs should be calibrated, debayered (colour/OSC cameras) and registered. Median references are cached, so a second scan of the same folder is quicker.</div>
         <div class="row" style="margin-top:8px"><input type="text" id="batchDir" style="flex:1" placeholder="/path/to/registered" title="Folder holding your registered (aligned) sub-frames"><button id="btnBatchBrowse" title="Choose the folder of registered subs">Browse</button></div>
         <div class="row" title="What each frame is compared with: the median of the subs, or your stacked master"><label>Reference</label>
           <label style="flex:none" title="Per-pixel median of the subs themselves (up to 40 frames; for bigger sets 25 frames sampled evenly across the night). Most sensitive; first scan builds it, later scans reuse the cache."><input type="radio" name="refMode" id="refMedian" value="median" title="Per-pixel median of the subs themselves (up to 40 frames; for bigger sets 25 frames sampled evenly across the night). Most sensitive; first scan builds it, later scans reuse the cache."> Median</label>
@@ -350,6 +350,14 @@ kbd{font-family:var(--mono);font-size:10px;border:1px solid var(--line);border-r
 <dialog id="help">
   <div class="sec" style="display:flex;align-items:center;gap:6px"><h2 style="flex:1">AMI Meteor Studio: getting started</h2><button id="helpClose" title="Close the help (Esc)">Close</button></div>
   <div class="body">
+    <h4>Before you start</h4>
+    <p>The app works on <b>subs</b>: the individual exposures of your session (sub-frames, lights). For best results they should be:</p>
+    <ul>
+      <li><b>Calibrated</b> with darks, flats and bias/dark-flats, so hot pixels, dust shadows and vignetting don't show up as differences.</li>
+      <li><b>Debayered</b> if they come from a colour (OSC) camera, so they are RGB images. Mono subs are used as they are.</li>
+      <li><b>Registered</b> (aligned) to each other, and to your master if you use one, so stars cancel and the meteor positions match across files.</li>
+    </ul>
+    <p>XISF, FITS and TIFF are accepted. In PixInsight's WBPP, the registered output (for example the <code>_c_d_r</code> files) is what you want; any file names work.</p>
     <h4>Getting started</h4>
     <ol>
       <li><b>Batch.</b> <i>Browse</i> to the folder of registered subs. Choose the <b>Reference</b>: <b>Master</b> (then <i>Browse</i> to your stacked master) or <b>Median</b> (built from the subs themselves). Press <b>Scan folder</b>, or <b>Open folder</b> to reload a saved scan.</li>

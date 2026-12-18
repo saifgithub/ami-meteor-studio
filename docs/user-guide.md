@@ -1,5 +1,15 @@
 # AMI Meteor Studio: user guide
 
+## Before you start
+
+The app works on **subs**: the individual exposures of your session (sub-frames, lights). For best results they should be:
+
+- **Calibrated** with darks, flats and bias/dark-flats, so hot pixels, dust shadows and vignetting don't show up as differences.
+- **Debayered** if they come from a colour (OSC) camera, so they are RGB images. Mono subs are used as they are.
+- **Registered** (aligned) to each other, and to your master if you use one, so stars cancel and the meteor positions match across files.
+
+XISF, FITS and TIFF are accepted. In PixInsight's WBPP, the registered output (for example the `_c_d_r` files) is what you want; any file names work.
+
 ## Getting started
 
 1. **Batch.** Click *Browse* to pick the folder of registered subs. Choose the **Reference**: **Master** (then *Browse* to your stacked master) or **Median** (built from the subs themselves). Press **Scan folder**, or **Open folder** to reload a saved scan.
