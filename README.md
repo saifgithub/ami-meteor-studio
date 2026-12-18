@@ -4,7 +4,7 @@ Find, review and extract meteors from a night of astrophotography subs.
 
 AMI Meteor Studio compares each registered sub against a reference (your stacked master, or a median of the subs), finds the streaks, and lets you accept or reject each one, trim its ends and adjust its colour. It then exports meteor-only layers you can add onto your master in PixelMath, plus a combined composite, masks, a contact sheet and stretched preview pictures.
 
-<!-- TODO: screenshot -->
+![AMI Meteor Studio reviewing a Geminid meteor](docs/images/hero.jpg)
 
 ## Download
 
@@ -37,6 +37,13 @@ Your subs should be calibrated, debayered (for colour cameras) and registered. X
 2. **Meteors:** go through each frame and accept or reject its streaks.
 3. **Colour:** optionally adjust each meteor's colour.
 4. **Export:** choose an output folder and press **Export all frames**.
+
+| | |
+|---|---|
+| ![Batch scan of a folder of subs](docs/images/batch.jpg) | ![Colour panel with before and after](docs/images/colour.jpg) |
+| **Batch:** scan a whole night of subs and see which ones caught a meteor. | **Colour:** adjust each meteor with a live before and after. |
+| ![Export with the shared stretch preview](docs/images/export.jpg) | ![Built-in help guide](docs/images/help.jpg) |
+| **Export:** layers for PixInsight, plus stretched pictures previewed in the viewer. | **Help:** a getting-started guide built in, plus tooltips on every control. |
 
 The full guide is in [docs/user-guide.md](docs/user-guide.md), and in the app under **Help** (or press `?`). Your images are never modified.
 
