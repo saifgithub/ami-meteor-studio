@@ -27,7 +27,9 @@ from pydantic import BaseModel
 from scipy import ndimage as ndi
 
 from detect import DetectParams, Streak, detect, radiant, reference_params, streak_mask
+from formats import IMAGE_EXTS, check_orientation, open_image
 from reference import CACHE_DIR, _key as ref_key, build_reference
+import scan as scan_mod
 from session import DIRNAME, Session, file_id, params_key, rebuild_from_exports
 from meteor_layer import meteor_layer
 from xisf import FITSKeyword, XISFFile, open_xisf
@@ -207,7 +209,7 @@ def browse(path: str = ""):
                 continue
             if e.is_dir():
                 dirs.append(e.name)
-            elif e.suffix.lower() == ".xisf":
+            elif e.suffix.lower() in IMAGE_EXTS:
                 files.append({"name": e.name, "size": e.stat().st_size})
     except PermissionError:
         raise HTTPException(403, "Permission denied")
@@ -222,7 +224,7 @@ class OpenReq(BaseModel):
 def open_file(req: OpenReq):
     with LOCK:
         try:
-            doc = open_xisf(Path(req.path).expanduser())
+            doc = open_image(Path(req.path).expanduser())
         except Exception as e:
             raise HTTPException(400, f"Cannot open: {e}")
         S.doc, S.stretch, S.originals, S.dirty = doc, {}, {}, set()
@@ -265,6 +267,8 @@ class DetectReq(BaseModel):
 
 def _ref_for(im) -> np.ndarray | None:
     if S.ref is None or S.ref.shape[-2:] != (im.height, im.width) or _is_rejection(im):
+        return None
+    if (S.ref_info or {}).get("kind") == "master":     # a master needs the scan's per-frame fit
         return None
     return S.ref
 
@@ -449,20 +453,30 @@ class BatchReq(BaseModel):
     pattern: str = ""   # empty = auto: largest group of frames with the same processing suffix
     use_cache: bool = True
     force: bool = False  # rescan every frame, even those already scanned with the same settings
+    reference: str = "median"   # median (of these frames) | master (a file)
+    master: str = ""            # path of the master when reference == "master"
+    workers: int | None = None  # None = automatic
+    flip: bool = False          # read FITS/TIFF frames flipped vertically
+    radiant_x: float | None = None
+    radiant_y: float | None = None
 
 
 def _frame_set(folder: Path, pattern: str) -> list[Path]:
-    """Frames to use. With no pattern: skip stacks, group files by their
-    processing suffix (10X09078_c_d_r -> c_d_r) and take the largest group,
-    so calibrated and uncalibrated copies of the same frame are not mixed.
-    Then keep the files whose first image has the most common geometry."""
-    files = [f for f in sorted(folder.glob(pattern or "*.xisf"))
-             if not f.name.startswith(".") and not f.name.endswith("_meteors.xisf")]
+    """Frames to use (any of formats.IMAGE_EXTS). With no pattern: skip stacks, group files by
+    extension and processing suffix (10X09078_c_d_r -> c_d_r) and take the largest group, so
+    calibrated and uncalibrated copies of the same frame are not mixed.  Then keep the files
+    whose first image has the most common geometry."""
+    if pattern:
+        files = [f for f in sorted(folder.glob(pattern)) if f.is_file()]
+    else:
+        files = [f for f in sorted(folder.iterdir()) if f.is_file() and f.suffix.lower() in IMAGE_EXTS]
+    files = [f for f in files if not f.name.startswith(".") and not f.name.endswith("_meteors.xisf")
+             and f.suffix.lower() in IMAGE_EXTS]
     if not pattern:
         files = [f for f in files if not re.search(r"integration|master|stack|drizzle", f.stem, re.I)]
-        groups: dict[str, list[Path]] = {}
+        groups: dict[tuple, list[Path]] = {}
         for f in files:
-            groups.setdefault(f.stem.split("_", 1)[1] if "_" in f.stem else "", []).append(f)
+            groups.setdefault((f.suffix.lower(), f.stem.split("_", 1)[1] if "_" in f.stem else ""), []).append(f)
         if groups:
             # prefer the most-processed copy (c_d_r over d_r) if it is nearly as big
             big = max(len(g) for g in groups.values())
@@ -471,7 +485,7 @@ def _frame_set(folder: Path, pattern: str) -> list[Path]:
     geo: dict[Path, tuple] = {}
     for f in files:
         try:
-            im = open_xisf(f).images[0]
+            im = open_image(f).images[0]
             geo[f] = (im.width, im.height, im.channels)
         except Exception:
             continue
@@ -523,52 +537,110 @@ def _json_safe(o):
     return json.loads(json.dumps(o, default=lambda v: v.item() if hasattr(v, "item") else str(v)))
 
 
-def _batch_run(folder: Path, pattern: str, use_cache: bool, force: bool):
+def _load_reference(folder: Path, files: list[Path], sess: Session) -> bool:
+    """Put the reference the last scan used into S.ref (median or master) so export, the
+    histogram and colour measurement use the same one. Returns True if one was loaded."""
+    setup = sess.data.get("setup", {})
+    ui = setup.get("ui") or {}
+    flip = bool(ui.get("flip"))
+    cands = []
+    if setup.get("reference_file"):
+        cands.append(Path(setup["reference_file"]))
+    if len(files) >= 3:
+        cands.append(CACHE_DIR / f"refc_{ref_key(files, flip)}.npy")
+    for c in cands:
+        if c.exists():
+            arr = np.load(c)
+            if arr.ndim == 3:
+                master = setup.get("mode") == "master"
+                S.ref = arr
+                S.ref_info = {"folder": str(folder), "frames": len(files), "shape": list(arr.shape),
+                              "kind": "master" if master else "median",
+                              "master": ui.get("master") or setup.get("master") if master else None,
+                              "description": setup.get("reference")}
+                return True
+    return False
+
+
+def _batch_run(folder: Path, req: BatchReq):
     B = S.batch
+    pattern, force = req.pattern, req.force
     try:
         files = _frame_set(folder, pattern)
-        if len(files) < 3:
-            raise ValueError(f"Found {len(files)} matching frames in {folder}; need at least 3 registered subs")
+        master_mode = req.reference == "master"
+        master = None
+        if master_mode:
+            master = Path(req.master).expanduser()
+            if not master.is_file():
+                raise ValueError(f"Master file not found: {master}")
+            if master.suffix.lower() not in IMAGE_EXTS:
+                raise ValueError(f"Master must be one of {', '.join(sorted(IMAGE_EXTS))}")
+        need = 1 if master_mode else 3
+        if len(files) < need:
+            raise ValueError(f"Found {len(files)} matching frames in {folder}; need at least {need}"
+                             + ("" if master_mode else " registered subs (or choose a master)"))
         sess = get_session(folder)
-        B.update(total=len(files), files=[str(f) for f in files], message="Building median reference",
+        ui = {"mode": "master" if master_mode else "median", "master": str(master) if master else "",
+              "workers": req.workers, "flip": bool(req.flip), "pattern": pattern}
+        B.update(total=len(files), files=[str(f) for f in files], message="Preparing the reference", ui=ui,
                  using=f"{len(files)} files like {files[0].name}")
+        sess.set_setup(ui=ui, pattern=pattern)
+        flip = bool(req.flip)
+        if master_mode:
+            B.update(message="Checking the master against the frames")
+            mim = open_image(master).images[0]
+            fim = open_image(files[0], True if flip else None).images[0]
+            if (mim.width, mim.height, mim.channels) != (fim.width, fim.height, fim.channels):
+                raise ValueError(f"Master is {mim.width}x{mim.height}x{mim.channels} but the frames are "
+                                 f"{fim.width}x{fim.height}x{fim.channels}; use a master registered to them")
+            if files[0].suffix.lower() != ".xisf":      # FITS / TIFF row order is a guess: look at the stars
+                chk = check_orientation(fim.normalized(), mim.normalized())
+                B["orientation"] = {**{k: (round(v, 3) if isinstance(v, float) else v) for k, v in chk.items()},
+                                    "flip_applied": flip}
+                if chk["result"] in ("flipped", "mirrored"):
+                    what = ("upside down (flipped vertically)" if chk["result"] == "flipped"
+                            else "mirrored left-right (a flip cannot fix this; check the file or the master)")
+                    if chk["result"] == "flipped":
+                        raise _NeedFlip(f"The frames look {what} compared with the master"
+                                        + (" even after flipping" if flip else "")
+                                        + ("" if flip else ". Tick 'Flip frames vertically' and scan again."),
+                                        chk, can_flip=not flip)
+                    raise _NeedFlip(f"The frames look {what} compared with the master.", chk, can_flip=False)
+                if chk["result"] == "mismatch":
+                    B["orientation_note"] = f"Could not confirm the orientation ({chk.get('reason') or 'no match'})"
 
         def prog(f, m):
-            B.update(progress=0.3 * f, message=m)
-            if BATCH_CANCEL.is_set():
-                raise InterruptedError
-        ref = build_reference(files, prog, use_cache=use_cache)
-        S.ref, S.ref_info = ref, {"folder": str(folder), "frames": len(files), "shape": list(ref.shape)}
-        p = reference_params()
-        rkey = ref_key(files)
-        key = params_key({"params": asdict(p), "reference": "median-of-set"})  # one changed frame must not force a full rescan
-        sess.set_setup(reference={"kind": "median", "frames": len(files), "key": rkey, "first": files[0].name,
-                                  "shape": list(ref.shape)},
-                       params=asdict(p), pattern=pattern, key=key, started=time.time())
-        todo = [f for f in files if force or sess.needs_scan(f, key)]
-        skipped = len(files) - len(todo)
-        note = f"{skipped} already scanned, {len(todo)} to scan" if skipped or force else f"{len(todo)} to scan"
-        B.update(note=note, message=note, skipped=skipped, to_scan=len(todo))
-        for n, f in enumerate(todo):
-            if BATCH_CANCEL.is_set():
-                raise InterruptedError
-            B.update(progress=0.3 + 0.7 * n / max(len(todo), 1),
-                     message=f"Detecting {n + 1}/{len(todo)}: {f.name} ({note})")
-            t = time.time()
-            rec = {"path": str(f), "name": f.name, **file_id(f), "key": key}
-            try:
-                im = open_xisf(f).images[0]
-                streaks, _ = detect(im.data, "image", p, source=f.name, reference=ref)
-                rec.update(status="done", streaks=[s.to_dict() for s in streaks], time=_keyword(im, "DATE-OBS"))
-            except Exception as e:
-                rec.update(status="error", streaks=[], error=f"{type(e).__name__}: {e}")
-            rec["seconds"] = round(time.time() - t, 1)
-            sess.add_scan(_json_safe(rec))
-        B.update(state="done", progress=1.0, message=f"Done: {len(files)} frames ({note})")
+            B.update(progress=round(float(f), 4), message=m)
+
+        rad = (req.radiant_x, req.radiant_y) if req.radiant_x is not None and req.radiant_y is not None else None
+        res = scan_mod.run_scan(folder, files, sess, master=master, workers=req.workers, progress=prog,
+                                cancel=BATCH_CANCEL, force=force, radiant=rad, flip=flip)
+        S.ref = S.ref_info = None
+        loaded = _load_reference(folder, files, sess)
+        note = (f"{res['scanned']} scanned, {res['skipped']} already done" if res.get("skipped") or force
+                else f"{res['scanned']} scanned")
+        B.update(scan=_json_safe(res), note=note, skipped=res.get("skipped", 0), to_scan=res.get("scanned", 0),
+                 workers=res.get("workers"))
+        if res.get("cancelled"):
+            B.update(state="cancelled", message=f"Cancelled after {res['scanned']} frames")
+        else:
+            B.update(state="done", progress=1.0,
+                     message=f"Done: {len(files)} frames ({note}); {res['accepted']} accepted"
+                     + ("" if loaded else "; reference not loaded"))
+    except _NeedFlip as e:
+        B.update(state="orientation", message=str(e), orientation={**e.check, "can_flip": e.can_flip})
     except InterruptedError:
         B.update(state="cancelled", message="Cancelled")
     except Exception as e:
-        B.update(state="error", message=str(e))
+        import traceback
+        traceback.print_exc()
+        B.update(state="error", message=f"{type(e).__name__}: {e}" if not isinstance(e, ValueError) else str(e))
+
+
+class _NeedFlip(Exception):
+    def __init__(self, msg: str, check: dict, can_flip: bool):
+        super().__init__(msg)
+        self.check, self.can_flip = check, can_flip
 
 
 @app.post("/api/batch/start")
@@ -576,10 +648,14 @@ def batch_start(req: BatchReq):
     folder = _folder_of(req.folder)
     if S.batch.get("state") == "running":
         raise HTTPException(409, "A batch is already running")
+    if req.reference not in ("median", "master"):
+        raise HTTPException(400, "reference must be 'median' or 'master'")
+    if req.reference == "master" and not req.master:
+        raise HTTPException(400, "Choose the master file")
     BATCH_CANCEL.clear()
     S.batch = {"state": "running", "folder": str(folder), "progress": 0.0, "message": "Reading headers",
                "total": 0, "files": [], "started": time.time()}
-    threading.Thread(target=_batch_run, args=(folder, req.pattern, req.use_cache, req.force), daemon=True).start()
+    threading.Thread(target=_batch_run, args=(folder, req), daemon=True).start()
     return batch_status()
 
 
@@ -597,6 +673,7 @@ def batch_status():
     out = {k: v for k, v in S.batch.items() if k != "files"}
     out["frames"] = _frames_for(S.batch)
     out["reference"] = S.ref_info
+    out["default_workers"] = scan_mod.default_workers()
     if S.batch.get("folder"):
         out["session"] = get_session(S.batch["folder"]).summary()
     return JSONResponse(out)
@@ -622,20 +699,43 @@ def session_open(folder: str, pattern: str = "", only_existing: bool = False):
     pattern = pattern or sess.data.get("setup", {}).get("pattern", "")
     files = _frame_set(f, pattern)
     ref_loaded = False
-    if len(files) >= 3:
-        cache = CACHE_DIR / f"refc_{ref_key(files)}.npy"
-        if cache.exists():
-            S.ref = np.load(cache)
-            S.ref_info = {"folder": str(f), "frames": len(files), "shape": list(S.ref.shape)}
-            ref_loaded = True
-        elif S.ref_info and S.ref_info.get("folder") != str(f):
-            S.ref, S.ref_info = None, None
+    if len(files) >= 1:
+        ref_loaded = _load_reference(f, files, sess)
+    if not ref_loaded and S.ref_info and S.ref_info.get("folder") != str(f):
+        S.ref, S.ref_info = None, None
     S.batch = {"state": "loaded", "folder": str(f), "progress": 1.0, "total": len(files),
                "files": [str(x) for x in files], "pattern": pattern,
                "message": f"Opened session: {sum(1 for x in files if x.name in sess.scan)} of {len(files)} frames scanned"}
     return {"exists": sess.exists(), "summary": sess.summary(), "frames": _frames_for(S.batch),
             "reference_loaded": ref_loaded, "reference": S.ref_info, "files": len(files),
+            "ui": sess.data.get("setup", {}).get("ui"), "default_workers": scan_mod.default_workers(),
             "message": S.batch["message"]}
+
+
+class RescoreReq(BaseModel):
+    folder: str
+    radiant_x: float | None = None
+    radiant_y: float | None = None
+
+
+@app.post("/api/session/rescore")
+def session_rescore(req: RescoreReq):
+    """Recurrence veto, plane/satellite continuation and radiant ranking again over the saved scan
+    results (no pixels read). Optional radiant position in image pixels."""
+    if S.batch.get("state") == "running":
+        raise HTTPException(409, "A batch is running")
+    f = _folder_of(req.folder)
+    sess = get_session(f)
+    files = [Path(x) for x in S.batch.get("files", [])] if S.batch.get("folder") == str(f) else []
+    names = {x.name for x in files} or None
+    if (req.radiant_x is None) != (req.radiant_y is None):
+        raise HTTPException(400, "Give both radiant x and y, or neither")
+    rad = (req.radiant_x, req.radiant_y) if req.radiant_x is not None else None
+    res = scan_mod.rescore(sess, radiant=rad, names=names)
+    S.batch["frames_rev"] = S.batch.get("frames_rev", 0) + 1
+    summ = scan_mod.summarize(sess, files or [Path(n) for n in sess.scan])
+    return {"result": _json_safe(res), "counts": summ, "summary": sess.summary(),
+            "frames": sess.frames(files if files else None)}
 
 
 class FrameDecision(BaseModel):
@@ -722,7 +822,20 @@ def _export_frames(req: ExportReq) -> list[dict]:
             for f in req.frames]
 
 
-def _export_run(req: ExportReq, opts: dict, ref: np.ndarray):
+def _export_fits(req: ExportReq) -> dict | None:
+    """Per-frame master fit (scale/offset per channel) from the scan, when the scan used a master:
+    the export then differences each frame against the same fitted master the scan used."""
+    if (S.ref_info or {}).get("kind") != "master":
+        return None
+    try:
+        sess = get_session(req.folder or str(Path(req.frames[0].path).parent))
+    except Exception:
+        return None
+    out = {n: r["match"] for n, r in sess.scan.items() if r.get("match") and r["match"].get("scale")}
+    return out or None
+
+
+def _export_run(req: ExportReq, opts: dict, ref: np.ndarray, fits: dict | None = None):
     folder = req.folder or str(Path(req.frames[0].path).parent)
     try:
         sess = get_session(folder)
@@ -734,7 +847,7 @@ def _export_run(req: ExportReq, opts: dict, ref: np.ndarray):
 
     try:
         res = export_mod.run_export(_export_frames(req), ref, req.out_dir, opts, session=sess,
-                                    progress=prog, cancel=EXPORT_CANCEL)
+                                    progress=prog, cancel=EXPORT_CANCEL, fits=fits)
         S.export.update(state="cancelled" if res["cancelled"] else "done", result=res,
                         message="Cancelled" if res["cancelled"] else
                         f"Wrote {res['n_files']} files, {res['bytes'] / 1e6:.1f} MB in {res['seconds']} s")
@@ -791,7 +904,7 @@ def export_start(req: ExportReq):
     EXPORT_CANCEL.clear()
     S.export = {"state": "running", "progress": 0.0, "message": "Starting", "out_dir": str(out_dir),
                 "started": time.time(), "estimate": est}
-    threading.Thread(target=_export_run, args=(req, opts, S.ref), daemon=True).start()
+    threading.Thread(target=_export_run, args=(req, opts, S.ref, _export_fits(req)), daemon=True).start()
     return export_status()
 
 
@@ -825,11 +938,16 @@ def export_estimate(req: ExportReq):
         raise HTTPException(400, str(e))
 
 
+NEU_CACHE: dict = {}
+
+
 @app.get("/api/histogram")
 def api_histogram(path: str = "", image: int = 0, black: str = "", stretch: float = 0.0, bins: int = 256,
-                  log: bool = True):
+                  log: bool = True, neutral: bool = False):
     """RGB histogram of a subsampled image: the file at `path` (default: the set's reference).
-    With `stretch` > 0 the shared arcsinh stretch is applied first (black = comma separated)."""
+    With `stretch` > 0 the shared arcsinh stretch is applied first (black = comma separated).
+    `neutral`: use the base white balance (neutral background, white stars) black and gains."""
+    full = None
     if path:
         p = Path(path).expanduser()
         if not p.is_file():
@@ -837,24 +955,35 @@ def api_histogram(path: str = "", image: int = 0, black: str = "", stretch: floa
         key = (str(p), image, p.stat().st_mtime)
         data = HIST_CACHE.get(key)
         if data is None:
-            from formats import open_image
             full = open_image(p).images[image].normalized()
             data = np.ascontiguousarray(full[:, ::4, ::4])
             HIST_CACHE.clear()
             HIST_CACHE[key] = data
     elif S.ref is not None:
+        key = ("ref", id(S.ref))
         data = np.ascontiguousarray(S.ref[:, ::4, ::4])
+        full = S.ref
     else:
         raise HTTPException(400, "No image: scan a folder or give a base file")
-    auto = colour_mod.auto_stretch_params(data)
+    neu = None
+    if neutral and data.shape[0] == 3:
+        neu = NEU_CACHE.get(key)
+        if neu is None:                      # star photometry needs the full resolution
+            if full is None:
+                full = open_image(Path(path).expanduser()).images[image].normalized()
+            neu = colour_mod.neutralize_params(full)
+            NEU_CACHE.clear()
+            NEU_CACHE[key] = neu
+    auto = colour_mod.auto_stretch_params(data, neutral=neu)
     shown = data
     if stretch > 0:
         bl = [float(x) for x in black.split(",") if x.strip()] or auto["black"]
         if len(bl) == 1:
             bl = bl * data.shape[0]
-        shown = colour_mod.arcsinh_stretch(data, bl, stretch)
+        shown = colour_mod.arcsinh_stretch(data, bl, stretch, gains=neu["gains"] if neu else None)
     h = colour_mod.histogram(shown, bins=bins, log=log, subsample=1)
-    h["auto"] = {"black": [float(x) for x in auto["black"]], "stretch": float(auto["stretch"])}
+    h["auto"] = {"black": [float(x) for x in auto["black"]], "stretch": float(auto["stretch"]),
+                 "gains": auto.get("gains")}
     h["shape"] = list(data.shape)
     return h
 

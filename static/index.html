@@ -71,6 +71,12 @@ aside{background:var(--panel);overflow:auto;border-right:1px solid var(--line)}
 .tag.stale{color:#f2a33e;border-color:#f2a33e}
 .tag.ed{color:var(--sel);border-color:var(--sel)}
 .tag.err{color:var(--bad);border-color:var(--bad)}
+.tag.flag{color:#f2a33e;border-color:#f2a33e}
+.tag.stat{color:var(--dim);border-color:var(--dim)}
+.tag.warn{color:var(--bad);border-color:var(--bad)}
+#orient{display:none;border:1px solid #f2a33e;border-radius:4px;padding:6px 8px;margin-top:6px;font-size:12px;color:#f2a33e}
+#orient.on{display:block}
+.sortrow{display:flex;gap:6px;align-items:center;padding:4px 12px;font-size:12px;color:var(--dim)}
 #saveInd{margin-left:auto}
 #saveInd.ok{color:var(--ok)} #saveInd.pend{color:var(--cand)} #saveInd.bad{color:var(--bad)}
 .bar{height:6px;background:#20242b;border-radius:3px;overflow:hidden;margin-top:8px}
@@ -163,6 +169,7 @@ kbd{font-family:var(--mono);font-size:10px;border:1px solid var(--line);border-r
         </div>
       </div>
       <div id="colPanel"></div>
+      <div class="sortrow"><label>Sort</label><select class="sortSel"><option value="time">time</option><option value="score">score</option></select></div>
       <div id="list"></div>
     </div>
 
@@ -171,12 +178,20 @@ kbd{font-family:var(--mono);font-size:10px;border:1px solid var(--line);border-r
         <h3>Scan a folder of registered subs</h3>
         <div class="hint">Builds the per-pixel median of all frames (stars, nebulosity and gradients), subtracts it from each frame and finds what is left. Much more sensitive than single-frame detection. The reference is cached, so a second scan of the same folder is quicker.</div>
         <div class="row" style="margin-top:8px"><input type="text" id="batchDir" style="flex:1" placeholder="/path/to/registered"></div>
+        <div class="row" title="What each frame is compared with"><label>Reference</label>
+          <label style="flex:none"><input type="radio" name="refMode" id="refMedian" value="median" checked> Median of these frames</label>
+          <label style="flex:none"><input type="radio" name="refMode" id="refMaster" value="master"> Master file</label></div>
+        <div class="row" id="masterRow" style="display:none"><input type="text" id="batchMaster" style="flex:1" placeholder="master file (XISF, FITS, TIFF)"><button id="btnMasterBrowse">Browse</button></div>
+        <div class="row" id="flipRow" style="display:none" title="Flip the frames vertically before comparing (FITS and TIFF only)"><label>Flip frames</label><input type="checkbox" id="batchFlip"></div>
+        <div id="orient"><span id="orientTxt"></span> <button id="btnFlipScan" style="display:none">Flip and scan</button></div>
+        <div class="row" title="Leave empty for automatic"><label>Workers</label><input type="number" id="batchWorkers" min="1" max="64" style="width:90px" placeholder="auto"><span class="hint" id="workersHint"></span></div>
         <div class="row" title="Leave empty to pick the largest set of frames sharing a suffix such as _c_d_r"><label>Files</label><input type="text" id="batchPat" style="width:170px" placeholder="auto, or e.g. *_c_d_r.xisf"></div>
         <div class="row" title="Scan every frame again, even those already scanned with the same settings"><label>Rescan all</label><input type="checkbox" id="batchForce"></div>
-        <div class="row"><button class="primary" id="btnBatch" style="flex:1">Scan folder</button><button id="btnBatchOpen" title="Load the saved session of this folder without scanning">Open folder</button><button id="btnBatchStop" disabled>Cancel</button></div>
+        <div class="row"><button class="primary" id="btnBatch" style="flex:1">Scan folder</button><button id="btnRescore" title="Re-rank and re-flag the saved scan with a radiant, without scanning again">Re-score</button><button id="btnBatchOpen" title="Load the saved session of this folder without scanning">Open folder</button><button id="btnBatchStop" disabled>Cancel</button></div>
         <div class="bar"><div id="batchBar"></div></div>
         <div class="msg" id="batchMsg"></div>
         <div class="hint" id="sessInfo" style="margin-top:6px;word-break:break-all"></div>
+        <div class="row" title="Optional radiant position in pixels, for re-scoring. Empty: estimated from the meteors"><label>Radiant x, y</label><input type="number" id="radX" style="width:80px" placeholder="auto"><input type="number" id="radY" style="width:80px" placeholder="auto"></div>
         <div class="row" style="margin-top:6px"><button id="btnSessClear" disabled>Clear session</button><button id="btnSessRebuild" disabled>Rebuild from exports</button></div>
         <div class="msg" id="sessMsg"></div>
       </div>
@@ -198,6 +213,7 @@ kbd{font-family:var(--mono);font-size:10px;border:1px solid var(--line);border-r
         <div class="row"><label>Linear format</label><select id="expLin"><option value="xisf">XISF</option><option value="fits">FITS</option><option value="tiff">TIFF (32-bit)</option></select></div>
         <div class="row"><label>Compress layers</label><input type="checkbox" id="expCompL" checked><label style="flex:none">composites</label><input type="checkbox" id="expCompC"></div>
         <div class="row"><label>Stretched format</label><select id="expStr"><option value="jpeg">JPEG</option><option value="png16">PNG 16-bit</option><option value="tiff16">TIFF 16-bit</option></select></div>
+        <div class="row" title="Stretched pictures only: equalise the sky background and make the stars white before stretching. Linear files are never changed"><label>Neutral background/white balance</label><input type="checkbox" id="expNeutral" checked></div>
         <div class="row"><label>Colour</label><select id="expColour"><option value="none">None (raw)</option><option value="auto">Auto</option><option value="manual">Auto + manual</option></select></div>
         <details open><summary>Shared stretch</summary>
           <div class="row"><label>Black</label><input type="text" id="expBlack" style="width:130px" placeholder="auto"><button id="btnStrAuto">Auto</button></div>
@@ -224,6 +240,7 @@ kbd{font-family:var(--mono);font-size:10px;border:1px solid var(--line);border-r
         <div class="msg" id="expMsg"></div>
         <div id="expRes" class="hint" style="max-height:180px;overflow:auto;word-break:break-all"></div>
       </div>
+      <div class="sortrow"><label>Sort</label><select class="sortSel"><option value="time">time</option><option value="score">score</option></select></div>
       <div id="frames"></div>
     </div>
 
@@ -343,6 +360,27 @@ function sessFolder(){   // the session folder the open file belongs to, if one 
   const d = dirOf(st.info.path);
   return (d === st.sess.folder || d === st.sess.req) ? st.sess.folder : null;
 }
+st.sortBy = 'time';
+const frScore = f => Math.max(0, ...(f.streaks||[]).filter(t=>t.accepted).map(t=>t.score||0), ...(f.streaks||[]).map(t=>(t.score||0)/1000));
+function streakTags(t){
+  let h = '';
+  if (t.flag === 'static') h += '<span class="tag stat" title="Same position and angle in several frames: hot pixel, star leftover or fixed feature">static</span>';
+  else if (t.flag === 'plane_or_satellite') h += `<span class="tag flag" title="${esc(t.note||'')}">plane_or_satellite</span>`;
+  else if (t.flag === 'check') h += `<span class="tag warn" title="${esc(t.note||'')}">check</span>`;
+  else if (t.flag) h += `<span class="tag flag">${esc(t.flag)}</span>`;
+  return h;
+}
+function frameTags(f){
+  const fl = f.flags || {}; let h = '';
+  if (fl.poor_match) h += '<span class="tag warn" title="This frame matches the reference poorly: check it by eye">poor_match</span>';
+  const fs = (f.streaks||[]).filter(t=>t.flag==='static').length, pl = (f.streaks||[]).filter(t=>t.flag==='plane_or_satellite').length, ck = (f.streaks||[]).filter(t=>t.flag==='check').length;
+  if (fs) h += `<span class="tag stat" title="static streaks">static ${fs}</span>`;
+  if (pl) h += `<span class="tag flag" title="plane or satellite">plane_or_satellite ${pl}</span>`;
+  if (ck) h += `<span class="tag warn" title="needs a check">check ${ck}</span>`;
+  return h;
+}
+document.addEventListener('change', e => { if (e.target.classList && e.target.classList.contains('sortSel')){
+  st.sortBy = e.target.value; document.querySelectorAll('.sortSel').forEach(x => x.value = st.sortBy); renderFrames(); if (st.streaks) renderList(); } });
 function renderFrames(){
   const B = st.batch; if (!B) return;
   const fr = B.frames || [];
@@ -354,11 +392,13 @@ function renderFrames(){
   $('#btnExpAll').disabled = !ready || !fr.some(f=>f.accepted); $('#btnExpOne').disabled = !ready || !curFrame();
   if (!$('#expDir').value && B.folder) $('#expDir').value = B.folder.replace(/\/$/, '') + '/meteor_layers';
   const cur = sessFolder() ? curName() : null;
-  $('#frames').innerHTML = fr.map((f,i) => `<div class="fr ${f.name===cur?'cur':''}" data-i="${i}">
+  const order = fr.map((f,i)=>i);
+  if (st.sortBy === 'score') order.sort((a,b) => frScore(fr[b]) - frScore(fr[a]));
+  $('#frames').innerHTML = order.map(i => { const f = fr[i]; return `<div class="fr ${f.name===cur?'cur':''}" data-i="${i}">
       <div class="nm">${esc(f.name.replace(/\.xisf$/i,''))}</div>
-      <div>${f.stale?'<span class="tag stale" title="File changed since it was scanned: a scan will redo it, your decisions are kept">changed</span>':''}${f.edited?'<span class="tag ed" title="You edited this frame">edited</span>':''}${f.status==='error'?`<span class="tag err" title="${esc(f.error||'')}">error</span>`:''}${f.status==='pending'?'<span class="tag">not scanned</span>':''}</div>
+      <div>${f.stale?'<span class="tag stale" title="File changed since it was scanned: a scan will redo it, your decisions are kept">changed</span>':''}${f.edited?'<span class="tag ed" title="You edited this frame">edited</span>':''}${f.status==='error'?`<span class="tag err" title="${esc(f.error||'')}">error</span>`:''}${f.status==='pending'?'<span class="tag">not scanned</span>':''}${frameTags(f)}</div>
       <div class="${f.accepted?'':'n0'}" style="${f.accepted?'color:var(--accent)':''}">${f.accepted} ✓</div>
-      <div class="${f.candidates?'':'n0'}" style="${f.candidates?'color:var(--cand)':''}">${f.candidates} ?</div></div>`).join('');
+      <div class="${f.candidates?'':'n0'}" style="${f.candidates?'color:var(--cand)':''}">${f.candidates} ?</div></div>`; }).join('');
   document.querySelectorAll('.fr').forEach(e => e.onclick = async () => {
     await flushSave();
     const f = st.batch.frames[+e.dataset.i];
@@ -375,8 +415,16 @@ function renderSession(){
     (S_.fallback ? `<br><span style="color:#f2a33e">The frames folder is read-only, so the session is kept in the cache instead.</span>` : '') +
     `<br>${S_.frames} frames scanned · ${S_.edited} edited` + (S_.exports && S_.exports.length ? ` · ${S_.exports.length} export(s) logged` : '');
 }
+function restoreUi(sum){
+  const u = (sum.setup || {}).ui; if (!u) return;
+  (u.mode === 'master' ? $('#refMaster') : $('#refMedian')).checked = true;
+  $('#batchMaster').value = u.master || ''; $('#batchWorkers').value = u.workers || ''; $('#batchFlip').checked = !!u.flip;
+  if (u.pattern !== undefined && !$('#batchPat').value) $('#batchPat').value = u.pattern || '';
+  syncRefUi();
+}
 function applySession(sum, req){
   st.sess = {...sum, req: req || sum.folder};
+  restoreUi(sum);
   const ex = (sum.settings || {}).export;
   if (ex){
     if (ex.out_dir) $('#expDir').value = ex.out_dir;
@@ -486,18 +534,53 @@ async function pollBatch(){
     const el = B.started && running ? ` · ${Math.round(Date.now()/1000 - B.started)} s` : '';
     msg('#batchMsg', (B.message||'') + el + (B.using ? ` · ${B.using}` : ''), B.state==='error'?'err':(B.state==='done'?'ok':''));
     if (B.session) applySessionInfo(B.session);
+    if (B.default_workers) $('#workersHint').textContent = `auto = ${B.default_workers}` + (B.workers ? ` · used ${B.workers}` : '');
+    showOrientation(B);
     renderFrames();
     if (running) batchTimer = setTimeout(pollBatch, 1000);
     else if (st.info) setRefAvailable(refOk(B.reference));
   } catch(e){}
 }
-$('#btnBatch').onclick = async () => {
-  try { await flushSave().then(()=>api('/api/batch/start', {folder: $('#batchDir').value, pattern: $('#batchPat').value.trim(), force: $('#batchForce').checked})); clearTimeout(batchTimer); pollBatch(); }
+const refMode = () => $('#refMaster').checked ? 'master' : 'median';
+function syncRefUi(){ $('#masterRow').style.display = $('#refMaster').checked ? '' : 'none'; $('#flipRow').style.display = $('#refMaster').checked ? '' : 'none'; }
+document.querySelectorAll('input[name=refMode]').forEach(e => e.onchange = syncRefUi);
+function batchBody(extra){
+  const w = parseInt($('#batchWorkers').value, 10);
+  return {folder: $('#batchDir').value, pattern: $('#batchPat').value.trim(), force: $('#batchForce').checked,
+    reference: refMode(), master: refMode()==='master' ? $('#batchMaster').value.trim() : '', workers: w > 0 ? w : null,
+    flip: $('#batchFlip').checked, ...(extra||{})};
+}
+async function startBatch(extra){
+  try { $('#orient').classList.remove('on'); await flushSave().then(()=>api('/api/batch/start', batchBody(extra))); clearTimeout(batchTimer); pollBatch(); }
   catch(e){ msg('#batchMsg', e.message, 'err') }
+}
+$('#btnBatch').onclick = () => startBatch();
+$('#btnFlipScan').onclick = () => { $('#batchFlip').checked = true; startBatch({flip:true}); };
+function showOrientation(B){
+  const o = B.orientation, box = $('#orient');
+  if (B.state !== 'orientation' || !o){ box.classList.remove('on'); return; }
+  $('#orientTxt').textContent = B.message + (o.can_flip ? ' Flip them vertically and scan?' : ' This cannot be fixed by flipping here: check the master or the frames.');
+  $('#btnFlipScan').style.display = o.can_flip ? '' : 'none';
+  box.classList.add('on');
+}
+$('#btnRescore').onclick = async () => {
+  const d = $('#batchDir').value.trim(); if (!d) return msg('#batchMsg', 'Give a folder', 'err');
+  const x = parseFloat($('#radX').value), y = parseFloat($('#radY').value);
+  try {
+    await flushSave();
+    const body = {folder: d}; if (isFinite(x) && isFinite(y)){ body.radiant_x = x; body.radiant_y = y; }
+    const r = await api('/api/session/rescore', body);
+    if (st.batch) st.batch.frames = r.frames;
+    st.sess = {...r.summary, req: st.sess ? st.sess.req : d};
+    const f = curFrame(); if (f){ st.streaks = f.streaks.map(t => ({...t})); }
+    renderFrames(); if (st.streaks) renderList();
+    const c = r.counts || {};
+    msg('#batchMsg', `Re-scored: ${c.accepted ?? '?'} accepted, ${c.candidates ?? '?'} candidates` + (c.static ? `, ${c.static} static` : '') + (c.plane_or_satellite ? `, ${c.plane_or_satellite} plane/satellite` : '') + (c.check ? `, ${c.check} to check` : ''), 'ok');
+  } catch(e){ msg('#batchMsg', e.message, 'err') }
 };
 // ---- export
 const EXP_BOOL = {layers:'oLayers', meteors_composite:'oMeteors', base_composite:'oBase', linear:'oLinear', stretched:'oStretched',
-  mask:'oMask', recipe:'oRecipe', sheet:'oSheet', csv:'oCsv', compress_layers:'expCompL', compress_composites:'expCompC'};
+  mask:'oMask', recipe:'oRecipe', sheet:'oSheet', csv:'oCsv', compress_layers:'expCompL', compress_composites:'expCompC', neutral:'expNeutral'};
 const EXP_VAL = {linear_format:'expLin', stretched_format:'expStr', colour_mode:'expColour', combine:'expComb', base_path:'expBase',
   pad:'expPad', extend:'expExt', feather:'expFeather'};
 function parseBlack(){ const v = $('#expBlack').value.split(/[ ,]+/).filter(Boolean).map(Number); return v.length && v.every(isFinite) ? v : null; }
@@ -584,18 +667,20 @@ $('#btnExpOne').onclick = () => { const f = curFrame(); if (f) exportMeteors([f]
 $('#btnExpStop').onclick = () => api('/api/export/cancel', {});
 document.querySelectorAll('#expSec input, #expSec select').forEach(e => e.addEventListener('change', () => {
   if (e.id === 'expColour') updateColourPanel();
+  if (e.id === 'expNeutral') loadHist();
   if (['expBase','expBlack','expStrength','oBase','oStretched'].includes(e.id)) loadHist();
   refreshEst();
 }));
 $('#btnBaseSub').onclick = () => { if (st.info){ $('#expBase').value = st.info.path; $('#expBase').dispatchEvent(new Event('change')); } };
 let fbTarget = null;
+$('#btnMasterBrowse').onclick = () => { fbTarget = 'batchMaster'; $('#fb').showModal(); browse($('#batchMaster').value ? dirOf($('#batchMaster').value) : ($('#batchDir').value || '')); };
 $('#btnBaseBrowse').onclick = () => { fbTarget = 'expBase'; $('#fb').showModal(); browse($('#expBase').value ? dirOf($('#expBase').value) : (st.sess ? st.sess.folder : '')); };
 // ---- shared stretch + histogram
 async function loadHist(auto){
   const cv_ = $('#hist'), g = cv_.getContext('2d'), W = cv_.width, H = cv_.height;
   const base = $('#expBase').value.trim(), bl = parseBlack(), sf = +$('#expStrength').value;
   const showStretched = !auto && sf > 0;
-  let q = '/api/histogram?bins=128' + (base ? '&path='+encodeURIComponent(base) : '');
+  let q = '/api/histogram?bins=128' + (base ? '&path='+encodeURIComponent(base) : '') + ($('#expNeutral').checked ? '&neutral=1' : '');
   if (showStretched) q += '&stretch='+sf+(bl ? '&black='+bl.join(',') : '');
   try {
     const h = await api(q);
@@ -651,7 +736,7 @@ async function browse(p){
       r.dirs.map(d => `<div class="d" data-d="${r.path}/${d}">▸ ${d}</div>`).join('') +
       r.files.map(f => `<div data-f="${r.path}/${f.name}">${f.name} <span class="hint">${fmtBytes(f.size)}</span></div>`).join('') ||
       '<div class="hint">empty</div>';
-    $('#fbMsg').textContent = `${r.files.length} XISF file(s)`;
+    $('#fbMsg').textContent = `${r.files.length} image file(s)`;
     document.querySelectorAll('#fb-list div').forEach(e => e.onclick = () => {
       if (e.dataset.d) browse(e.dataset.d);
       else if (e.dataset.f){ $('#fb').close(); if (fbTarget){ $('#'+fbTarget).value = e.dataset.f; $('#'+fbTarget).dispatchEvent(new Event('change')); fbTarget = null; } else openPath(e.dataset.f); }
@@ -659,7 +744,7 @@ async function browse(p){
   } catch(e){ $('#fbMsg').textContent = e.message }
 }
 $('#btnOpen').onclick = () => { fbTarget = null; $('#fb').showModal(); browse(st.info ? st.info.path : ''); };
-$('#fbGo').onclick = () => { const p = $('#fbPath').value.trim(); if (p.toLowerCase().endsWith('.xisf')){ $('#fb').close(); if (fbTarget){ $('#'+fbTarget).value = p; $('#'+fbTarget).dispatchEvent(new Event('change')); fbTarget = null; } else openPath(p); } else browse(p); };
+$('#fbGo').onclick = () => { const p = $('#fbPath').value.trim(); if (/\.(xisf|fits?|fts|tiff?)$/i.test(p)){ $('#fb').close(); if (fbTarget){ $('#'+fbTarget).value = p; $('#'+fbTarget).dispatchEvent(new Event('change')); fbTarget = null; } else openPath(p); } else browse(p); };
 $('#fbPath').onkeydown = e => { if (e.key==='Enter') $('#fbGo').click(); };
 $('#fbClose').onclick = () => { fbTarget = null; $('#fb').close(); };
 
@@ -819,13 +904,15 @@ function renderList(){
   syncFrame();
   const acc = st.streaks.filter(t=>t.accepted).length;
   $('#nAcc').textContent = acc; $('#nCand').textContent = st.streaks.length - acc;
-  $('#list').innerHTML = st.streaks.map((t,i) => `
+  const ord = st.streaks.map((t,i)=>i);
+  if (st.sortBy === 'score') ord.sort((a,b) => (st.streaks[b].score||0) - (st.streaks[a].score||0));
+  $('#list').innerHTML = ord.map(i => { const t = st.streaks[i]; return `
     <div class="st ${i===st.sel?'sel':''} ${t.accepted?'':'rej'}" data-i="${i}">
       <div class="id">#${t.id}</div>
-      <div><div class="main"><span class="dot" style="background:${t.accepted?'var(--accent)':'var(--cand)'}"></span>${Math.round(t.length)} px @ ${Math.round(((t.angle%180)+180)%180)}°${t.manual?' <span class="tag">manual</span>':''}</div>
+      <div><div class="main"><span class="dot" style="background:${t.accepted?'var(--accent)':'var(--cand)'}"></span>${Math.round(t.length)} px @ ${Math.round(((t.angle%180)+180)%180)}°${t.manual?' <span class="tag">manual</span>':''}${streakTags(t)}${t.score?` <span class="tag" title="Score: brightness, length and radiant fit">score ${Math.round(t.score)}</span>`:''}</div>
         <div class="m">(${Math.round(t.x1)}, ${Math.round(t.y1)}) → (${Math.round(t.x2)}, ${Math.round(t.y2)})${t.manual?'':` · SNR ${t.line_snr.toFixed(0)}`}</div>${t.note?`<div class="note">${t.note}</div>`:''}</div>
       <button class="chk ${t.accepted?'yes':''}" data-a="${i}" title="Accept / reject">${t.accepted?'✓':''}</button>
-    </div>`).join('') || '<div class="sec hint">No streaks yet. Run detection, or press D and drag on the image to mark one by hand.</div>';
+    </div>`; }).join('') || '<div class="sec hint">No streaks yet. Run detection, or press D and drag on the image to mark one by hand.</div>';
   document.querySelectorAll('.st').forEach(e => e.onclick = ev => {
     const i = +e.dataset.i;
     if (ev.target.dataset.a !== undefined){ st.streaks[i].accepted = !st.streaks[i].accepted; updateRadiant(); renderList(); draw(); queueSave(); return; }

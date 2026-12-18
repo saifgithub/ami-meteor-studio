@@ -98,17 +98,21 @@ def _axes(s: _Line, xx: np.ndarray, yy: np.ndarray) -> tuple[np.ndarray, np.ndar
 # display stretch
 # --------------------------------------------------------------------------
 def arcsinh_stretch(data: np.ndarray, black: float | np.ndarray, stretch: float,
-                    white: float = 1.0, chunk_rows: int = 256) -> np.ndarray:
+                    white: float = 1.0, chunk_rows: int = 256,
+                    gains: np.ndarray | list | None = None) -> np.ndarray:
     """Colour-preserving arcsinh stretch (like PixInsight ArcsinhStretch).
 
     Subtract `black` (scalar or per channel), normalise by `white - black`, then
     scale every channel of a pixel by asinh(stretch*L) / (asinh(stretch)*L), L the
     pixel luminance (channel mean), so colour ratios are unchanged.  A pixel whose
     brightest channel then exceeds 1 is scaled down as a whole (hue kept) rather
-    than clipped per channel.  Returns float32 in [0, 1].  Processed in row chunks."""
+    than clipped per channel.  Returns float32 in [0, 1].  Processed in row chunks.
+    `gains` (per channel, optional): multiplied in after the black subtraction and before
+    the arcsinh (white balance), so colour ratios change once, then are preserved."""
     data = np.asarray(data, np.float32)
     C, H, W = data.shape
     b = np.broadcast_to(np.asarray(black, np.float32).reshape(-1, 1, 1), (C, 1, 1))
+    g = None if gains is None else np.broadcast_to(np.asarray(gains, np.float32).reshape(-1, 1, 1), (C, 1, 1))
     span = max(float(white) - float(b.mean()), 1e-12)
     s = max(float(stretch), 1e-6)
     norm = 1.0 / np.arcsinh(np.float32(s))
@@ -116,6 +120,8 @@ def arcsinh_stretch(data: np.ndarray, black: float | np.ndarray, stretch: float,
     for y in range(0, H, chunk_rows):
         x = data[:, y:y + chunk_rows] - b
         np.maximum(x, 0, out=x)
+        if g is not None:
+            x *= g
         x /= span
         L = x.mean(0)
         with np.errstate(divide="ignore", invalid="ignore"):
@@ -145,14 +151,20 @@ def _sky(data: np.ndarray, sub: int = 8) -> tuple[np.ndarray, np.ndarray]:
 
 
 def auto_stretch_params(data: np.ndarray, target: float = 0.2,
-                        black_sigmas: float = 2.5) -> dict:
+                        black_sigmas: float = 2.5, neutral: dict | None = None) -> dict:
     """Automatic settings from a master / background-rich image.
 
     black: per channel, `black_sigmas` robust sigmas (MAD) below the sky median.
-    stretch: solved so the sky median (above black) maps to `target` after the stretch."""
+    stretch: solved so the sky median (above black) maps to `target` after the stretch.
+    `neutral` (from neutralize_params): use its black and gains; the sky level above black
+    is then measured after the gains."""
     med, sig = _sky(np.asarray(data, np.float32))
-    black = np.maximum(med - black_sigmas * sig, 0.0)
-    x = float(np.mean(med - black))                        # sky level above black
+    if neutral is not None:
+        black = np.asarray(neutral["black"], np.float32)
+        x = float(np.mean((med - black) * np.asarray(neutral["gains"], np.float32)))
+    else:
+        black = np.maximum(med - black_sigmas * sig, 0.0)
+        x = float(np.mean(med - black))                    # sky level above black
     x = max(x, 1e-9)
     lo, hi = 1e-3, 1e9                                     # asinh(s x)/asinh(s) rises with s
     for _ in range(100):
@@ -161,7 +173,92 @@ def auto_stretch_params(data: np.ndarray, target: float = 0.2,
             lo = mid
         else:
             hi = mid
-    return {"black": [float(v) for v in black], "stretch": float(np.sqrt(lo * hi))}
+    out = {"black": [float(v) for v in black], "stretch": float(np.sqrt(lo * hi))}
+    if neutral is not None:
+        out["gains"] = [float(v) for v in neutral["gains"]]
+    return out
+
+
+def _star_colours(data: np.ndarray, max_stars: int = 400) -> np.ndarray | None:
+    """Per-star colour fractions (N, C) and flux weights of bright, unsaturated, isolated
+    stars of `data`, from background-subtracted aperture photometry (the same star finder
+    and apertures as colour_gains).  Returns (N, C+1): fractions then the total flux, or None."""
+    C, H, W = data.shape
+    lum = data.mean(0)
+    sm = ndi.gaussian_filter(lum, 1.5)
+    resid = sm - _background(sm)
+    valid = ndi.minimum_filter(lum, size=25) > 0
+    sig = 1.4826 * float(np.median(np.abs(resid[::4, ::4])))
+    peak = (resid == ndi.maximum_filter(resid, size=25)) & (resid > 12 * sig) & valid
+    cand = np.argwhere(peak)
+    r_ = 14
+    cand = cand[(cand[:, 0] >= r_) & (cand[:, 0] < H - r_) & (cand[:, 1] >= r_) & (cand[:, 1] < W - r_)]
+    if len(cand) == 0:
+        return None
+    cand = cand[data[:, cand[:, 0], cand[:, 1]].max(0) < 0.85]
+    if len(cand) < 8:
+        return None
+    order = np.argsort(-resid[cand[:, 0], cand[:, 1]])
+    cand = cand[order][:max_stars * 2]
+    offs = np.arange(-r_, r_ + 1)
+    py = cand[:, 0, None, None] + offs[None, :, None]
+    px = cand[:, 1, None, None] + offs[None, None, :]
+    yy, xx = np.mgrid[-r_:r_ + 1, -r_:r_ + 1]
+    rr = np.hypot(yy, xx)
+    ap, ann = rr <= 4.5, (rr >= 9) & (rr <= 13)
+    p = data[:, py, px]
+    bg = np.median(p[..., ann], axis=-1)
+    flux = (p[..., ap] - bg[..., None]).sum(-1)
+    scat = 1.4826 * np.median(np.abs(p[..., ann] - bg[..., None]), axis=-1)
+    spill = np.abs(p[..., ann].max(-1) - bg) > 8 * np.maximum(scat, 1e-9) + 0.15 * np.maximum(flux, 0) / ap.sum()
+    good = ~spill.any(0) & (flux > 0).all(0)
+    flux = flux[:, good][:, :max_stars]
+    if flux.shape[1] < 8:
+        return None
+    tot = flux.sum(0)
+    return np.concatenate([(flux / tot).T, tot[:, None]], axis=1)
+
+
+def neutralize_params(data: np.ndarray, black_sigmas: float = 2.5, max_stars: int = 400) -> dict:
+    """Base white balance for stretched pictures of `data` (C, H, W, a master or median).
+
+    gains: per channel, so the flux-weighted average colour of bright unsaturated stars is
+    white (equal channels), normalised so their Rec.709-weighted mean is 1.  black: per
+    channel, chosen so that (sky median - black) * gain is the same in every channel, i.e. the
+    sky background is neutral; the common headroom is `black_sigmas` mean sky sigmas (after
+    the gains), like auto_stretch_params.  Apply as: max(v - black, 0) * gain, then arcsinh.
+    Returns {'black', 'gains', 'stars', 'sky', 'headroom', 'source'}; with too few stars the
+    gains are 1 (source 'sky only')."""
+    data = np.asarray(data, np.float32)
+    C = data.shape[0]
+    med, sig = _sky(data)
+    gains = np.ones(C, np.float64)
+    n_st, source, rms = 0, "sky only", None
+    sc = _star_colours(data, max_stars) if C == 3 else None
+    if sc is not None:
+        frac, w = sc[:, :C], sc[:, C]
+        sel = np.ones(len(frac), bool)
+        f = np.median(frac, axis=0)
+        for _ in range(5):                                   # sigma-clip, flux-weighted mean
+            dev = np.log(frac / f)
+            s_ = 1.4826 * np.median(np.abs(dev[sel] - np.median(dev[sel], axis=0))) + 1e-6
+            sel = (np.abs(dev) < 3 * s_).all(1)
+            if sel.sum() < 6:
+                sel = np.ones(len(frac), bool)
+                break
+            f = (frac[sel] * w[sel, None]).sum(0) / w[sel].sum()
+        g = 1.0 / np.maximum(f, 1e-6)
+        gains = g / float(LUMA @ g)
+        n_st, source = int(sel.sum()), "stars"
+        rms = float(np.sqrt(np.mean((np.log(frac[sel] * gains) - np.log(frac[sel] * gains).mean(1, keepdims=True)) ** 2)))
+    head = float(black_sigmas * np.mean(sig * gains))
+    head = max(head, 1e-9)
+    black = np.maximum(med - head / gains, 0.0)
+    out = {"black": [float(v) for v in black], "gains": [float(v) for v in gains], "stars": n_st,
+           "sky": [float(v) for v in med], "headroom": head, "source": source}
+    if rms is not None:
+        out["star_scatter"] = rms
+    return out
 
 
 # --------------------------------------------------------------------------
