@@ -31,6 +31,8 @@ from reference import CACHE_DIR, _key as ref_key, build_reference
 from session import DIRNAME, Session, file_id, params_key, rebuild_from_exports
 from meteor_layer import meteor_layer
 from xisf import FITSKeyword, XISFFile, open_xisf
+import colour as colour_mod
+import export as export_mod
 
 warnings.filterwarnings("ignore", category=RuntimeWarning)
 
@@ -47,10 +49,13 @@ class State:
     ref: np.ndarray | None = None          # median luminance of a frame set
     ref_info: dict | None = None
     batch: dict = {"state": "idle"}
+    export: dict = {"state": "idle"}
 
 
 S = State()
 BATCH_CANCEL = threading.Event()
+EXPORT_CANCEL = threading.Event()
+HIST_CACHE: dict = {}
 
 
 # ---------------------------------------------------------------- helpers
@@ -677,99 +682,204 @@ def session_rebuild(req: RebuildReq):
             "frames": _frames_for(S.batch) if S.batch.get("folder") == str(sess.folder) else []}
 
 
-# ---------------------------------------------------------------- meteor-only export
+# ---------------------------------------------------------------- export job
 class ExportFrame(BaseModel):
     path: str
     streaks: list[dict]
+    name: str = ""
+    time: str = ""
 
 
 class ExportReq(BaseModel):
     frames: list[ExportFrame]
     out_dir: str
-    per_frame: bool = True
-    combined: bool = True
+    folder: str = ""
+    # old fields (kept working): per_frame -> layers, combined -> meteors composite
+    per_frame: bool | None = None
+    combined: bool | None = None
     combine: str = "max"        # max | sum
     pad: float = 8.0
     extend: float = 15.0
     feather: float = 3.0
     overwrite: bool = False
-    folder: str = ""
+    # new: everything in ExportOptions (preset, layers, base_path, linear_format, ...)
+    options: dict = {}
 
 
+def _export_options(req: ExportReq) -> dict:
+    o = dict(req.options or {})
+    for k in ("combine", "pad", "extend", "feather", "overwrite"):
+        o.setdefault(k, getattr(req, k))
+    if req.per_frame is not None:
+        o.setdefault("layers", req.per_frame)
+    if req.combined is not None:
+        o.setdefault("meteors_composite", req.combined)
+    return o
+
+
+def _export_frames(req: ExportReq) -> list[dict]:
+    return [{"path": f.path, "name": f.name or Path(f.path).name, "streaks": f.streaks, "time": f.time}
+            for f in req.frames]
+
+
+def _export_run(req: ExportReq, opts: dict, ref: np.ndarray):
+    folder = req.folder or str(Path(req.frames[0].path).parent)
+    try:
+        sess = get_session(folder)
+    except Exception:
+        sess = None
+
+    def prog(f, msg):
+        S.export.update(progress=round(f, 3), message=msg)
+
+    try:
+        res = export_mod.run_export(_export_frames(req), ref, req.out_dir, opts, session=sess,
+                                    progress=prog, cancel=EXPORT_CANCEL)
+        S.export.update(state="cancelled" if res["cancelled"] else "done", result=res,
+                        message="Cancelled" if res["cancelled"] else
+                        f"Wrote {res['n_files']} files, {res['bytes'] / 1e6:.1f} MB in {res['seconds']} s")
+        if sess is not None:
+            try:
+                sess.set_settings(export={**{k: v for k, v in res["options"].items() if k != "overwrite"},
+                                          "out_dir": str(req.out_dir)})
+            except Exception as e:
+                print("session settings failed:", e)
+    except export_mod.ExportError as e:
+        S.export.update(state="error", error=str(e), code=e.code, message=str(e))
+    except Exception as e:
+        import traceback
+        traceback.print_exc()
+        S.export.update(state="error", error=f"{type(e).__name__}: {e}", code="internal",
+                        message=f"{type(e).__name__}: {e}")
+    S.export["finished"] = time.time()
+
+
+@app.post("/api/export/start")
 @app.post("/api/export_meteors")
-def export_meteors(req: ExportReq):
-    """Write meteor-only XISF layers: frame minus the set's median reference,
-    kept inside the accepted trails, zero elsewhere."""
+def export_start(req: ExportReq):
+    """Start the export as a background job; poll GET /api/export."""
     if S.ref is None or S.ref.ndim != 3:
         raise HTTPException(400, "No colour reference: scan the subs folder first (Batch tab)")
-    out_dir = Path(req.out_dir).expanduser()
-    if not out_dir.is_absolute():
-        raise HTTPException(400, "Give the output folder as a full path, e.g. /Volumes/…/meteor_layers")
-    frames = [f for f in req.frames if any(d.get("accepted", True) for d in f.streaks)]
-    if not frames:
-        raise HTTPException(400, "No accepted streaks to export")
-    sources = {Path(f.path).resolve() for f in req.frames}
-    targets = []
-    if req.per_frame:
-        targets += [out_dir / (Path(f.path).stem + "_meteor.xisf") for f in frames]
-    if req.combined:
-        targets.append(out_dir / "meteors_combined.xisf")
-    for t in targets:
-        if t.resolve() in sources:
-            raise HTTPException(400, f"Refusing to overwrite a source frame: {t}")
-        if t.exists() and not req.overwrite:
-            raise HTTPException(409, f"{t.name} already exists in {out_dir} (tick 'Replace existing')")
-    out_dir.mkdir(parents=True, exist_ok=True)
-    t0 = time.time()
-    combo, template, written, all_streaks = None, None, [], []
-    for f in frames:
-        doc = open_xisf(f.path)
-        im = doc.images[0]
-        if S.ref.shape != im.data.shape:
-            raise HTTPException(400, f"{Path(f.path).name}: size {im.data.shape} does not match the reference {S.ref.shape}")
-        streaks = [s for s in _streaks_from(f.streaks) if s.accepted]
-        layer = meteor_layer(im.normalized(), S.ref, streaks, req.pad, req.extend, req.feather)
-        if req.combined:
-            if combo is None:
-                combo = layer.copy()
-            elif req.combine == "sum":
-                combo += layer
-            else:
-                np.maximum(combo, layer, out=combo)
-            all_streaks += [{**s.to_dict(), "frame": Path(f.path).name} for s in streaks]
-            template = template or f.path
-        if req.per_frame:
-            im.data = layer
-            out = out_dir / (Path(f.path).stem + "_meteor.xisf")
-            doc.save(out, images=[im], extra_properties={
-                "Meteor:Layer": f"{Path(f.path).name} minus the per-pixel median of {S.ref_info['frames']} frames, "
-                                f"inside the accepted trails only (zero elsewhere). Add onto a master (PixelMath $T + layer).",
-                "Meteor:Streaks": json.dumps([s.to_dict() for s in streaks]),
-                "Meteor:Count": str(len(streaks))})
-            written.append(str(out))
-    if req.combined and combo is not None:
-        doc = open_xisf(template)
-        im = doc.images[0]
-        im.data = np.clip(combo, 0, 1) if req.combine == "sum" else combo
-        out = out_dir / "meteors_combined.xisf"
-        doc.save(out, images=[im], extra_properties={
-            "Meteor:Layer": f"{req.combine} of the meteor-only layers of {len(frames)} frames. "
-                            f"Header copied from {Path(template).name}. Add onto a master (PixelMath $T + layer).",
-            "Meteor:Streaks": json.dumps(all_streaks),
-            "Meteor:Count": str(len(all_streaks))})
-        written.append(str(out))
+    if S.export.get("state") == "running":
+        raise HTTPException(409, "An export is already running")
+    opts = _export_options(req)
+    try:  # fail fast on the checks that do not need the pixels
+        o = export_mod.ExportOptions.from_dict(opts)
+        out_dir = Path(req.out_dir).expanduser()
+        if not out_dir.is_absolute():
+            raise export_mod.ExportError("Give the output folder as a full path, e.g. /Volumes/.../meteor_layers")
+        fr = [f for f in _export_frames(req) if export_mod._accepted(f)]
+        if not fr:
+            raise export_mod.ExportError("No accepted streaks to export")
+        sources = {Path(f["path"]).resolve() for f in fr}
+        if o.base_path:
+            sources.add(Path(o.base_path).expanduser().resolve())
+        plan = export_mod.plan_outputs(fr, o, out_dir)
+        for _, p in plan:
+            if p.resolve() in sources:
+                raise export_mod.ExportError(f"Refusing to write over a source file: {p}", "source")
+        clash = [p for _, p in plan if p.exists()]
+        if clash and not o.overwrite:
+            raise export_mod.ExportError(f"{clash[0].name} already exists in {out_dir} (tick 'Replace existing')", "exists")
+        est = export_mod.estimate_export(fr, o, out_dir, tuple(S.ref.shape))
+        if o.check_space and not est["ok"]:
+            raise export_mod.ExportError(
+                f"Not enough free space: about {est['bytes_estimate'] / 1e9:.2f} GB needed, {est['free_bytes'] / 1e9:.2f} GB free "
+                f"(a {export_mod.SPACE_MARGIN / 1e9:.0f} GB margin is kept)", "space")
+    except export_mod.ExportError as e:
+        raise HTTPException(409 if e.code in ("exists", "space") else 400, str(e))
+    EXPORT_CANCEL.clear()
+    S.export = {"state": "running", "progress": 0.0, "message": "Starting", "out_dir": str(out_dir),
+                "started": time.time(), "estimate": est}
+    threading.Thread(target=_export_run, args=(req, opts, S.ref), daemon=True).start()
+    return export_status()
+
+
+@app.get("/api/export")
+def export_status():
+    out = dict(S.export)
+    if out.get("state") == "running":
+        out["elapsed"] = round(time.time() - out.get("started", time.time()), 1)
+    return JSONResponse(out)
+
+
+@app.post("/api/export/cancel")
+def export_cancel():
+    EXPORT_CANCEL.set()
+    return {"ok": True}
+
+
+@app.post("/api/export_estimate")
+def export_estimate(req: ExportReq):
+    if S.ref is None or S.ref.ndim != 3:
+        raise HTTPException(400, "No colour reference: scan the subs folder first (Batch tab)")
     try:
-        folder = req.folder or str(Path(req.frames[0].path).parent)
-        sess = get_session(folder)
-        sess.log_export({"kind": "meteor_layers", "out_dir": str(out_dir), "files": written,
-                         "combine": req.combine if req.combined else "", "per_frame": req.per_frame,
-                         "pad": req.pad, "extend": req.extend, "feather": req.feather})
-        sess.set_settings(export={"out_dir": str(out_dir), "per_frame": req.per_frame,
-                                  "combine": req.combine if req.combined else "", "pad": req.pad,
-                                  "extend": req.extend, "overwrite": req.overwrite})
-    except Exception as e:  # the export itself succeeded; do not fail it over the log
-        print("session log failed:", e)
-    return {"written": written, "frames": len(frames), "seconds": round(time.time() - t0, 1)}
+        o = export_mod.ExportOptions.from_dict(_export_options(req))
+        out = Path(req.out_dir).expanduser() if req.out_dir else Path(req.frames[0].path).parent
+        est = export_mod.estimate_export(_export_frames(req), o, out, tuple(S.ref.shape))
+        est["plan"] = [{"kind": k, "name": str(p.relative_to(out)) if out in p.parents else str(p), "exists": p.exists()}
+                       for k, p in export_mod.plan_outputs(_export_frames(req), o, out)]
+        est["clashes"] = sum(1 for x in est["plan"] if x["exists"])
+        return est
+    except export_mod.ExportError as e:
+        raise HTTPException(400, str(e))
+
+
+@app.get("/api/histogram")
+def api_histogram(path: str = "", image: int = 0, black: str = "", stretch: float = 0.0, bins: int = 256,
+                  log: bool = True):
+    """RGB histogram of a subsampled image: the file at `path` (default: the set's reference).
+    With `stretch` > 0 the shared arcsinh stretch is applied first (black = comma separated)."""
+    if path:
+        p = Path(path).expanduser()
+        if not p.is_file():
+            raise HTTPException(404, f"Not found: {p}")
+        key = (str(p), image, p.stat().st_mtime)
+        data = HIST_CACHE.get(key)
+        if data is None:
+            from formats import open_image
+            full = open_image(p).images[image].normalized()
+            data = np.ascontiguousarray(full[:, ::4, ::4])
+            HIST_CACHE.clear()
+            HIST_CACHE[key] = data
+    elif S.ref is not None:
+        data = np.ascontiguousarray(S.ref[:, ::4, ::4])
+    else:
+        raise HTTPException(400, "No image: scan a folder or give a base file")
+    auto = colour_mod.auto_stretch_params(data)
+    shown = data
+    if stretch > 0:
+        bl = [float(x) for x in black.split(",") if x.strip()] or auto["black"]
+        if len(bl) == 1:
+            bl = bl * data.shape[0]
+        shown = colour_mod.arcsinh_stretch(data, bl, stretch)
+    h = colour_mod.histogram(shown, bins=bins, log=log, subsample=1)
+    h["auto"] = {"black": [float(x) for x in auto["black"]], "stretch": float(auto["stretch"])}
+    h["shape"] = list(data.shape)
+    return h
+
+
+class MeasureReq(BaseModel):
+    path: str
+    streak: dict
+    pad: float = 8.0
+    extend: float = 15.0
+    feather: float = 3.0
+
+
+@app.post("/api/measure_colour")
+def api_measure_colour(req: MeasureReq):
+    """Colour of one meteor (frame minus reference inside its capsule): {rgb, flux, clipped_fraction, profile}."""
+    if S.ref is None or S.ref.ndim != 3:
+        raise HTTPException(400, "No colour reference: scan the subs folder first (Batch tab)")
+    from formats import open_image
+    data = open_image(req.path).images[0].normalized()
+    if data.shape != S.ref.shape:
+        raise HTTPException(400, "Frame size does not match the reference")
+    line = colour_mod._line(req.streak)
+    layer = meteor_layer(data, S.ref, [line], req.pad, req.extend, req.feather)
+    m = colour_mod.measure_colour(layer, req.streak, data)
+    return m
 
 
 def main():

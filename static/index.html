@@ -36,6 +36,9 @@ aside{background:var(--panel);overflow:auto;border-right:1px solid var(--line)}
 .imgitem .s{color:var(--dim);font-size:11px;font-family:var(--mono)}
 .tag{display:inline-block;font-size:10px;padding:0 5px;border-radius:3px;background:#2b2230;color:#e7a6ff;margin-left:4px}
 .tag.ed{background:#2e2414;color:var(--cand)}
+.chks{display:grid;grid-template-columns:1fr 1fr;gap:2px 8px;margin:6px 0}.chks label{color:var(--dim)}
+#expBar{height:100%;width:0;background:var(--accent)}
+.colp{border:1px solid var(--line);border-radius:6px;padding:6px 8px;margin:6px 0}.colp input[type=range]{flex:1}.swatch{display:inline-block;width:42px;height:18px;border-radius:3px;border:1px solid var(--line);vertical-align:middle}
 .row{display:flex;align-items:center;gap:6px;margin:5px 0}
 .row label{flex:1;color:var(--dim)}
 #viewer{position:relative;overflow:hidden;background:#050607}
@@ -159,6 +162,7 @@ kbd{font-family:var(--mono);font-size:10px;border:1px solid var(--line);border-r
           <button id="btnAccAll">Accept all</button><button id="btnRejCand">Reject candidates</button><button id="btnDraw">Draw <kbd>D</kbd></button>
         </div>
       </div>
+      <div id="colPanel"></div>
       <div id="list"></div>
     </div>
 
@@ -178,17 +182,47 @@ kbd{font-family:var(--mono);font-size:10px;border:1px solid var(--line);border-r
       </div>
       <div class="sec"><div class="stats"><div><b id="bFrames">0</b> frames</div><div><b id="bWith">0</b> with meteors</div><div><b id="bAcc">0</b> meteors</div></div>
         <div class="hint" style="margin-top:6px">Click a frame to open it with its streaks. Yellow counts are candidates to review.</div></div>
-      <div class="sec">
-        <h3>Export meteors only</h3>
-        <div class="hint">Writes each frame minus the median reference, kept only inside its accepted trails (zero everywhere else), plus one file combining them all. The layers hold only light <i>above</i> the sky, so add them onto a clean master with PixelMath: <code>$T + meteors_combined</code> (same registration, same scale). "max" below only decides how overlapping trails from different frames merge.</div>
+      <div class="sec" id="expSec">
+        <h3>Export</h3>
+        <div class="hint">Frame minus reference, kept inside the accepted trails (zero elsewhere). Linear files are never stretched; add them to a master with PixelMath <code>$T + meteors_combined</code>.</div>
         <div class="row" style="margin-top:8px"><input type="text" id="expDir" style="flex:1" placeholder="output folder"></div>
-        <div class="row"><label>One file per frame</label><input type="checkbox" id="expPer" checked></div>
-        <div class="row"><label>Combined file</label><select id="expComb"><option value="max">max (lighten)</option><option value="sum">sum</option><option value="">none</option></select></div>
-        <div class="row" title="Extra margin around each trail (px)"><label>Margin (px)</label><input type="number" id="expPad" value="8" step="1"></div>
-        <div class="row" title="Lengthen each trail at both ends to catch faint tails (px)"><label>Extend ends (px)</label><input type="number" id="expExt" value="15" step="5"></div>
+        <div class="row"><button id="preLC" style="flex:1" title="Per-frame layers + meteors composite">Layers + composite</button><button id="preAll" style="flex:1" title="Everything, with base composite, stretched pictures and extras">Everything</button></div>
+        <div class="chks">
+          <label><input type="checkbox" id="oLayers" checked> Layers</label>
+          <label><input type="checkbox" id="oMeteors" checked> Meteors composite</label>
+          <label><input type="checkbox" id="oBase"> Base + meteors</label>
+          <label><input type="checkbox" id="oLinear" checked> Linear</label>
+          <label><input type="checkbox" id="oStretched"> Stretched</label>
+        </div>
+        <div class="row" title="Master file (or a chosen sub) the meteors are added onto. Empty: the set's median reference"><input type="text" id="expBase" style="flex:1" placeholder="base: master file (empty = median reference)"><button id="btnBaseBrowse">Browse</button><button id="btnBaseSub" title="Use the frame open in the viewer">Selected sub</button></div>
+        <div class="row"><label>Linear format</label><select id="expLin"><option value="xisf">XISF</option><option value="fits">FITS</option><option value="tiff">TIFF (32-bit)</option></select></div>
+        <div class="row"><label>Compress layers</label><input type="checkbox" id="expCompL" checked><label style="flex:none">composites</label><input type="checkbox" id="expCompC"></div>
+        <div class="row"><label>Stretched format</label><select id="expStr"><option value="jpeg">JPEG</option><option value="png16">PNG 16-bit</option><option value="tiff16">TIFF 16-bit</option></select></div>
+        <div class="row"><label>Colour</label><select id="expColour"><option value="none">None (raw)</option><option value="auto">Auto</option><option value="manual">Auto + manual</option></select></div>
+        <details open><summary>Shared stretch</summary>
+          <div class="row"><label>Black</label><input type="text" id="expBlack" style="width:130px" placeholder="auto"><button id="btnStrAuto">Auto</button></div>
+          <div class="row"><label>Stretch</label><input type="number" id="expStrength" style="width:90px" step="100" placeholder="auto"></div>
+          <canvas id="hist" width="300" height="90" style="width:100%;height:90px;background:#0b0d10;border:1px solid var(--line);border-radius:4px"></canvas>
+          <div class="hint" id="histInfo"></div>
+        </details>
+        <div class="chks">
+          <label><input type="checkbox" id="oMask"> Mask</label>
+          <label><input type="checkbox" id="oRecipe"> PixelMath recipe</label>
+          <label><input type="checkbox" id="oSheet"> Meteor sheet</label>
+          <label><input type="checkbox" id="oCsv"> CSV list</label>
+        </div>
+        <details><summary>Geometry</summary>
+          <div class="row"><label>Combine</label><select id="expComb"><option value="max">max (lighten)</option><option value="sum">sum</option></select></div>
+          <div class="row" title="Extra margin around each trail (px)"><label>Margin (px)</label><input type="number" id="expPad" value="8" step="1"></div>
+          <div class="row" title="Lengthen each trail at both ends to catch faint tails (px)"><label>Extend ends (px)</label><input type="number" id="expExt" value="15" step="5"></div>
+          <div class="row"><label>Feather (px)</label><input type="number" id="expFeather" value="3" step="1"></div>
+        </details>
         <div class="row"><label>Replace existing</label><input type="checkbox" id="expOver"></div>
-        <div class="row"><button class="primary" id="btnExpAll" style="flex:1" disabled>Export all frames</button><button id="btnExpOne" disabled>This frame</button></div>
+        <div class="hint" id="expEst"></div>
+        <div class="row"><button class="primary" id="btnExpAll" style="flex:1" disabled>Export all frames</button><button id="btnExpOne" disabled>This frame</button><button id="btnExpStop" disabled>Cancel</button></div>
+        <div class="bar"><div id="expBar"></div></div>
         <div class="msg" id="expMsg"></div>
+        <div id="expRes" class="hint" style="max-height:180px;overflow:auto;word-break:break-all"></div>
       </div>
       <div id="frames"></div>
     </div>
@@ -225,7 +259,7 @@ kbd{font-family:var(--mono);font-size:10px;border:1px solid var(--line);border-r
         <div class="row"><input type="text" id="maskPath" style="flex:1"></div>
         <div class="row"><button id="btnMaskPng" style="flex:1">Mask PNG</button><button id="btnMaskXisf" style="flex:1">Mask XISF</button></div>
         <div class="row"><button id="btnSnap" style="flex:1">Snapshot of view (PNG)</button></div>
-        <div class="msg" id="expMsg"></div>
+        <div class="msg" id="maskMsg"></div>
       </div>
     </div>
   </aside>
@@ -346,12 +380,10 @@ function applySession(sum, req){
   const ex = (sum.settings || {}).export;
   if (ex){
     if (ex.out_dir) $('#expDir').value = ex.out_dir;
-    $('#expPer').checked = ex.per_frame !== false;
-    if (ex.combine !== undefined) $('#expComb').value = ex.combine;
-    if (ex.pad !== undefined) $('#expPad').value = ex.pad;
-    if (ex.extend !== undefined) $('#expExt').value = ex.extend;
-    $('#expOver').checked = !!ex.overwrite;
-  } else $('#expDir').value = sum.folder.replace(/\/$/, '') + '/meteor_layers';
+    const o = {...ex}; if (o.per_frame !== undefined && o.layers === undefined) o.layers = o.per_frame;
+    if (o.combine === '') { o.meteors_composite = false; delete o.combine; }
+    setExpOptions(o);
+  } else { $('#expDir').value = sum.folder.replace(/\/$/, '') + '/meteor_layers'; refreshEst(); }
   renderSession();
 }
 function refOk(R){ return !!(R && st.info && R.shape.slice(-2).join()===[st.info.images[0].height, st.info.images[0].width].join()); }
@@ -463,18 +495,123 @@ $('#btnBatch').onclick = async () => {
   try { await flushSave().then(()=>api('/api/batch/start', {folder: $('#batchDir').value, pattern: $('#batchPat').value.trim(), force: $('#batchForce').checked})); clearTimeout(batchTimer); pollBatch(); }
   catch(e){ msg('#batchMsg', e.message, 'err') }
 };
-async function exportMeteors(frames, single){
-  const comb = single ? '' : $('#expComb').value;
-  busy(true, `Writing meteor layers for ${frames.length} frame(s)…`); msg('#expMsg', '');
+// ---- export
+const EXP_BOOL = {layers:'oLayers', meteors_composite:'oMeteors', base_composite:'oBase', linear:'oLinear', stretched:'oStretched',
+  mask:'oMask', recipe:'oRecipe', sheet:'oSheet', csv:'oCsv', compress_layers:'expCompL', compress_composites:'expCompC'};
+const EXP_VAL = {linear_format:'expLin', stretched_format:'expStr', colour_mode:'expColour', combine:'expComb', base_path:'expBase',
+  pad:'expPad', extend:'expExt', feather:'expFeather'};
+function parseBlack(){ const v = $('#expBlack').value.split(/[ ,]+/).filter(Boolean).map(Number); return v.length && v.every(isFinite) ? v : null; }
+function expOptions(){
+  const o = {};
+  for (const [k,id] of Object.entries(EXP_BOOL)) o[k] = $('#'+id).checked;
+  for (const [k,id] of Object.entries(EXP_VAL)){ const e = $('#'+id); o[k] = e.type==='number' ? +e.value : e.value; }
+  o.black = parseBlack(); o.stretch = +$('#expStrength').value || null; o.overwrite = $('#expOver').checked;
+  return o;
+}
+function setExpOptions(o){
+  for (const [k,id] of Object.entries(EXP_BOOL)) if (o[k] !== undefined) $('#'+id).checked = !!o[k];
+  for (const [k,id] of Object.entries(EXP_VAL)) if (o[k] !== undefined && o[k] !== null) $('#'+id).value = o[k];
+  $('#expBlack').value = o.black ? [].concat(o.black).map(x=>(+x).toPrecision(4)).join(', ') : '';
+  $('#expStrength').value = o.stretch || '';
+  $('#expOver').checked = false;
+  updateColourPanel(); refreshEst(); loadHist();
+}
+function preset(name){
+  const L = {layers:true, meteors_composite:true, base_composite:false, linear:true};
+  const A = {...L, base_composite:true, stretched:true, mask:true, recipe:true, sheet:true, csv:true};
+  const v = name==='all' ? A : {...L, stretched:false, mask:false, recipe:false, sheet:false, csv:false};
+  for (const [k,id] of Object.entries(EXP_BOOL)) if (v[k] !== undefined) $('#'+id).checked = v[k];
+  if (name==='all' && !$('#expBase').value) $('#expBase').focus();
+  refreshEst(); loadHist();
+}
+$('#preLC').onclick = () => preset('lc'); $('#preAll').onclick = () => preset('all');
+function expFrames(frames){ return frames.map(f => ({path:f.path, name:f.name, time:f.time || '', streaks:f.streaks})); }
+function gb(n){ return n >= 1e9 ? (n/1e9).toFixed(2)+' GB' : (n/1e6).toFixed(1)+' MB'; }
+let estTimer = null, lastEst = null;
+function refreshEst(){ clearTimeout(estTimer); estTimer = setTimeout(doEst, 300); }
+async function doEst(){
+  const fr = st.batch && st.batch.frames ? st.batch.frames.filter(f => f.accepted) : [];
+  if (!fr.length){ $('#expEst').textContent = ''; return; }
   try {
-    const r = await api('/api/export_meteors', {frames: frames.map(f => ({path:f.path, streaks:f.streaks})),
-      folder: st.sess ? st.sess.folder : '', out_dir: $('#expDir').value, per_frame: single || $('#expPer').checked, combined: !!comb, combine: comb || 'max',
-      pad: +$('#expPad').value, extend: +$('#expExt').value, overwrite: $('#expOver').checked});
-    msg('#expMsg', `Wrote ${r.written.length} file(s) in ${r.seconds}s:\n` + r.written.map(w => w.split('/').pop()).join('\n'), 'ok');
-  } catch(e){ msg('#expMsg', e.message, 'err') } finally { busy(false) }
+    const r = await api('/api/export_estimate', {frames: expFrames(fr), out_dir: $('#expDir').value, folder: st.sess ? st.sess.folder : '', options: expOptions()});
+    lastEst = r;
+    $('#expEst').innerHTML = `${r.files} files, about <b>${gb(r.bytes_estimate)}</b>, ${gb(r.free_bytes)} free` +
+      (!r.ok ? ' <span style="color:#f2766b">not enough space</span>' : r.warn ? ' <span style="color:#f2a33e">more than 80% of the free space</span>' : '') +
+      (r.clashes ? ` <span style="color:#f2a33e">· ${r.clashes} file(s) already exist</span>` : '');
+    $('#expEst').title = r.breakdown.map(b => `${b.name}: ${gb(b.bytes)}`).join('\n');
+  } catch(e){ lastEst = null; $('#expEst').textContent = e.message; }
+}
+let expTimer = null;
+async function exportMeteors(frames, single){
+  if (!frames.length) return;
+  const folder = st.sess ? st.sess.folder : '';
+  const opts = expOptions();
+  if (single){ opts.meteors_composite = false; opts.base_composite = false; opts.layers = true; }
+  const body = {frames: expFrames(frames), folder, out_dir: $('#expDir').value, options: opts};
+  msg('#expMsg', ''); $('#expRes').innerHTML = '';
+  try {
+    const est = await api('/api/export_estimate', body);
+    if (!est.ok){ msg('#expMsg', `Refused: about ${gb(est.bytes_estimate)} needed, ${gb(est.free_bytes)} free (2 GB are always kept spare).`, 'err'); return; }
+    if (est.warn && !confirm(`This export needs about ${gb(est.bytes_estimate)} of the ${gb(est.free_bytes)} free on the destination (more than 80%). Continue?`)) return;
+    await flushSave();
+    await api('/api/export/start', body);
+    $('#btnExpStop').disabled = false; $('#btnExpAll').disabled = $('#btnExpOne').disabled = true;
+    clearTimeout(expTimer); pollExport();
+  } catch(e){ msg('#expMsg', e.message, 'err') }
+}
+const KIND = {layer:'layer', meteors_combined:'meteors', meteors_combined_stretched:'meteors (stretched)', base_plus_meteors:'base + meteors',
+  base_plus_meteors_stretched:'base + meteors (stretched)', mask:'mask', csv:'CSV', sheet:'sheet', recipe:'recipe'};
+async function pollExport(){
+  try {
+    const E = await api('/api/export');
+    const running = E.state === 'running';
+    $('#expBar').style.width = ((E.progress||0)*100).toFixed(1)+'%';
+    msg('#expMsg', (E.message||'') + (running ? ` · ${Math.round(E.elapsed||0)} s` : ''), E.state==='error'?'err':(E.state==='done'?'ok':''));
+    if (running){ expTimer = setTimeout(pollExport, 700); return; }
+    $('#btnExpStop').disabled = true; renderFrames();
+    if (E.result){
+      const r = E.result;
+      $('#expRes').innerHTML = `<div>${r.frames} frame(s), ${r.meteors} meteor(s) in <code>${esc(r.out_dir)}</code></div>` +
+        r.files.filter(f => !f.kind.endsWith('_json')).map(f => `<div>${KIND[f.kind]||f.kind}: ${esc(f.path.slice(r.out_dir.length+1))} <span class="dim">${fmtBytes(f.bytes)}</span></div>`).join('') +
+        (r.skipped.length ? `<div style="color:#f2a33e">Skipped: ${r.skipped.map(x => esc(x.frame+': '+x.reason)).join('; ')}</div>` : '') +
+        Object.entries((r.colour||{}).gains||{}).filter(([k,v]) => typeof v === 'string').map(([k,v]) => `<div style="color:#f2a33e">${esc(k)}: ${esc(v)}</div>`).join('');
+    }
+    doEst();
+  } catch(e){ msg('#expMsg', e.message, 'err'); $('#btnExpStop').disabled = true; }
 }
 $('#btnExpAll').onclick = () => exportMeteors(st.batch.frames.filter(f => f.accepted));
 $('#btnExpOne').onclick = () => { const f = curFrame(); if (f) exportMeteors([f], true); };
+$('#btnExpStop').onclick = () => api('/api/export/cancel', {});
+document.querySelectorAll('#expSec input, #expSec select').forEach(e => e.addEventListener('change', () => {
+  if (e.id === 'expColour') updateColourPanel();
+  if (['expBase','expBlack','expStrength','oBase','oStretched'].includes(e.id)) loadHist();
+  refreshEst();
+}));
+$('#btnBaseSub').onclick = () => { if (st.info){ $('#expBase').value = st.info.path; $('#expBase').dispatchEvent(new Event('change')); } };
+let fbTarget = null;
+$('#btnBaseBrowse').onclick = () => { fbTarget = 'expBase'; $('#fb').showModal(); browse($('#expBase').value ? dirOf($('#expBase').value) : (st.sess ? st.sess.folder : '')); };
+// ---- shared stretch + histogram
+async function loadHist(auto){
+  const cv_ = $('#hist'), g = cv_.getContext('2d'), W = cv_.width, H = cv_.height;
+  const base = $('#expBase').value.trim(), bl = parseBlack(), sf = +$('#expStrength').value;
+  const showStretched = !auto && sf > 0;
+  let q = '/api/histogram?bins=128' + (base ? '&path='+encodeURIComponent(base) : '');
+  if (showStretched) q += '&stretch='+sf+(bl ? '&black='+bl.join(',') : '');
+  try {
+    const h = await api(q);
+    if (auto){ $('#expBlack').value = h.auto.black.map(x=>x.toPrecision(4)).join(', '); $('#expStrength').value = Math.round(h.auto.stretch); refreshEst(); return loadHist(); }
+    g.clearRect(0,0,W,H); g.fillStyle = '#0b0d10'; g.fillRect(0,0,W,H);
+    const ch = h.channels, col = {r:'#f2766b', g:'#5fd38a', b:'#5b9cf2', k:'#cfd6df'}, n = h.r ? h.r.length : h.k.length;
+    const mx = Math.max(1e-9, ...ch.map(c => Math.max(...h[c])));
+    g.globalCompositeOperation = 'lighter';
+    ch.forEach(c => { g.fillStyle = col[c] + '66'; g.strokeStyle = col[c]; g.beginPath(); g.moveTo(0,H);
+      h[c].forEach((v,i) => g.lineTo(i*W/(n-1), H - v/mx*(H-4))); g.lineTo(W,H); g.fill(); });
+    g.globalCompositeOperation = 'source-over';
+    $('#histInfo').textContent = (showStretched ? 'Stretched' : 'Linear') + ' ' + (base ? 'base' : 'reference') +
+      ` · median ${h.median.map(x=>x.toFixed(4)).join(' / ')} · clipped high ${(Math.max(...h.clipped_high)*100).toFixed(2)}%`;
+  } catch(e){ $('#histInfo').textContent = e.message; }
+}
+$('#btnStrAuto').onclick = () => loadHist(true);
 $('#btnBatchStop').onclick = () => api('/api/batch/cancel', {});
 function renderImages(){
   $('#images').innerHTML = st.info.images.map(i => `
@@ -517,14 +654,14 @@ async function browse(p){
     $('#fbMsg').textContent = `${r.files.length} XISF file(s)`;
     document.querySelectorAll('#fb-list div').forEach(e => e.onclick = () => {
       if (e.dataset.d) browse(e.dataset.d);
-      else if (e.dataset.f){ $('#fb').close(); openPath(e.dataset.f); }
+      else if (e.dataset.f){ $('#fb').close(); if (fbTarget){ $('#'+fbTarget).value = e.dataset.f; $('#'+fbTarget).dispatchEvent(new Event('change')); fbTarget = null; } else openPath(e.dataset.f); }
     });
   } catch(e){ $('#fbMsg').textContent = e.message }
 }
-$('#btnOpen').onclick = () => { $('#fb').showModal(); browse(st.info ? st.info.path : ''); };
-$('#fbGo').onclick = () => { const p = $('#fbPath').value.trim(); p.toLowerCase().endsWith('.xisf') ? ($('#fb').close(), openPath(p)) : browse(p); };
+$('#btnOpen').onclick = () => { fbTarget = null; $('#fb').showModal(); browse(st.info ? st.info.path : ''); };
+$('#fbGo').onclick = () => { const p = $('#fbPath').value.trim(); if (p.toLowerCase().endsWith('.xisf')){ $('#fb').close(); if (fbTarget){ $('#'+fbTarget).value = p; $('#'+fbTarget).dispatchEvent(new Event('change')); fbTarget = null; } else openPath(p); } else browse(p); };
 $('#fbPath').onkeydown = e => { if (e.key==='Enter') $('#fbGo').click(); };
-$('#fbClose').onclick = () => $('#fb').close();
+$('#fbClose').onclick = () => { fbTarget = null; $('#fb').close(); };
 
 // ---------------------------------------------------------------- viewer
 let fitted = true;
@@ -697,6 +834,42 @@ function renderList(){
   const t = st.streaks[st.sel];
   $('#fSel').textContent = t ? `#${t.id}: ${Math.round(t.length)} px, width ${t.width.toFixed(1)} px, angle ${t.angle.toFixed(1)}°${t.manual?'':`, trail SNR ${t.line_snr.toFixed(1)}, coverage ${(t.coverage*100).toFixed(0)}%`}` : '';
   const sel = document.querySelector('.st.sel'); if (sel) sel.scrollIntoView({block:'nearest'});
+  updateColourPanel();
+}
+// ---- per-meteor colour (manual mode)
+function updateColourPanel(){
+  const box = $('#colPanel'), manual = $('#expColour').value === 'manual', t = st.streaks[st.sel];
+  if (!manual || !t){ box.innerHTML = ''; return; }
+  const v = (k,d) => t[k] === undefined || t[k] === null ? d : t[k];
+  box.innerHTML = `<div class="colp"><div class="row"><b>Colour of #${t.id}</b><span style="flex:1"></span><span class="swatch" id="cSw" title="Measured colour of this meteor"></span></div>
+    <div class="row"><label>Mode</label><select id="cMode"><option value="">as export setting</option><option value="none">none</option><option value="auto">auto</option><option value="manual">manual</option></select></div>
+    <div class="row"><label>Brightness</label><input type="range" id="cGain" min="0.2" max="4" step="0.05"><span id="cGainV" class="hint" style="width:34px"></span></div>
+    <div class="row"><label>Saturation</label><input type="range" id="cSat" min="0" max="3" step="0.05"><span id="cSatV" class="hint" style="width:34px"></span></div>
+    <div class="row"><label>Chroma smoothing</label><input type="range" id="cSm" min="0" max="4" step="0.25"><span id="cSmV" class="hint" style="width:34px"></span></div>
+    <div class="row"><label>Core tint (clipped cores)</label><input type="checkbox" id="cCore"></div>
+    <div class="hint" id="cMeas"></div></div>`;
+  $('#cMode').value = t.colour_mode || ''; $('#cGain').value = v('gain',1); $('#cSat').value = v('saturation',1);
+  $('#cSm').value = v('smooth',1); $('#cCore').checked = !!t.core_tint;
+  const sync = () => { $('#cGainV').textContent = (+$('#cGain').value).toFixed(2); $('#cSatV').textContent = (+$('#cSat').value).toFixed(2); $('#cSmV').textContent = (+$('#cSm').value).toFixed(2); };
+  sync();
+  const set = () => { const c = st.streaks[st.sel]; if (!c) return;
+    c.colour_mode = $('#cMode').value || undefined; c.gain = +$('#cGain').value; c.saturation = +$('#cSat').value;
+    c.smooth = +$('#cSm').value; c.core_tint = $('#cCore').checked; sync(); queueSave(); };
+  ['cMode','cGain','cSat','cSm','cCore'].forEach(id => $('#'+id).oninput = set);
+  measureSel(t);
+}
+let measKey = '';
+async function measureSel(t){
+  const f = curFrame(); if (!f || !t) return;
+  const key = `${f.path}|${t.x1},${t.y1},${t.x2},${t.y2},${t.width}`; measKey = key;
+  try {
+    const m = await api('/api/measure_colour', {path: f.path, streak: t});
+    if (measKey !== key || !$('#cSw')) return;
+    if (!m.rgb){ $('#cMeas').textContent = 'No measurable signal'; return; }
+    const mx = Math.max(...m.rgb); const c = m.rgb.map(x => Math.round(255*Math.pow(x/mx, 0.6)));
+    $('#cSw').style.background = `rgb(${c.join(',')})`;
+    $('#cMeas').textContent = `Measured colour: R ${(m.rgb[0]*100).toFixed(0)}%  G ${(m.rgb[1]*100).toFixed(0)}%  B ${(m.rgb[2]*100).toFixed(0)}%` + (m.clipped_fraction > 0.05 ? `, ${(m.clipped_fraction*100).toFixed(0)}% of the trail clipped` : '');
+  } catch(e){ if ($('#cMeas')) $('#cMeas').textContent = ''; }
 }
 function focusStreak(i){
   st.sel = i; const t = st.streaks[i]; if (!t) return;
@@ -794,7 +967,7 @@ $('#btnCsv').onclick = () => {
 $('#btnJson').onclick = () => download(baseName()+'_streaks.json', JSON.stringify({file: st.info.path, radiant: st.radiant, streaks: st.streaks}, null, 2), 'application/json');
 async function mask(fmt){
   try { const r = await api('/api/export_mask', {path: $('#maskPath').value, image: st.cur, streaks: st.streaks.filter(t=>t.accepted), fmt});
-    msg('#expMsg', `Mask written: ${r.path}`, 'ok'); } catch(e){ msg('#expMsg', e.message, 'err') }
+    msg('#maskMsg', `Mask written: ${r.path}`, 'ok'); } catch(e){ msg('#maskMsg', e.message, 'err') }
 }
 $('#btnMaskPng').onclick = () => mask('png');
 $('#btnMaskXisf').onclick = () => mask('xisf');
