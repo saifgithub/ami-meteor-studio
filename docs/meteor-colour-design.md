@@ -1,6 +1,27 @@
 # Meteor colour enhancement: design notes
 
-Status: **agreed design, not implemented.** Recorded 2026-12-18. This settles the histogram and stretch question left open in `import-export-design.md`.
+Status: **implemented** (see the status section below). Design recorded 2026-12-18. This settles the histogram and stretch question left open in `import-export-design.md`.
+
+## Status (2026-12-18)
+
+**Implemented** in `colour.py`, wired into `export.py` and `app.py`:
+
+- Measurement: `measure_colour()`, `POST /api/measure_colour`. The CSV carries the measured RGB.
+- Colour calibration against the master: `colour_gains()` (star-based per-channel gains).
+- Colour smoothing along the trail: `smooth_chroma()`.
+- Modes None, Auto and Manual, with per-meteor brightness, saturation and smoothing: `apply_adjustments()`, `describe_settings()`. The settings are stored in the session and written into the export files.
+- Shared display stretch: `arcsinh_stretch()`, `auto_stretch_params()`. Histogram: `histogram()`, `GET /api/histogram`, and a panel in the UI.
+- The colour-the-overexposed-core option: `_core_tint()`. It has not been tested on real data, because none of the 21 subs has clipped cores.
+
+**Differs from the design**
+
+- Added: a "Neutral background / white balance" option (`neutralize_params()`). It is on by default and applies to stretched outputs only. Gains come from stars, for example `[1.55, 0.84, 0.99]` on the current master. It removes the green cast of the unbalanced master. Linear outputs stay raw. The CSV has both raw and balanced RGB.
+- Measured colours: meteors on this set are mostly G about 0.5, R about 0.25, B about 0.25 in raw camera RGB. That is the camera's green-heavy response, not a property of the meteors, so the balanced values are the ones to read.
+
+**Remains**
+
+- Test the core tint on a set that has clipped cores.
+- Nothing else from the build order.
 
 ## Goal
 
@@ -96,9 +117,9 @@ Deliberately **not** offered:
 
 ## Build order (after FITS import and export, and the session file in `scan-results-design.md`)
 
-1. Colour measurement and swatches (read-only, no risk)
-2. Colour smoothing and colour calibration (Auto mode)
-3. Per-meteor brightness and saturation (Manual mode), saved with the streak list
-4. Arcsinh display stretch and stretched export
-5. Histogram panel
-6. Colour-the-overexposed-core (optional, last)
+1. Colour measurement and swatches (read-only, no risk) (done)
+2. Colour smoothing and colour calibration (Auto mode) (done)
+3. Per-meteor brightness and saturation (Manual mode), saved with the streak list (done)
+4. Arcsinh display stretch and stretched export (done)
+5. Histogram panel (done)
+6. Colour-the-overexposed-core (optional, last) (built, untested on real data)

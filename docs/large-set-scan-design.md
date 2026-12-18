@@ -1,6 +1,39 @@
 # Large-set meteor scan: design notes
 
-Status: **agreed design, not implemented.** Recorded 2026-12-18 at the end of the discussion, before moving on to post-processing.
+Status: **implemented** (see the status section below). Design recorded 2026-12-18 at the end of the discussion, before moving on to post-processing.
+
+## Status (2026-12-18)
+
+**Implemented** in `scan.py`, called from `app.py`:
+
+- `run_scan()`: a spawn worker pool, one frame at a time per worker. The reference is a `.npy` that every worker opens with mmap. Results go to the session as they finish, so a scan resumes. `default_workers()` picks the count from CPU count and free RAM.
+- `scan_frame()` and `analyse_frame()`: per-channel fit of the master to the frame (`fit_master`), PSF matching per tile (`psf_matched_difference`), star mask built once from the master (`prepare_master`), signal and detection, then the inverted-image check. `judge_match()` sets the poor-match flag.
+- `rescore()`: recurrence veto, continuation into time-adjacent frames (planes and satellites), and radiant ranking. It is idempotent and can be re-run from the UI.
+- Endpoints: `POST /api/batch/start`, `GET /api/batch`, `POST /api/batch/cancel`, `POST /api/session/rescore`. The Batch tab has the flags, sorting and a hits-only list.
+- All image formats are accepted (`formats.open_image`). The orientation check runs first and offers a flip.
+
+**Differs from the design**
+
+- Scan key: detector parameters plus the reference identity. Decision: for a median reference the identity is "median-of-set", not the frame-list hash, so one changed frame does not force a full rescan. Stale frames are found by size and mtime. Not yet in the code: `_prepare_reference` still builds the median identity from a hash of the frame list, and that goes into the key.
+- No-master fallback (answers the open question below): with more than 40 frames, the reference is the median of 25 frames sampled evenly across the set, cached. With 40 frames or fewer, it is the median of all frames. In the UI the default reference is "Median of these frames", and "Master file" is an option. A rolling median of neighbours was not built.
+- Median mode (no master, 40 frames or fewer) uses the original `detect()` difference imaging, plus the negative check.
+- Tuned master parameters: `accept_snr` 20, `short_accept_snr` 20, `min_line_snr` 8, `neg_margin` 1.3, star mask `k` 5.0. The second star-leftover mask is off, because it erased the faint 09386 trail.
+- Strobe periodicity, twin tracks and end shape were not built (still "possible later").
+
+**Results on the 21-sub tuning set**
+
+- Master mode: all 15 bright meteors found. Faint 09433 (candidate) and 09516 found.
+- Long faint straight trails were also accepted on 09096, 09316, 09319 and 09388, frames believed to be meteor-free. They are visually real thin trails, probably satellites. SNR cannot separate them from faint real meteors. Continuation cannot fire, because the subs are far apart in time. **Open question for the user:** how to treat these.
+- 09535 is flagged poor_match (FWHM 5.8 against 3.0 px).
+- Median mode: 15 accepted in 14 frames, 6 candidates.
+- Timing: about 36-49 s for 21 frames with 4-6 workers, about 2-2.3 GB RAM per worker.
+
+**Remains**
+
+- The median key fix above.
+- The user's decision on the faint straight trails.
+- Strobe periodicity, twin red/green tracks, end shape, and a more sensitive continuation check that samples pixels (all later).
+- Not yet run on a large real set (about 1500 frames).
 
 ## Where things stand
 
@@ -145,6 +178,6 @@ How they differ, in a 15 s frame:
 
 ## Open questions for implementation
 
-- **Fallback when no master is given.** Use a rolling median of about 30 neighbouring frames, or the current whole-set median for small sets?
+- ~~Fallback when no master is given~~: settled. Median of all frames up to 40; above that, median of 25 frames sampled evenly across the set.
 - **Worker count and memory cap.** Auto-detect from CPU count and free RAM?
 - ~~Where scan results live~~: settled in `scan-results-design.md` (a `meteor_session/` folder next to the frames, falling back to `~/.cache/xisf_meteor/sessions/`).

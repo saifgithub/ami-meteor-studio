@@ -1,6 +1,25 @@
 # Saving scan results and edits: design notes
 
-Status: **agreed design, not implemented.** Recorded 2026-12-18. Needed by both `large-set-scan-design.md` (resume, reopen) and `meteor-colour-design.md` (per-meteor colour settings that survive closing the app).
+Status: **implemented** (see the status section below). Design recorded 2026-12-18. Needed by both `large-set-scan-design.md` (resume, reopen) and `meteor-colour-design.md` (per-meteor colour settings that survive closing the app).
+
+## Status (2026-12-18)
+
+**Implemented**
+
+- `session.py`, class `Session`: `meteor_session/` next to the frames, with `scan.jsonl` (one line per frame, appended as the scan goes) and `session.json` (set-up, decisions, settings, export log). Writes are atomic (temp file, rename), with `session.json.bak`. If the folder is read-only it falls back to `~/.cache/xisf_meteor/sessions/`.
+- Main methods: `add_scan`, `compact`, `needs_scan`, `set_decision`, `frame_streaks`, `set_settings`, `log_export`, `frames`, `clear`, `summary`. `rebuild_from_exports()` rebuilds a session from exported files.
+- Endpoints in `app.py`: `GET /api/session`, `POST /api/session/frame`, `/api/session/rescore`, `/api/session/clear`, `/api/session/rebuild`.
+- Resume and stale detection: `needs_scan()` returns `new`, `unfinished`, `changed` (size or mtime differ) or `settings` (scan key differs). Frames with a current result are skipped.
+- Decisions are kept apart from detector output. A rescan never undoes an accept, reject, delete or hand-drawn streak. `same_trail()` matches decisions to new detections.
+- Colour settings and the export log are stored (`set_settings`, `log_export`).
+
+**Differs from the design**
+
+- The scan key is the detector parameters plus the reference mode, not the frame-list hash. Decision: in median mode the key should use "median-of-set", so one changed frame does not force a full rescan. Stale frames are found by size and mtime instead. Check before relying on this: `scan.run_scan` still puts the reference identity (`ident`) in the key, and for a median that identity is a hash of the frame list. So in median mode one changed frame still changes the key today. Master mode is fine, because its identity is the master's size and mtime.
+
+**Remains**
+
+- Nothing from the build order. The fix to the median key (above) is open.
 
 ## Problem
 
@@ -55,7 +74,7 @@ One **session** per folder of frames:
 
 This should come **before** the colour work and the large-set scan, because both depend on it:
 
-1. Session file: save and reopen the batch results and your decisions
-2. Autosave on edits
-3. Resume, plus stale-frame detection
-4. Colour settings and the export log, added when those features are built
+1. Session file: save and reopen the batch results and your decisions (done)
+2. Autosave on edits (done)
+3. Resume, plus stale-frame detection (done)
+4. Colour settings and the export log, added when those features are built (done)

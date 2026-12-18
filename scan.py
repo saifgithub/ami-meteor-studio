@@ -823,7 +823,9 @@ def run_scan(folder, files, session: Session, master=None, params: dict | None =
     mode = cfg_ref["mode"]
     use_dp = dp if mode == "master" else dp_median
     scan_fields = {k: v for k, v in asdict(opts).items() if not k.startswith(("recur_", "cont_"))}
-    kd = {"detect": asdict(use_dp), "opts": scan_fields, "mode": mode, "reference": ident,
+    kd = {"detect": asdict(use_dp), "opts": scan_fields, "mode": mode,
+          # a median's identity changes with any frame; keying on it would rescan the whole set
+          "reference": ident if ident.startswith("master:") else ident.split(":")[0],
           "engine": ENGINE_VERSION}
     if flip:
         kd["flip"] = True

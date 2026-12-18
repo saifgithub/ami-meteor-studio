@@ -1,6 +1,31 @@
 # Import and export formats: design notes
 
-Status: **agreed design, not implemented.** Recorded 2026-12-18. The histogram and stretch controls are **deliberately left out**, because they are still under discussion (see "Open" at the end).
+Status: **implemented** (see the status section below). Design recorded 2026-12-18. The histogram and stretch question was settled later; see "Stretch and histogram (settled)" at the end.
+
+## Status (2026-12-18)
+
+**Implemented**
+
+- `formats.py`, import: `open_image(path, flip=None)` reads XISF, FITS and TIFF. FITS: 8/16/32/64-bit integers and floats, BSCALE/BZERO, several image HDUs, ROWORDER, and tile-compressed images (GZIP_1 and GZIP_2). RICE, HCOMPRESS and PLIO are refused with a message. TIFF: float32 and 16-bit, none, Deflate and LZW.
+- `formats.py`, export: `write_fits` (float32, optional lossless GZIP_2), `write_tiff` (float32 or 16-bit, optional Deflate), `write_png16`, `write_jpeg`. Output was checked in Siril 1.2.1.
+- `formats.check_orientation()` compares star maps of a frame and the reference. It catches a vertical flip or a mirror. A flip option handles the fixable case.
+- `export.py`: `run_export()`, `estimate_export()` (with the free-space check), `plan_outputs()`, `ExportOptions`, presets `layers_composite` and `everything`. Outputs: per-frame layers, combined meteors, base + meteors, mask, PixelMath recipe, meteor sheet, CSV, `.meteors.json` sidecars for FITS and TIFF. Layer compression is on by default.
+- Endpoints in `app.py`: `POST /api/export/start` (a background job), `GET /api/export`, `POST /api/export/cancel`, `POST /api/export_estimate`, `POST /api/export_meteors`.
+- Display exports use the shared arcsinh stretch from `meteor-colour-design.md`, not the interim auto stretch.
+
+**Differs from the design**
+
+- No astropy and no tifffile. The FITS and TIFF readers and writers are hand-written (numpy, zlib, Pillow). PNG16 is written by hand too.
+- Siril 1.2.1 quirk: when it saves from TIFF or JPEG it writes `ROWORDER='TOP-DOWN'` on bottom-up data, and it ignores `ROWORDER` on load. `check_orientation` and the flip option cover this.
+- TIFF LZW read works but is slow in pure Python.
+- Compression results (lossless): meteor layers go from 242 MB to 0.3-0.7 MB as XISF (zlib + shuffle), about 1 MB as FITS GZIP_2, and about 0.6 MB as TIFF Deflate.
+- Measured: a 14-frame "everything" export (XISF + JPEG) took 46 s and wrote 582 MB. Most of that is the full-size composites (about 242 MB each) and the mask (about 81 MB).
+- A "Neutral background / white balance" option was added for stretched outputs (see `meteor-colour-design.md`). Linear outputs stay raw.
+
+**Remains**
+
+- Later, as before: animation, then annotated composite.
+- Memory-mapping for uncompressed FITS is not confirmed; check before relying on it for very large sets.
 
 ## Principle
 
@@ -142,16 +167,16 @@ Every export is recorded in the session's export log (`scan-results-design.md`).
 
 ## Build order
 
-1. FITS export (linear)
-2. FITS import, with the BZERO and row-order handling and the mixed-set checks
-3. TIFF float export, then TIFF import
-4. Display exports (JPEG, PNG 16, TIFF 16) with one stretch per set
+1. FITS export (linear) (done)
+2. FITS import, with the BZERO and row-order handling and the mixed-set checks (done)
+3. TIFF float export, then TIFF import (done)
+4. Display exports (JPEG, PNG 16, TIFF 16) with one stretch per set (done)
 5. Export outputs:
-   1. Lossless layer compression and the disk-space check, done early because the drive is nearly full
-   2. Base + meteors composite with base-frame choice, plus the presets
-   3. Combined mask and PixelMath recipe
-   4. CSV meteor list and meteor sheet
-   5. Later: animation, then annotated composite
+   1. Lossless layer compression and the disk-space check, done early because the drive is nearly full (done)
+   2. Base + meteors composite with base-frame choice, plus the presets (done)
+   3. Combined mask and PixelMath recipe (done)
+   4. CSV meteor list and meteor sheet (done)
+   5. Later: animation, then annotated composite (still later)
 
 ## Stretch and histogram (settled)
 
