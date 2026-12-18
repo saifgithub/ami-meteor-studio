@@ -784,7 +784,10 @@ async function pollBatch(){
     renderFrames();
     if (running) batchTimer = setTimeout(pollBatch, 1000);
     else if (st.info) setRefAvailable(refOk(B.reference));
-  } catch(e){}
+  } catch(e){   // a slow or failed poll (e.g. the Mac is short of memory) must not freeze the progress display
+    console.warn('batch poll failed:', e);
+    if (!st.batch || st.batch.state === 'running'){ clearTimeout(batchTimer); batchTimer = setTimeout(pollBatch, 2000); }
+  }
 }
 const refMode = () => $('#refMaster').checked ? 'master' : 'median';
 function syncRefUi(){ $('#masterRow').style.display = $('#refMaster').checked ? '' : 'none'; $('#flipRow').style.display = $('#refMaster').checked ? '' : 'none'; }
