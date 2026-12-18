@@ -36,6 +36,7 @@ VERSION = 1
 
 def _atomic_write(path: Path, text: str, backup: bool = False):
     tmp = path.with_name(path.name + ".tmp")
+    path.parent.mkdir(parents=True, exist_ok=True)   # the folder may have been deleted and recreated
     with open(tmp, "w", encoding="utf-8") as f:
         f.write(text)
         f.flush()
@@ -147,6 +148,7 @@ class Session:
         """Append one frame's detector result (crash-safe: one line per frame)."""
         with self.lock:
             rec = {**rec, "t": time.time()}
+            self.dir.mkdir(parents=True, exist_ok=True)
             with open(self.scan_file, "a", encoding="utf-8") as f:
                 f.write(json.dumps(rec) + "\n")
                 f.flush()

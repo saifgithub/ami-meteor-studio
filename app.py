@@ -690,7 +690,12 @@ def _folder_of(folder: str) -> Path:
 
 def get_session(folder: str | Path) -> Session:
     p = Path(folder).expanduser().resolve()
-    if str(p) not in SESSIONS:
+    old = SESSIONS.get(str(p))
+    if old is not None and not old.dir.is_dir():
+        # The session folder vanished since it was opened (e.g. the subs folder was
+        # deleted and recreated by a new registration run): start a fresh session.
+        old = None
+    if old is None:
         SESSIONS[str(p)] = Session(p)
     return SESSIONS[str(p)]
 
