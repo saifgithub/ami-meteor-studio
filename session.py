@@ -282,6 +282,7 @@ class Session:
 
     def summary(self) -> dict:
         return {"dir": str(self.dir), "fallback": self.fallback, "folder": str(self.folder),
+                "out_dir": str(self.folder / "meteor_layers"),
                 "frames": len(self.scan), "edited": len(self.data["decisions"]),
                 "setup": self.data.get("setup", {}), "settings": self.data.get("settings", {}),
                 "exports": self.data.get("exports", [])[-20:], "saved": self.data.get("saved")}

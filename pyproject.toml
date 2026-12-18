@@ -1,0 +1,28 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "ami-meteor-studio"
+version = "0.1.0"
+description = "AMI Meteor Studio: find, review and remove meteor/satellite trails in astro subs (XISF, FITS, TIFF)"
+requires-python = ">=3.10"
+dependencies = ["numpy", "scipy", "fastapi", "uvicorn", "pillow"]
+
+[project.optional-dependencies]
+compression = ["lz4", "zstandard"]
+desktop = ["pywebview"]
+
+[project.scripts]
+ami-meteor = "app:main"
+
+[project.gui-scripts]
+ami-meteor-studio = "desktop:main"
+
+[tool.setuptools]
+py-modules = ["app", "desktop", "paths", "colour", "detect", "export", "formats", "meteor_layer",
+              "reference", "scan", "session", "xisf"]
+packages = ["static"]
+
+[tool.setuptools.package-data]
+static = ["*.html"]

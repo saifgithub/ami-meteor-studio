@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+    <!-- Hardened runtime: the bundled Python and its numpy/scipy/OpenBLAS libraries are signed by
+         us (or ad hoc), but PyInstaller's libs keep their original signatures/team ids, so library
+         validation must be off. -->
+    <key>com.apple.security.cs.disable-library-validation</key><true/>
+    <!-- libffi/ctypes (pyobjc, pywebview) and OpenBLAS allocate executable memory -->
+    <key>com.apple.security.cs.allow-unsigned-executable-memory</key><true/>
+    <!-- PyInstaller's bootloader unpacks/loads code that is not covered by the signature -->
+    <key>com.apple.security.cs.allow-jit</key><true/>
+</dict>
+</plist>

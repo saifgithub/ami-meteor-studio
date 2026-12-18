@@ -38,7 +38,9 @@ import export as export_mod
 
 warnings.filterwarnings("ignore", category=RuntimeWarning)
 
-HERE = Path(__file__).parent
+from paths import resource_dir
+
+HERE = resource_dir()
 app = FastAPI(title="AMI Meteor Studio")
 LOCK = threading.Lock()
 
@@ -172,7 +174,8 @@ def _info():
                 saved = json.loads(im.properties["Meteor:Streaks"])
             except Exception:
                 pass
-    return {"path": str(doc.path), "size": doc.path.stat().st_size, "images": images,
+    return {"path": str(doc.path), "folder": str(doc.path.parent), "name": doc.path.name,
+            "out_dir": str(doc.path.parent / "meteor_layers"), "size": doc.path.stat().st_size, "images": images,
             "properties": {k: (v if isinstance(v, str) else json.dumps(v)) for k, v in doc.properties.items()},
             "savedStreaks": saved,
             "refMatch": any(_ref_for(im) is not None for im in doc.images),
@@ -204,8 +207,24 @@ def index():
     return FileResponse(HERE / "static" / "index.html")
 
 
+DRIVES_TOKEN = "::drives::"
+
+
+def _drives() -> list[str]:
+    """Windows drive roots (os.listdrives on 3.12+, else probe A:..Z:)."""
+    import string
+    if hasattr(os, "listdrives"):
+        try:
+            return sorted(os.listdrives())
+        except OSError:
+            pass
+    return [f"{c}:\\" for c in string.ascii_uppercase if os.path.exists(f"{c}:\\")]
+
+
 @app.get("/api/browse")
 def browse(path: str = ""):
+    if path == DRIVES_TOKEN and os.name == "nt":
+        return {"path": "", "parent": "", "dirs": _drives(), "files": [], "roots": True, "sep": os.sep}
     p = Path(path).expanduser() if path else (S.doc.path.parent if S.doc else Path.cwd())
     if p.is_file():
         p = p.parent
@@ -216,13 +235,19 @@ def browse(path: str = ""):
         for e in sorted(p.iterdir(), key=lambda e: e.name.lower()):
             if e.name.startswith("."):
                 continue
-            if e.is_dir():
-                dirs.append(e.name)
-            elif e.suffix.lower() in IMAGE_EXTS:
-                files.append({"name": e.name, "size": e.stat().st_size})
+            try:
+                if e.is_dir():
+                    dirs.append(e.name)
+                elif e.suffix.lower() in IMAGE_EXTS:
+                    files.append({"name": e.name, "size": e.stat().st_size})
+            except OSError:
+                continue
     except PermissionError:
         raise HTTPException(403, "Permission denied")
-    return {"path": str(p), "parent": str(p.parent), "dirs": dirs, "files": files}
+    parent = str(p.parent)
+    if os.name == "nt" and p.parent == p:       # at a drive root: ".." lists the drives
+        parent = DRIVES_TOKEN
+    return {"path": str(p), "parent": parent, "dirs": dirs, "files": files, "sep": os.sep}
 
 
 class OpenReq(BaseModel):
@@ -824,6 +849,8 @@ def _frames_for(B: dict) -> list[dict]:
 @app.get("/api/batch")
 def batch_status():
     out = {k: v for k, v in S.batch.items() if k != "files"}
+    if out.get("folder"):
+        out["out_dir"] = str(Path(out["folder"]) / "meteor_layers")
     out["frames"] = _frames_for(S.batch)
     out["reference"] = S.ref_info
     out["default_workers"] = scan_mod.default_workers()
@@ -1345,6 +1372,8 @@ def api_colour_preview(req: ColourPreviewReq):
 
 
 def main():
+    import multiprocessing
+    multiprocessing.freeze_support()      # no-op unless running as a frozen (PyInstaller) app
     port = int(os.environ.get("PORT", 8765))
     url = f"http://127.0.0.1:{port}"
     import socket

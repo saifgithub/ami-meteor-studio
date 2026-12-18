@@ -18,7 +18,9 @@ try:
 except ImportError:  # pragma: no cover
     from xisf import open_xisf as open_image
 
-CACHE_DIR = Path(os.environ.get("XISF_METEOR_CACHE", Path.home() / ".cache" / "xisf_meteor"))
+from paths import cache_dir as _cache_dir
+
+CACHE_DIR = _cache_dir()
 
 
 def _key(paths: list[Path], flip: bool | None = None) -> str:

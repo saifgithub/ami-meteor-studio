@@ -347,6 +347,11 @@ kbd{font-family:var(--mono);font-size:10px;border:1px solid var(--line);border-r
   <div class="sec" style="display:flex;justify-content:flex-end;gap:6px;border:0"><span class="hint" style="flex:1" id="fbMsg"></span><button class="primary" id="fbChoose" style="display:none" title="Use the folder shown above">Choose this folder</button><button id="fbClose" title="Close without choosing">Cancel</button></div>
 </dialog>
 
+<dialog id="ask" style="width:520px">
+  <div class="sec"><h3 id="askTitle"></h3><div class="row" style="margin-top:6px"><input type="text" id="askVal" style="flex:1"><button id="askBrowse" title="Choose a folder">Browse</button></div></div>
+  <div class="sec" style="display:flex;justify-content:flex-end;gap:6px;border:0"><button class="primary" id="askOk">OK</button><button id="askCancel">Cancel</button></div>
+</dialog>
+
 <dialog id="help">
   <div class="sec" style="display:flex;align-items:center;gap:6px"><h2 style="flex:1">AMI Meteor Studio: getting started</h2><button id="helpClose" title="Close the help (Esc)">Close</button></div>
   <div class="body">
@@ -398,10 +403,16 @@ const cv = $('#cv'), ctx = cv.getContext('2d');
 function busy(on, text){ $('#busy').classList.toggle('show', on); if(text) $('#busyText').textContent = text; }
 function msg(id, text, kind){ const e=$(id); e.textContent=text||''; e.className='msg '+(kind||''); }
 
+// ---------------------------------------------------------------- paths (both / and \ separators)
+const baseOf = p => String(p).split(/[\/\\]/).pop();
+const dirOf = p => { const d = String(p).replace(/[\/\\][^\/\\]*$/, ''); return /^[A-Za-z]:$/.test(d) ? d + '\\' : d; };
+const sepOf = p => (String(p).includes('\\') && !String(p).includes('/')) ? '\\' : '/';
+const joinPath = (d, n) => String(d).replace(/[\/\\]$/, '') + sepOf(d) + n;
+
 // ---------------------------------------------------------------- open
 async function openPath(p){
   await flushSave();
-  busy(true, 'Opening '+p.split('/').pop()+'…');
+  busy(true, 'Opening '+baseOf(p)+'…');
   try {
     const info = await api('/api/open', {path:p});
     loadInfo(info);
@@ -422,7 +433,7 @@ function loadInfo(info){
   if (info.savedStreaks){ st.streaks = info.savedStreaks.map(s => ({...s, accepted:true})); msg('#detMsg', `Loaded ${st.streaks.length} streaks saved in this file.`, 'ok'); updateRadiant(); }
   else msg('#detMsg', rej>=0 ? 'This is a stacked master: meteors were rejected during integration, so detection runs on the rejection_high map.' : '');
   setRefAvailable(info.refMatch);
-  if (!$('#batchDir').value) $('#batchDir').value = info.path.replace(/\/[^\/]*$/, '');
+  if (!$('#batchDir').value) $('#batchDir').value = (info.folder || dirOf(info.path));
   if (st.pendingStreaks){ st.streaks = st.pendingStreaks; st.pendingStreaks = null; st.pendingUsed = true; updateRadiant();
     const a = st.streaks.filter(t=>t.accepted).length;
     msg('#detMsg', `${a} streaks and ${st.streaks.length-a} candidates from the saved session.`, 'ok'); }
@@ -445,8 +456,7 @@ $('#useRef').onchange = applyDefaults;
 
 // ---------------------------------------------------------------- batch
 let batchTimer = null;
-const dirOf = p => p.replace(/\/[^\/]*$/, '');
-const curName = () => st.info ? st.info.path.split('/').pop() : '';
+const curName = () => st.info ? baseOf(st.info.path) : '';
 function sessFolder(){   // the session folder the open file belongs to, if one is loaded
   if (!st.sess || !st.info) return null;
   const d = dirOf(st.info.path);
@@ -482,7 +492,7 @@ function renderFrames(){
   $('#bAcc').textContent = fr.reduce((a,f)=>a+f.accepted,0);
   const ready = ['done','loaded'].includes(B.state) && !!B.reference;
   $('#btnExpAll').disabled = !ready || !fr.some(f=>f.accepted); $('#btnExpOne').disabled = !ready || !curFrame();
-  if (!$('#expDir').value && B.folder) $('#expDir').value = B.folder.replace(/\/$/, '') + '/meteor_layers';
+  if (!$('#expDir').value && B.folder) $('#expDir').value = (B.out_dir || joinPath(B.folder, 'meteor_layers'));
   const cur = sessFolder() ? curName() : null;
   const order = fr.map((f,i)=>i);
   if (st.sortBy === 'score') order.sort((a,b) => frScore(fr[b]) - frScore(fr[a]));
@@ -523,7 +533,7 @@ function applySession(sum, req){
     const o = {...ex}; if (o.per_frame !== undefined && o.layers === undefined) o.layers = o.per_frame;
     if (o.combine === '') { o.meteors_composite = false; delete o.combine; }
     setExpOptions(o);
-  } else { $('#expDir').value = sum.folder.replace(/\/$/, '') + '/meteor_layers'; refreshEst(); }
+  } else { $('#expDir').value = (sum.out_dir || joinPath(sum.folder, 'meteor_layers')); refreshEst(); }
   renderSession();
 }
 function refOk(R){ return !!(R && st.info && R.shape.slice(-2).join()===[st.info.images[0].height, st.info.images[0].width].join()); }
@@ -632,7 +642,7 @@ $('#btnSessClear').onclick = async () => {
 };
 $('#btnSessRebuild').onclick = async () => {
   if (!st.sess) return;
-  const d = prompt('Folder with the exported meteor layers (*_meteor.xisf or *.meteors.json):', $('#expDir').value || (st.sess.folder + '/meteor_layers'));
+  const d = await askFolder('Folder with the exported meteor layers (*_meteor.xisf or *.meteors.json):', $('#expDir').value || (st.sess.out_dir || joinPath(st.sess.folder, 'meteor_layers')));
   if (!d) return;
   try {
     const r = await api('/api/session/rebuild', {folder: st.sess.folder, export_dir: d});
@@ -642,6 +652,19 @@ $('#btnSessRebuild').onclick = async () => {
     msg('#sessMsg', `Restored decisions for ${r.restored} frame(s) from ${d}`, 'ok');
   } catch(e){ msg('#sessMsg', e.message, 'err') }
 };
+// in-page replacement for prompt() (WKWebView/desktop windows may not show it)
+function askFolder(title, def){
+  return new Promise(res => {
+    const dlg = $('#ask'); $('#askTitle').textContent = title; $('#askVal').value = def || '';
+    let out = null;
+    $('#askOk').onclick = () => { out = $('#askVal').value.trim(); dlg.close(); };
+    $('#askCancel').onclick = () => dlg.close();
+    $('#askVal').onkeydown = e => { if (e.key === 'Enter'){ out = $('#askVal').value.trim(); dlg.close(); } };
+    $('#askBrowse').onclick = () => openFb('askVal', true, $('#askVal').value.trim() || (st.sess ? st.sess.folder : ''));
+    dlg.onclose = () => res(out);
+    dlg.showModal();
+  });
+}
 function applySessionInfo(sum){ const same = st.sess && st.sess.folder === sum.folder; st.sess = {...sum, req: same ? st.sess.req : sum.folder}; }
 async function pollBatch(){
   try {
@@ -971,8 +994,8 @@ async function browse(p){
     fbCur = r.path;
     $('#fbPath').value = r.path;
     $('#fb-list').innerHTML = `<div class="d" data-d="${r.parent}">⬑ ..</div>` +
-      r.dirs.map(d => `<div class="d" data-d="${r.path}/${d}">▸ ${d}</div>`).join('') +
-      r.files.map(f => fbDir ? `<div class="off">${f.name} <span class="hint">${fmtBytes(f.size)}</span></div>` : `<div data-f="${r.path}/${f.name}">${f.name} <span class="hint">${fmtBytes(f.size)}</span></div>`).join('') ||
+      r.dirs.map(d => `<div class="d" data-d="${r.roots ? d : joinPath(r.path, d)}">▸ ${d}</div>`).join('') +
+      r.files.map(f => fbDir ? `<div class="off">${f.name} <span class="hint">${fmtBytes(f.size)}</span></div>` : `<div data-f="${joinPath(r.path, f.name)}">${f.name} <span class="hint">${fmtBytes(f.size)}</span></div>`).join('') ||
       '<div class="hint">empty</div>';
     $('#fbMsg').textContent = fbDir ? `${r.files.length} image file(s) here. Open subfolders, then press Choose this folder.` : `${r.files.length} image file(s)`;
     document.querySelectorAll('#fb-list div').forEach(e => e.onclick = () => {
@@ -1484,8 +1507,25 @@ $('#btnRevert').onclick = async () => {
   const i = +$('#remImg').value; await api('/api/revert', {image:i});
   st.info = await api('/api/info'); renderImages(); if (i === st.cur){ await loadPreview(); draw(); } msg('#remMsg','Reverted','ok');
 };
-function download(name, text, type){ const a = document.createElement('a'); a.href = URL.createObjectURL(new Blob([text], {type})); a.download = name; a.click(); }
-const baseName = () => st.info.path.split('/').pop().replace(/\.xisf$/i,'');
+// Browsers download via a blob link. In the desktop window (pywebview) that does not save anything,
+// so the window's js_api opens a native "Save as" dialog and writes the file instead.
+function toast(t){
+  const d = document.createElement('div'); d.textContent = t;
+  d.style.cssText = 'position:fixed;left:50%;bottom:24px;transform:translateX(-50%);background:var(--panel);color:var(--text);border:1px solid var(--line);border-radius:8px;padding:8px 14px;z-index:99;max-width:80vw;word-break:break-all';
+  document.body.appendChild(d); setTimeout(() => d.remove(), 4000);
+}
+async function saveBlob(name, blob){
+  const api = window.pywebview && window.pywebview.api;
+  if (api && api.save_file){
+    const b64 = await new Promise(r => { const f = new FileReader(); f.onload = () => r(String(f.result).split(',')[1] || ''); f.readAsDataURL(blob); });
+    const where = await api.save_file(name, b64);
+    if (where) toast('Saved ' + where);
+    return;
+  }
+  const a = document.createElement('a'); a.href = URL.createObjectURL(blob); a.download = name; a.click();
+}
+function download(name, text, type){ return saveBlob(name, new Blob([text], {type})); }
+const baseName = () => baseOf(st.info.path).replace(/\.xisf$/i,'');
 $('#btnCsv').onclick = () => {
   const cols = ['id','accepted','manual','edited','x1','y1','x2','y2','length','angle','width','line_snr','coverage','source'];
   download(baseName()+'_streaks.csv', [cols.join(',')].concat(st.streaks.map(t => cols.map(c => t[c] ?? '').join(','))).join('\n'), 'text/csv');
@@ -1497,7 +1537,7 @@ async function mask(fmt){
 }
 $('#btnMaskPng').onclick = () => mask('png');
 $('#btnMaskXisf').onclick = () => mask('xisf');
-$('#btnSnap').onclick = () => { const a = document.createElement('a'); a.href = cv.toDataURL('image/png'); a.download = baseName()+'_view.png'; a.click(); };
+$('#btnSnap').onclick = () => cv.toBlob(b => saveBlob(baseName()+'_view.png', b), 'image/png');
 
 // ---------------------------------------------------------------- misc
 function showTab(id){

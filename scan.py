@@ -34,7 +34,6 @@ import hashlib
 import multiprocessing as mp
 import os
 import re
-import resource
 import sys
 import threading
 import time
@@ -45,6 +44,11 @@ from types import SimpleNamespace
 
 import numpy as np
 from scipy import ndimage as ndi
+
+try:                      # Unix only; on Windows the memory figure is simply omitted
+    import resource
+except ImportError:       # pragma: no cover
+    resource = None
 
 try:
     from formats import open_image
@@ -58,6 +62,16 @@ from session import Session, file_id, params_key
 
 ENGINE_VERSION = "scan-2"   # 2: trail ends walked on a trail-preserving map, broken pieces joined
 CACHE = _ref.CACHE_DIR / "scan"
+
+
+def _rss_mb():
+    if resource is not None:
+        return round(resource.getrusage(resource.RUSAGE_SELF).ru_maxrss / (1 << 20 if sys.platform == "darwin" else 1 << 10), 0)
+    try:                  # Windows: only if psutil happens to be installed
+        import psutil
+        return round(psutil.Process().memory_info().rss / (1 << 20), 0)
+    except Exception:     # noqa: BLE001
+        return 0.0
 
 
 # ----------------------------------------------------------------------------
@@ -538,7 +552,7 @@ def scan_frame(path: str, cfg: dict | None = None) -> dict:
         rec.update(status="error", error=f"{type(e).__name__}: {e}", streaks=[], flags={}, match=None,
                    trace=traceback.format_exc(limit=4))
     rec["seconds"] = round(time.time() - t0, 2)
-    rec["rss_mb"] = round(resource.getrusage(resource.RUSAGE_SELF).ru_maxrss / (1 << 20 if sys.platform == "darwin" else 1 << 10), 0)
+    rec["rss_mb"] = _rss_mb()
     return rec
 
 
