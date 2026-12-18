@@ -28,7 +28,7 @@ from scipy import ndimage as ndi
 
 from detect import DetectParams, Streak, detect, radiant, reference_params, streak_mask
 from formats import IMAGE_EXTS, check_orientation, open_image
-from reference import CACHE_DIR, _key as ref_key, build_reference
+from reference import _key as ref_key, build_reference
 import scan as scan_mod
 from session import DIRNAME, Session, file_id, params_key, rebuild_from_exports
 from meteor_layer import meteor_layer
@@ -38,7 +38,8 @@ import export as export_mod
 
 warnings.filterwarnings("ignore", category=RuntimeWarning)
 
-from paths import resource_dir
+import paths
+from paths import cache_dir, resource_dir
 
 HERE = resource_dir()
 app = FastAPI(title="AMI Meteor Studio")
@@ -700,7 +701,7 @@ def _session_exists_on_disk(folder: Path) -> bool:
     d = folder / DIRNAME
     if (d / "session.json").exists() or (d / "scan.jsonl").exists():
         return True
-    d = CACHE_DIR / "sessions" / hashlib.sha1(str(folder).encode()).hexdigest()[:16]
+    d = cache_dir() / "sessions" / hashlib.sha1(str(folder).encode()).hexdigest()[:16]
     return (d / "session.json").exists() or (d / "scan.jsonl").exists()
 
 
@@ -725,7 +726,7 @@ def _load_reference(folder: Path, files: list[Path], sess: Session) -> bool:
     if setup.get("reference_file"):
         cands.append(Path(setup["reference_file"]))
     if len(files) >= 3:
-        cands.append(CACHE_DIR / f"refc_{ref_key(files, flip)}.npy")
+        cands.append(cache_dir() / f"refc_{ref_key(files, flip)}.npy")
     for c in cands:
         if c.exists():
             arr = np.load(c)
@@ -1369,6 +1370,84 @@ def api_colour_preview(req: ColourPreviewReq):
     sb, sa = sb[:, ys, xs], sa[:, ys, xs]
     return {"before": _png_b64(sb, req.max_px), "after": _png_b64(sa, req.max_px), "boost": round(boost, 2),
             "effective_mode": eff, "calibrated": gains is not None, "size": [int(box[1].stop - x0), int(box[0].stop - y0)]}
+
+
+# ---------------------------------------------------------------- settings: cache folder
+def _busy_reason() -> str | None:
+    if S.batch.get("state") == "running":
+        return "A scan is running"
+    if S.export.get("state") == "running":
+        return "An export is running"
+    return None
+
+
+def _cache_state() -> dict:
+    ov = paths.env_override()
+    cur = cache_dir()
+    saved = paths.load_settings().get("cache_dir")
+    return {"cache_dir": str(cur), "default": str(paths.default_cache_dir()),
+            "custom": bool(saved) and not ov, "env_var": ov[0] if ov else None,
+            "env_value": str(ov[1]) if ov else None, "settings_file": str(paths.settings_path()),
+            "busy": _busy_reason(), **{k: v for k, v in paths.cache_usage(cur).items() if k != "path"}}
+
+
+@app.get("/api/settings")
+def get_settings():
+    return _cache_state()
+
+
+@app.get("/api/cache/info")
+def cache_info():
+    return _cache_state()
+
+
+class SettingsReq(BaseModel):
+    cache_dir: str = ""          # empty: back to the default
+    move: bool = True
+
+
+@app.post("/api/settings")
+def set_settings(req: SettingsReq):
+    if paths.env_override():
+        raise HTTPException(409, "The cache folder is fixed by an environment variable")
+    why = _busy_reason()
+    if why:
+        raise HTTPException(409, f"{why}: wait until it finishes to change the cache folder")
+    old = cache_dir()
+    raw = req.cache_dir.strip()
+    new = Path(raw).expanduser() if raw else paths.default_cache_dir()
+    if raw and not new.is_absolute():
+        raise HTTPException(400, "Enter a full folder path")
+    err = paths.check_writable(new)
+    if err:
+        raise HTTPException(400, err)
+    moved = 0
+    if req.move and old.resolve() != new.resolve():
+        try:
+            moved = paths.move_cache(old, new)
+        except OSError as e:
+            raise HTTPException(500, f"Could not move the cache files: {e.strerror or e}")
+    cfg = paths.load_settings()
+    if raw:
+        cfg["cache_dir"] = str(new)
+    else:
+        cfg.pop("cache_dir", None)
+    try:
+        paths.save_settings(cfg)
+    except OSError as e:
+        raise HTTPException(500, f"Could not save the settings: {e.strerror or e}")
+    for k in [k for k, v in SESSIONS.items() if v.fallback]:     # their files live in the cache folder
+        del SESSIONS[k]
+    return {**_cache_state(), "moved": moved}
+
+
+@app.post("/api/cache/clear")
+def cache_clear():
+    why = _busy_reason()
+    if why:
+        raise HTTPException(409, f"{why}: wait until it finishes to clear the cache")
+    n = paths.clear_cache(cache_dir())
+    return {**_cache_state(), "removed": n}
 
 
 def main():

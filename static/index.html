@@ -126,7 +126,11 @@ dialog::backdrop{background:#000a}
 .msg{font-size:12px;margin-top:6px;min-height:16px;white-space:pre-line}
 .msg.err{color:var(--bad)} .msg.ok{color:var(--ok)}
 details summary{cursor:pointer;color:var(--dim);margin:4px 0}
-#help{width:720px}
+#help,#settings{width:720px}
+#settings .body{padding:12px 18px;font-size:13px;line-height:1.5}
+#settings h2{margin:0;font-size:15px}
+#settings h4{margin:14px 0 4px;font-size:11px;text-transform:uppercase;letter-spacing:.8px;color:var(--accent)}
+#settings a{color:var(--accent);cursor:pointer;font-size:12px}
 #help .body{max-height:70vh;overflow:auto;padding:12px 18px;font-size:13px;line-height:1.5}
 #help h2{margin:0;font-size:15px}
 #help h4{margin:14px 0 4px;font-size:11px;text-transform:uppercase;letter-spacing:.8px;color:var(--accent)}
@@ -142,6 +146,7 @@ kbd{font-family:var(--mono);font-size:10px;border:1px solid var(--line);border-r
     <div class="brand">AMI <span>Meteor</span> Studio</div>
     <button id="btnOpen" title="Open a single image (XISF, FITS or TIFF) to look at it or hunt for streaks in it">Open…</button>
     <div id="path" title="The file currently shown in the viewer">No file open</div>
+    <button id="btnSettings" title="Settings: where the cache of references and star masks is kept">Settings</button>
     <button id="btnHelp" title="Getting started guide and what the exported files are (shortcut: ?)">Help</button>
   </header>
 
@@ -352,6 +357,20 @@ kbd{font-family:var(--mono);font-size:10px;border:1px solid var(--line);border-r
   <div class="sec" style="display:flex;justify-content:flex-end;gap:6px;border:0"><button class="primary" id="askOk">OK</button><button id="askCancel">Cancel</button></div>
 </dialog>
 
+<dialog id="settings">
+  <div class="sec" style="display:flex;align-items:center;gap:6px"><h2 style="flex:1">Settings</h2><button id="setClose" title="Close the settings (Esc)">Close</button></div>
+  <div class="body">
+    <h4>Cache folder</h4>
+    <div class="row" style="display:flex;gap:6px;align-items:center"><input type="text" id="cacheDir" style="flex:1" placeholder="/Volumes/MyDrive/AMI Meteor cache" title="Folder where references and star masks are kept"><button id="btnCacheBrowse" title="Choose the cache folder">Browse</button><a id="cacheDefault" title="Go back to the standard location for this computer">Use default</a></div>
+    <p class="hint" id="cacheNote" style="margin:6px 0 0"></p>
+    <div class="row" style="margin-top:6px"><label title="Move the app's cache files from the current folder to the new one"><input type="checkbox" id="cacheMove" checked> Move existing cache files to the new folder</label></div>
+    <div class="row" style="display:flex;gap:6px;margin-top:8px"><button class="primary" id="cacheSave" title="Use the folder above">Save</button><button id="cacheClear" title="Delete the references, masters, masks and star files the app made. Other files in the folder are not touched.">Clear cache</button></div>
+    <p id="cacheUsage" style="margin:10px 0 0"></p>
+    <p class="hint" style="margin:6px 0 0">References and star masks built during scans are kept here so later scans of the same folder are quick. Safe to delete; they are rebuilt when needed. Choose a folder on a drive with a few GB free, e.g. your external data drive. Saved decisions for folders that are read-only are also kept here, and are moved with the cache but never cleared.</p>
+    <div class="msg" id="setMsg" style="margin-top:6px"></div>
+  </div>
+</dialog>
+
 <dialog id="help">
   <div class="sec" style="display:flex;align-items:center;gap:6px"><h2 style="flex:1">AMI Meteor Studio: getting started</h2><button id="helpClose" title="Close the help (Esc)">Close</button></div>
   <div class="body">
@@ -380,6 +399,8 @@ kbd{font-family:var(--mono);font-size:10px;border:1px solid var(--line);border-r
     </ul>
     <h4>Your decisions are saved</h4>
     <p style="margin:4px 0">Accept/reject choices and end positions are saved automatically in a <code>meteor_session</code> folder inside the subs folder, and come back when you open the folder again. Undo with <kbd>⌘Z</kbd> (<kbd>Ctrl+Z</kbd>). Your images are never modified.</p>
+    <h4>Cache</h4>
+    <p style="margin:4px 0">Medians and star masks made during scans are kept in a cache folder so later scans are quick (about 0.5 to 2 GB per folder of subs). Short of disk space? Open <b>Settings</b> to move it to an external drive, or to clear it. Safe to delete; it is rebuilt when needed.</p>
     <h4>Keys</h4>
     <p style="margin:4px 0"><kbd>N</kbd>/<kbd>P</kbd> next/previous &middot; <kbd>A</kbd> accept &middot; <kbd>R</kbd> reject &middot; <kbd>⌫</kbd> delete &middot; <kbd>D</kbd> draw &middot; <kbd>E</kbd> fit ends &middot; <kbd>⌘Z</kbd>/<kbd>⇧⌘Z</kbd> undo/redo &middot; <kbd>F</kbd> fit &middot; <kbd>1</kbd> 1:1 &middot; <kbd>Esc</kbd> deselect &middot; <kbd>?</kbd> this help. The full list is in the left panel.</p>
   </div>
@@ -1445,8 +1466,8 @@ $('#btnRejCand').onclick = () => { pushUndo(); st.streaks = st.streaks.filter(t=
 $('#btnDraw').onclick = () => setDraw(!st.drawMode);
 
 window.addEventListener('keydown', e => {
-  if (e.key === 'Escape' && st.pickMode && !$('#fb').open && !$('#help').open){ setPick(false); return; }
-  if (['INPUT','SELECT','TEXTAREA'].includes(document.activeElement.tagName) || $('#fb').open || $('#help').open) return;
+  if (e.key === 'Escape' && st.pickMode && !$('#fb').open && !$('#help').open && !$('#settings').open){ setPick(false); return; }
+  if (['INPUT','SELECT','TEXTAREA'].includes(document.activeElement.tagName) || $('#fb').open || $('#help').open || $('#settings').open) return;
   if (e.key === '?'){ e.preventDefault(); $('#help').showModal(); return; }
   if ((e.metaKey || e.ctrlKey) && !e.altKey){
     const k = e.key.toLowerCase();
@@ -1551,6 +1572,40 @@ document.querySelectorAll('.tabs button').forEach(b => b.onclick = () => showTab
   if (s === '#stretch' && $('#stretch').value === 'export' && !(+$('#expStrength').value > 0)) await loadHist();   // the factor comes from the Export tab's solve
   expTagUpdate(); await loadPreview(); draw(); });
 ['#ovl','#ovlCand','#ovlRad'].forEach(s => $(s).onchange = draw);
+
+// ---------------------------------------------------------------- settings: cache folder
+let setState = null;
+const fmtGB = n => n >= 1e9 ? (n/1e9).toFixed(1)+' GB' : n >= 1e6 ? (n/1e6).toFixed(0)+' MB' : Math.round(n/1e3)+' KB';
+function showSettings(d){
+  setState = d;
+  const ro = !!d.env_var;
+  $('#cacheDir').value = d.cache_dir; $('#cacheDir').readOnly = ro;
+  ['#btnCacheBrowse','#cacheSave'].forEach(s => $(s).disabled = ro);
+  $('#cacheMove').disabled = ro; $('#cacheDefault').style.display = ro ? 'none' : '';
+  $('#cacheClear').disabled = !!d.busy;
+  $('#cacheNote').textContent = ro ? `Fixed by the ${d.env_var} environment variable; unset it to choose a folder here.`
+    : (d.custom ? 'A folder you chose.' : 'The standard location for this computer.') + (d.busy ? ` ${d.busy}: changes wait until it finishes.` : '');
+  $('#cacheUsage').textContent = `${gb(d.bytes)} used (${d.files} files)` + (d.free_bytes != null ? ` · ${gb(d.free_bytes)} free on this drive` : '');
+}
+async function loadSettings(){ try { showSettings(await api('/api/settings')); } catch(e){ msg('#setMsg', e.message, 'err'); } }
+$('#btnSettings').onclick = () => { msg('#setMsg', ''); $('#settings').showModal(); loadSettings(); };
+$('#setClose').onclick = () => $('#settings').close();
+$('#btnCacheBrowse').onclick = () => openFb('cacheDir', true, $('#cacheDir').value.trim());
+$('#cacheDefault').onclick = () => { $('#cacheDir').value = setState.default; };
+$('#cacheSave').onclick = async () => {
+  const v = $('#cacheDir').value.trim();
+  if (setState && v === setState.cache_dir){ msg('#setMsg', 'Already using this folder.', 'ok'); return; }
+  try {
+    const r = await api('/api/settings', {cache_dir: v === setState.default ? '' : v, move: $('#cacheMove').checked});
+    showSettings(r);
+    msg('#setMsg', 'Cache folder saved' + (r.moved ? `; moved ${r.moved} file${r.moved>1?'s':''}.` : '.'), 'ok');
+  } catch(e){ msg('#setMsg', e.message, 'err'); }
+};
+$('#cacheClear').onclick = async () => {
+  if (!confirm('Delete the cache files in ' + setState.cache_dir + '?\n\nOnly the files this app made are removed, other contents of the folder are not touched. They are rebuilt on the next scan.')) return;
+  try { const r = await api('/api/cache/clear', {}); showSettings(r); msg('#setMsg', `Removed ${r.removed} file${r.removed===1?'':'s'}.`, 'ok'); }
+  catch(e){ msg('#setMsg', e.message, 'err'); }
+};
 $('#btnHelp').onclick = () => $('#help').showModal();
 $('#helpClose').onclick = () => $('#help').close();
 $('#btnFit').onclick = fit;

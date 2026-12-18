@@ -28,7 +28,7 @@ from pathlib import Path
 
 import numpy as np
 
-from reference import CACHE_DIR
+from paths import cache_dir
 
 DIRNAME = "meteor_session"
 VERSION = 1
@@ -99,7 +99,7 @@ class Session:
             return d, False
         except OSError:
             h = hashlib.sha1(str(self.folder).encode()).hexdigest()[:16]
-            d = CACHE_DIR / "sessions" / h
+            d = cache_dir() / "sessions" / h
             d.mkdir(parents=True, exist_ok=True)
             return d, True
 

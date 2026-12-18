@@ -56,12 +56,12 @@ except ImportError:  # pragma: no cover
     from xisf import open_xisf as open_image
 
 import reference as _ref
+from paths import cache_dir, set_runtime_cache_dir
 from detect import (DetectParams, _block_mean, _robust_sigma, _star_mask, detect,
                     radiant as _radiant, reference_params)
 from session import Session, file_id, params_key
 
 ENGINE_VERSION = "scan-2"   # 2: trail ends walked on a trail-preserving map, broken pieces joined
-CACHE = _ref.CACHE_DIR / "scan"
 
 
 def _rss_mb():
@@ -495,6 +495,7 @@ def _init_worker(cfg: dict):
     global _FLIP
     _FLIP = bool(cfg.get("flip"))
     _W["cfg"] = cfg
+    set_runtime_cache_dir(cfg.get("cache_dir"))   # same folder as the parent process
     _W["dp"] = DetectParams(**cfg["dp"])
     _W["opts"] = ScanOpts(**{k: (tuple(v) if isinstance(v, list) else v) for k, v in cfg["opts"].items()})
     _W["mode"] = cfg["mode"]
@@ -756,6 +757,7 @@ def _prepare_reference(files: list[Path], master, opts: ScanOpts, progress):
     """Decide the reference and write it where workers can mmap it.
 
     Returns (cfg_part, description, identity)."""
+    CACHE = cache_dir() / "scan"
     CACHE.mkdir(parents=True, exist_ok=True)
     if master is not None:
         ident = "master:" + _ident(Path(master))
@@ -768,7 +770,7 @@ def _prepare_reference(files: list[Path], master, opts: ScanOpts, progress):
         ident = "median-all:" + hashlib.sha1("\n".join(sorted(_ident(f) for f in files)).encode()).hexdigest()[:16]
         desc = f"median of all {len(files)} frames"
         _ref.build_reference(files, lambda f, m: progress(0.15 * f, m), flip=_FLIP)
-        path = _ref.CACHE_DIR / f"refc_{_ref._key(files, _FLIP)}.npy"
+        path = cache_dir() / f"refc_{_ref._key(files, _FLIP)}.npy"
         return {"mode": "median", "master": str(path)}, desc, ident
     else:
         idx = np.unique(np.linspace(0, len(files) - 1, opts.sample_frames).round().astype(int))
@@ -851,7 +853,7 @@ def run_scan(folder, files, session: Session, master=None, params: dict | None =
     todo = [f for f in files if force or session.needs_scan(f, key) is not None]
     summary["skipped"] = len(files) - len(todo)
     nw = max(1, min(workers or default_workers(), len(todo))) if todo else 0
-    cfg = {**cfg_ref, "dp": asdict(use_dp), "opts": asdict(opts), "key": key, "flip": bool(flip)}
+    cfg = {**cfg_ref, "dp": asdict(use_dp), "opts": asdict(opts), "key": key, "flip": bool(flip), "cache_dir": str(cache_dir())}
     session.set_setup(reference=desc, reference_ident=ident, mode=mode, engine=ENGINE_VERSION, key=key,
                       master=str(master) if master else None, files=len(files), flip=bool(flip),
                       reference_file=cfg_ref["master"])

@@ -36,6 +36,10 @@ Exported files record the program that wrote them (`CREATOR = 'AMI Meteor Studio
 
 Accept/reject choices and end positions are saved automatically in a `meteor_session` folder inside the subs folder, and come back when you open the folder again. If the folder is read-only the session is kept in the cache instead. Undo with Cmd+Z (Ctrl+Z), redo with Shift+Cmd+Z (Ctrl+Y). Your images are never modified.
 
+## Cache folder
+
+Medians, prepared masters and star masks made during scans are kept in a cache folder (about 0.5 to 2 GB per folder of subs) so later scans of the same folder are quick. By default it is in the standard cache location of your computer. If your internal disk is small, open **Settings** (top bar), choose a folder on an external drive with **Browse**, and press **Save**; with *Move existing cache files* ticked the current files are moved there. The dialog shows how much the cache uses and how much space the drive has left. **Clear cache** deletes only the files the app made (never anything else in that folder); it is safe, everything is rebuilt when needed. The folder cannot be changed while a scan or export is running. The environment variables `AMI_METEOR_CACHE` / `XISF_METEOR_CACHE`, if set, override the setting (Settings then shows it read-only). The choice is stored in `settings.json` in the app's settings folder (see packaging/README.md).
+
 ## Keys
 
 | Key | Action |

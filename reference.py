@@ -18,9 +18,7 @@ try:
 except ImportError:  # pragma: no cover
     from xisf import open_xisf as open_image
 
-from paths import cache_dir as _cache_dir
-
-CACHE_DIR = _cache_dir()
+from paths import cache_dir
 
 
 def _key(paths: list[Path], flip: bool | None = None) -> str:
@@ -49,7 +47,7 @@ def build_reference(paths: list[Path], progress: Callable[[float, str], None] | 
     paths = [Path(p) for p in paths]
     if len(paths) < 3:
         raise ValueError("Need at least 3 frames to build a reference")
-    cache = CACHE_DIR / f"refc_{_key(paths, flip)}.npy"
+    cache = cache_dir() / f"refc_{_key(paths, flip)}.npy"
     if use_cache and cache.exists():
         if progress:
             progress(1.0, "Loaded cached reference")
@@ -66,7 +64,7 @@ def build_reference(paths: list[Path], progress: Callable[[float, str], None] | 
         if progress:
             progress(min(1.0, (y + step) / H), f"Building median reference ({len(paths)} frames)")
     if use_cache:
-        CACHE_DIR.mkdir(parents=True, exist_ok=True)
+        cache.parent.mkdir(parents=True, exist_ok=True)
         tmp = cache.with_suffix(".tmp.npy")
         np.save(tmp, ref)
         tmp.replace(cache)
