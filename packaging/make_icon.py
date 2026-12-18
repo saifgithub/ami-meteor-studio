@@ -1,4 +1,5 @@
-"""Generate packaging/AppIcon.icns (a meteor streak over a night sky). Needs Pillow and macOS iconutil."""
+"""Generate packaging/AppIcon.icns (macOS, needs iconutil), AppIcon.ico (Windows) and AppIcon.png
+(a meteor streak over a night sky). Needs Pillow. On non-macOS only the .ico and .png are written."""
 import random
 import subprocess
 import sys
@@ -38,6 +39,10 @@ def draw(n=1024):
 
 def main():
     icon = draw()
+    icon.save(HERE / "AppIcon.ico", sizes=[(s, s) for s in (16, 24, 32, 48, 64, 128, 256)])
+    icon.resize((256, 256), Image.LANCZOS).save(HERE / "AppIcon.png")
+    if sys.platform != "darwin":
+        return
     iconset = HERE / "AppIcon.iconset"
     iconset.mkdir(exist_ok=True)
     for s in (16, 32, 64, 128, 256, 512, 1024):

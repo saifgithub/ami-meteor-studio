@@ -10,6 +10,9 @@ from pathlib import Path
 APP_NAME = "AMI Meteor Studio"
 
 
+EXAMPLE_ABS_DIR = r"D:\Astro\meteor_layers" if sys.platform.startswith("win") else "/Volumes/.../meteor_layers"
+
+
 def frozen() -> bool:
     return bool(getattr(sys, "frozen", False))
 
@@ -32,6 +35,33 @@ def config_dir() -> Path:
     if sys.platform.startswith("win"):
         return Path(os.environ.get("APPDATA") or str(Path.home() / "AppData" / "Roaming")) / APP_NAME
     return Path(os.environ.get("XDG_CONFIG_HOME") or str(Path.home() / ".config")) / "ami-meteor-studio"
+
+
+def log_dir() -> Path:
+    """Folder for the log file used when there is no console (windowed Windows app)."""
+    if sys.platform == "darwin":
+        return Path.home() / "Library" / "Logs" / APP_NAME
+    if sys.platform.startswith("win"):
+        return Path(os.environ.get("LOCALAPPDATA") or str(Path.home() / "AppData" / "Local")) / APP_NAME / "Logs"
+    return Path(os.environ.get("XDG_STATE_HOME") or str(Path.home() / ".local" / "state")) / "ami-meteor-studio"
+
+
+def ensure_stdio() -> None:
+    """A windowed PyInstaller app on Windows has sys.stdout/sys.stderr = None, which makes print(),
+    uvicorn's log formatter and traceback.print_exc() raise. Point them at a log file instead
+    (no-op whenever a real stream exists, e.g. on macOS or when run from a terminal)."""
+    if sys.stdout is not None and sys.stderr is not None:
+        return
+    try:
+        d = log_dir()
+        d.mkdir(parents=True, exist_ok=True)
+        f = open(d / "ami-meteor-studio.log", "a", encoding="utf-8", buffering=1, errors="replace")
+    except OSError:
+        f = open(os.devnull, "w")
+    if sys.stdout is None:
+        sys.stdout = f
+    if sys.stderr is None:
+        sys.stderr = f
 
 
 def settings_path() -> Path:

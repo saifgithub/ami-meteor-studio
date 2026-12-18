@@ -1064,7 +1064,7 @@ def export_start(req: ExportReq):
         o = export_mod.ExportOptions.from_dict(opts)
         out_dir = Path(req.out_dir).expanduser()
         if not out_dir.is_absolute():
-            raise export_mod.ExportError("Give the output folder as a full path, e.g. /Volumes/.../meteor_layers")
+            raise export_mod.ExportError(f"Give the output folder as a full path, e.g. {paths.EXAMPLE_ABS_DIR}")
         fr = [f for f in _export_frames(req) if export_mod._accepted(f)]
         if not fr:
             raise export_mod.ExportError("No accepted streaks to export")
@@ -1452,6 +1452,7 @@ def cache_clear():
 
 def main():
     import multiprocessing
+    paths.ensure_stdio()
     multiprocessing.freeze_support()      # no-op unless running as a frozen (PyInstaller) app
     port = int(os.environ.get("PORT", 8765))
     url = f"http://127.0.0.1:{port}"

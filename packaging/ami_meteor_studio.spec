@@ -1,10 +1,16 @@
 # -*- mode: python ; coding: utf-8 -*-
 # PyInstaller spec for AMI Meteor Studio (macOS .app, onedir). Build with packaging/build_mac.sh
 import os
+import re
 from PyInstaller.utils.hooks import collect_submodules
 
 ROOT = os.path.abspath(os.path.join(SPECPATH, os.pardir))
-VERSION = "0.1.0"
+# version from pyproject.toml (single source of truth)
+VERSION = re.search(r'^version\s*=\s*"([^"]+)"', open(os.path.join(ROOT, "pyproject.toml")).read(), re.M).group(1)
+# set by build_mac.sh: arm64 (default) or x86_64; MIN_OS = highest macOS the bundled wheels need
+TARGET_ARCH = os.environ.get("AMI_TARGET_ARCH", "arm64")
+MIN_OS = os.environ.get("AMI_MIN_OS", "14.0")
+assert TARGET_ARCH in ("arm64", "x86_64"), TARGET_ARCH
 
 hidden = (
     collect_submodules("uvicorn")            # loops/protocols/lifespan are imported by name
@@ -32,7 +38,7 @@ exe = EXE(
     exclude_binaries=True,
     name="AMI Meteor Studio",
     console=False,
-    target_arch="arm64",
+    target_arch=TARGET_ARCH,
     codesign_identity=None,
     entitlements_file=os.path.join(SPECPATH, "entitlements.plist"),
 )
@@ -48,7 +54,7 @@ app = BUNDLE(
         "CFBundleDisplayName": "AMI Meteor Studio",
         "CFBundleShortVersionString": VERSION,
         "CFBundleVersion": VERSION,
-        "LSMinimumSystemVersion": "11.0",
+        "LSMinimumSystemVersion": MIN_OS,
         "NSHighResolutionCapable": True,
         "NSHumanReadableCopyright": "AMI Meteor Studio",
         "LSApplicationCategoryType": "public.app-category.photography",

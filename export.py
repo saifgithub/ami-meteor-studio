@@ -29,6 +29,8 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Callable
 
+import paths
+
 import numpy as np
 
 from colour import (apply_adjustments, arcsinh_stretch, auto_stretch_params, colour_gains,
@@ -465,7 +467,7 @@ def run_export(frames: list[dict], reference: np.ndarray | tuple | None, out_dir
         raise ExportError("No reference: scan the subs folder first (Batch tab)")
     out_dir = Path(out_dir).expanduser()
     if not out_dir.is_absolute():
-        raise ExportError("Give the output folder as a full path, e.g. /Volumes/.../meteor_layers")
+        raise ExportError(f"Give the output folder as a full path, e.g. {paths.EXAMPLE_ABS_DIR}")
     frames = [f for f in frames if _accepted(f)]
     if not frames:
         raise ExportError("No accepted streaks to export")

@@ -8,6 +8,8 @@ from __future__ import annotations
 import multiprocessing
 
 if __name__ == "__main__":
+    import paths
+    paths.ensure_stdio()                 # windowed Windows exe: sys.stdout/stderr are None
     multiprocessing.freeze_support()     # must come first: frozen spawn workers re-enter here
 
 import base64
@@ -75,7 +77,21 @@ def _shutdown(app_mod, server, th):
         p.join(timeout=2)
 
 
+def _run_in_browser(app_mod, server, th, url, why):
+    print(f"{why}: opening {url} in your browser (Ctrl+C to quit)")
+    import webbrowser
+    webbrowser.open(url)
+    try:
+        while th.is_alive():
+            time.sleep(0.5)
+    except KeyboardInterrupt:
+        pass
+    _shutdown(app_mod, server, th)
+
+
 def main():
+    import paths
+    paths.ensure_stdio()
     multiprocessing.freeze_support()
     import app as app_mod
     if len(sys.argv) > 1:
@@ -83,23 +99,19 @@ def main():
     server, th, url = _start_server(app_mod)
     try:
         import webview
-    except ImportError:
-        print(f"pywebview is not installed: opening {url} in your browser (Ctrl+C to quit)")
-        import webbrowser
-        webbrowser.open(url)
-        try:
-            while th.is_alive():
-                time.sleep(0.5)
-        except KeyboardInterrupt:
-            pass
-        _shutdown(app_mod, server, th)
+    except Exception as e:                           # noqa: BLE001  not installed, or its backend (pythonnet, GTK) fails to load
+        _run_in_browser(app_mod, server, th, url, f"pywebview is not available ({e})")
         return
     api = Api()
-    api.window = webview.create_window(TITLE, url, js_api=api, width=1500, height=950, min_size=(1100, 700))
     try:
+        api.window = webview.create_window(TITLE, url, js_api=api, width=1500, height=950, min_size=(1100, 700))
         webview.start()                              # returns when the window is closed
-    finally:
-        _shutdown(app_mod, server, th)
+    except Exception as e:                           # noqa: BLE001  backend missing/failed (e.g. no WebView2 or GTK)
+        import traceback
+        traceback.print_exc()
+        _run_in_browser(app_mod, server, th, url, f"the native window could not start ({e})")
+        return
+    _shutdown(app_mod, server, th)
     sys.stdout.flush()
     os._exit(0)
 

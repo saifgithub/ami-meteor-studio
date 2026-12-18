@@ -1,0 +1,114 @@
+name: Build desktop apps
+
+# Manual run (Actions tab > Build desktop apps > Run workflow) or push a tag like v0.1.0.
+on:
+  workflow_dispatch:
+  push:
+    tags: ["v*"]
+
+# Optional secrets (jobs sign/notarize only if they exist, otherwise the build is unsigned / ad-hoc signed):
+#   macOS    MACOS_CERT_P12_BASE64  base64 of the "Developer ID Application" certificate (.p12)
+#            MACOS_CERT_PASSWORD    password of that .p12
+#            MACOS_DEVELOPER_ID     e.g. "Developer ID Application: Your Name (TEAMID)"
+#            MACOS_NOTARY_APPLE_ID, MACOS_NOTARY_TEAM_ID, MACOS_NOTARY_PASSWORD  (app-specific password)  -> notarization
+#   Windows  WINDOWS_PFX_BASE64     base64 of a code-signing certificate (.pfx)
+#            WINDOWS_PFX_PASSWORD   its password
+
+jobs:
+  macos:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { arch: arm64,  runner: macos-14 }
+          # GitHub retired macos-13 (the old Intel runner); macos-15-intel is its replacement.
+          - { arch: x86_64, runner: macos-15-intel }
+    runs-on: ${{ matrix.runner }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Import signing certificate
+        env:
+          CERT: ${{ secrets.MACOS_CERT_P12_BASE64 }}
+          CERT_PW: ${{ secrets.MACOS_CERT_PASSWORD }}
+          DEV_ID: ${{ secrets.MACOS_DEVELOPER_ID }}
+          N_APPLE_ID: ${{ secrets.MACOS_NOTARY_APPLE_ID }}
+          N_TEAM: ${{ secrets.MACOS_NOTARY_TEAM_ID }}
+          N_PW: ${{ secrets.MACOS_NOTARY_PASSWORD }}
+        run: |
+          if [ -z "$CERT" ] || [ -z "$DEV_ID" ]; then echo "No signing secrets: ad-hoc signed build"; exit 0; fi
+          KC=$RUNNER_TEMP/build.keychain
+          KCPW=$(uuidgen)
+          security create-keychain -p "$KCPW" "$KC"
+          security set-keychain-settings -lut 21600 "$KC"
+          security unlock-keychain -p "$KCPW" "$KC"
+          echo "$CERT" | base64 --decode > "$RUNNER_TEMP/cert.p12"
+          security import "$RUNNER_TEMP/cert.p12" -P "$CERT_PW" -A -t cert -f pkcs12 -k "$KC"
+          security set-key-partition-list -S apple-tool:,apple: -k "$KCPW" "$KC"
+          security list-keychains -d user -s "$KC" login.keychain
+          rm -f "$RUNNER_TEMP/cert.p12"
+          echo "DEVELOPER_ID=$DEV_ID" >> "$GITHUB_ENV"
+          if [ -n "$N_APPLE_ID" ] && [ -n "$N_TEAM" ] && [ -n "$N_PW" ]; then
+            xcrun notarytool store-credentials ci-notary --apple-id "$N_APPLE_ID" --team-id "$N_TEAM" --password "$N_PW" --keychain "$KC"
+            echo "NOTARY_PROFILE=ci-notary" >> "$GITHUB_ENV"
+          fi
+      - name: Build ${{ matrix.arch }}
+        run: ./packaging/build_mac.sh ${{ matrix.arch }}
+      - uses: actions/upload-artifact@v4
+        with:
+          name: AMI-Meteor-Studio-macos-${{ matrix.arch }}
+          path: dist/AMI-Meteor-Studio-*-${{ matrix.arch }}.dmg
+          if-no-files-found: error
+
+  windows:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          architecture: x64
+      - name: Install Inno Setup
+        shell: pwsh
+        run: choco install innosetup --no-progress -y
+      - name: Prepare signing certificate
+        shell: pwsh
+        env:
+          PFX_B64: ${{ secrets.WINDOWS_PFX_BASE64 }}
+          PFX_PW: ${{ secrets.WINDOWS_PFX_PASSWORD }}
+        run: |
+          if (-not $env:PFX_B64) { "No signing secrets: unsigned build"; exit 0 }
+          $p = Join-Path $env:RUNNER_TEMP "codesign.pfx"
+          [IO.File]::WriteAllBytes($p, [Convert]::FromBase64String($env:PFX_B64))
+          "WINDOWS_PFX_PATH=$p" | Out-File -Append -Encoding utf8 $env:GITHUB_ENV
+          "WINDOWS_PFX_PASSWORD=$env:PFX_PW" | Out-File -Append -Encoding utf8 $env:GITHUB_ENV
+      - name: Build
+        shell: pwsh
+        run: ./packaging/build_windows.ps1
+      - uses: actions/upload-artifact@v4
+        with:
+          name: AMI-Meteor-Studio-windows-x64
+          path: dist/AMI-Meteor-Studio-*-Setup.exe
+          if-no-files-found: error
+
+  # On a v* tag: create a draft GitHub Release with the installers attached.
+  # Review it on the Releases page, then press Publish.
+  release:
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: [macos, windows]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          path: out
+          merge-multiple: true
+      - name: Draft release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release create "$GITHUB_REF_NAME" out/* --repo "$GITHUB_REPOSITORY" \
+            --draft --title "AMI Meteor Studio ${GITHUB_REF_NAME#v}" --generate-notes
