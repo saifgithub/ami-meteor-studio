@@ -64,18 +64,20 @@ The app registers subs itself, using only stars in the sky region from Option A.
 
 ### D. Check the subs instead of fixing them
 
-Before scanning, measure each sub and warn:
+Measure each sub and warn:
 
-- **Not registered:** star offsets against the reference above about half a pixel ("these 12 subs don't look registered").
-- **Not debayered:** a fine 2x2 checker pattern in a colour-camera sub.
-- **Not calibrated:** for example a strong vignette.
+- **Not registered: done** (December 2026). The scan already fits each sub's stars against the reference; a sub is marked *misaligned* when its stars don't cancel (median star residual 0.4 or more, or half its stars off; aligned subs measure about 0.04 to 0.11). Its detections are hidden, never accepted or exported, and the Batch tab warns with the affected name ranges, e.g. "124 of 157 subs don't line up with the master". In median mode a cheaper star check does the same job. It works on old sessions without a rescan, and it catches the case found on the Geminid set: subs registered in separate runs to different reference frames, scanned against one run's master.
+  - Still to do: it runs during the scan, not before it, so a bad set costs one scan before you find out. A quick pre-check on a few subs would warn first.
+  - In median mode the median follows the largest group, so only the smaller groups get flagged.
+- **Not debayered:** a fine 2x2 checker pattern in a colour-camera sub. Not built.
+- **Not calibrated:** for example a strong vignette. Not built.
 
-Catches the most common user mistakes without risking worse results than a proper tool. Shares the star-matching code with Option C. Work: small to moderate.
+Catches the most common user mistakes without risking worse results than a proper tool. Shares the star-matching code with Option C. Work for the rest: small.
 
 ## Suggested order
 
 1. **A (foreground mask):** small, and helps every landscape set.
-2. **D (checks):** stops people wasting a scan on unprepared subs.
+2. **D (checks):** the registration check is done; the debayer and calibration checks are left, plus a pre-scan check so a wrong master is caught before a full scan.
 3. **B (neighbours):** try it on the failed Geminid subs. If it works well enough, C may not be needed.
 4. **C (registration):** only if B isn't enough, or if lining layers up with the master without another program becomes a priority.
 
