@@ -21,6 +21,8 @@ Status: **implemented** (see the status section below). Design recorded 2026-12-
 
 - Nothing from the build order. The fix to the median key (above) is open.
 
+- Streak end editing: with a streak selected, drag either end handle to lengthen, shorten or re-aim it. The first drag stores the detected line (`det`) and marks the streak `edited`, which shows as a tag. A rescan never moves an edited or hand-drawn streak. "Reset to detected" restores the line. A brightness profile under the streak (`GET /api/profile`) shows the frame minus the set's median along the line and past both ends: raw samples, a ~30 px running mean, the ±2σ noise band and the current ends. It updates live while you drag.
+
 ## Problem
 
 Today the batch results and every edit live only in the running app's memory: detections, accepted or rejected decisions, hand-drawn streaks. Closing the app or a crash loses them. With 1500 frames, or with per-meteor colour work, that is not acceptable.

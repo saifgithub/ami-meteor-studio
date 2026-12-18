@@ -292,6 +292,73 @@ def run_detect(req: DetectReq):
         return {"streaks": [s.to_dict() for s in streaks], "info": inf}
 
 
+PROFILE_CACHE: dict = {}
+
+
+def _profile_map(im) -> tuple[np.ndarray, bool]:
+    """Luminance for the brightness profile: the frame minus the scan's reference (scaled by the
+    median ratio, as detect does) when one matches, else the frame itself. Cached per frame."""
+    ref = _ref_for(im)
+    key = (id(im), id(im.data), id(ref) if ref is not None else None)
+    hit = PROFILE_CACHE.get(key)
+    if hit is not None:
+        return hit
+    data = im.data
+    lum = data.mean(axis=0, dtype=np.float32) if data.ndim == 3 else data.astype(np.float32)
+    invalid = (data == 0).all(axis=0) if data.ndim == 3 else (data == 0)
+    diff = False
+    if ref is not None:
+        r = ref.mean(axis=0, dtype=np.float32) if ref.ndim == 3 else ref.astype(np.float32)
+        ok = ~invalid & (r != 0)
+        if ok.any():
+            k = float(np.median(lum[ok][::50]) / max(np.median(r[ok][::50]), 1e-12))
+            lum = lum - k * r
+            invalid = invalid | (r == 0)
+            diff = True
+    if invalid.any():
+        lum = np.where(invalid, np.nan, lum).astype(np.float32)
+    PROFILE_CACHE.clear()
+    PROFILE_CACHE[key] = (lum, diff)
+    return lum, diff
+
+
+@app.get("/api/profile")
+def api_profile(x1: float, y1: float, x2: float, y2: float, image: int = 0, step: float = 2.0):
+    """Brightness along a line, extended past both ends: core (5 px across) minus the median of side
+    bands 8-10 px out. t = distance in px from (x1, y1); `ends` are the t of the two ends."""
+    with LOCK:
+        im = _doc().images[image]
+        lum, diff = _profile_map(im)
+    H, W = lum.shape
+    v = np.array([x2 - x1, y2 - y1], float)
+    L = float(np.hypot(*v))
+    if L < 1:
+        raise HTTPException(400, "Line too short")
+    u = v / L
+    nrm = np.array([-u[1], u[0]])
+    ext = max(40.0, 0.3 * L)
+    t = np.arange(-ext, L + ext + 1e-6, max(step, 0.5))
+    core_o = np.arange(-2, 3, 1.0)
+    side_o = np.array([-10, -9, -8, 8, 9, 10], float)
+    offs = np.concatenate([core_o, side_o])
+    xs = x1 + t[:, None] * u[0] + offs[None, :] * nrm[0]
+    ys = y1 + t[:, None] * u[1] + offs[None, :] * nrm[1]
+    inside = (xs >= 0) & (xs <= W - 1) & (ys >= 0) & (ys <= H - 1)
+    vals = ndi.map_coordinates(lum, [ys.clip(0, H - 1), xs.clip(0, W - 1)], order=1, mode="nearest")
+    vals = np.where(inside, vals, np.nan)
+    core, side = vals[:, :5], vals[:, 5:]
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore", RuntimeWarning)
+        d = np.nanmean(core, axis=1) - np.nanmedian(side, axis=1)
+    sv = side[np.isfinite(side)]
+    sig_px = float(np.median(np.abs(sv - np.median(sv))) * 1.4826) if sv.size > 20 else 0.0
+    # noise of one profile sample: mean of 5 core px minus the median of 6 side px
+    noise = sig_px * float(np.sqrt(1 / 5 + 1.57 / 6))
+    return {"t": [round(float(a), 2) for a in t],
+            "d": [None if not np.isfinite(a) else float(a) for a in d],
+            "noise": noise, "ends": [0.0, L], "length": L, "diff": diff}
+
+
 class StreakList(BaseModel):
     streaks: list[dict]
 

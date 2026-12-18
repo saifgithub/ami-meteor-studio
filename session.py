@@ -210,12 +210,14 @@ class Session:
             # rescanned after your edits: add only detections that are new
             removed = d.get("removed", [])
             nid = max([s.get("id", 0) for s in mine] + [0]) + 1
-            # A detected streak you only accepted or rejected (not drawn by hand; endpoints
-            # can't be edited) takes the rescan's line: a better detector may find the
-            # trail's full length or join its pieces. Your accept/reject is kept.
+            # A detected streak you only accepted or rejected takes the rescan's line: a better
+            # detector may find the trail's full length or join its pieces. Your accept/reject
+            # is kept. Streaks drawn by hand or with endpoints you dragged (edited) are yours:
+            # a rescan never moves them.
             for s in detected:
                 hits = [i for i, m in enumerate(mine)
-                        if not m.get("manual") and same_trail(s, m, angle=12.0)]
+                        if not m.get("manual") and not m.get("edited")
+                        and same_trail(s, m, angle=12.0)]
                 if not hits:
                     continue
                 first = mine[hits[0]]

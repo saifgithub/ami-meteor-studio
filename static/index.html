@@ -35,6 +35,11 @@ aside{background:var(--panel);overflow:auto;border-right:1px solid var(--line)}
 .imgitem .t{font-weight:600}
 .imgitem .s{color:var(--dim);font-size:11px;font-family:var(--mono)}
 .tag{display:inline-block;font-size:10px;padding:0 5px;border-radius:3px;background:#2b2230;color:#e7a6ff;margin-left:4px}
+#epPanel{padding:6px 12px 8px;border-bottom:1px solid var(--line)}
+#epPanel .row{display:flex;align-items:center;justify-content:space-between;gap:8px;margin-bottom:4px}
+#epPanel button{padding:2px 8px;font-size:12px;white-space:nowrap}
+#epPanel button:disabled{opacity:.45;cursor:default}
+#profCv{display:block;width:100%;height:90px;background:var(--panel2);border:1px solid var(--line);border-radius:4px}
 .tag.ed{background:#2e2414;color:var(--cand)}
 .chks{display:grid;grid-template-columns:1fr 1fr;gap:2px 8px;margin:6px 0}.chks label{color:var(--dim)}
 #expBar{height:100%;width:0;background:var(--accent)}
@@ -169,6 +174,10 @@ kbd{font-family:var(--mono);font-size:10px;border:1px solid var(--line);border-r
         </div>
       </div>
       <div id="colPanel"></div>
+      <div id="epPanel" style="display:none">
+        <div class="row"><span class="hint" id="epInfo">Drag an end handle to lengthen or shorten the streak.</span><button id="btnResetDet" disabled title="Restore the detected line">Reset to detected</button></div>
+        <canvas id="profCv" title="Brightness along the line (core minus sides). Blue band: ±2 sigma. Dashed: current ends."></canvas>
+      </div>
       <div class="sortrow"><label>Sort</label><select class="sortSel"><option value="time">time</option><option value="score">score</option></select></div>
       <div id="list"></div>
     </div>
@@ -832,10 +841,31 @@ function drawOverlays(){
     ctx.fillText(String(t.id), lx-4, ly+4);
     ctx.restore();
   });
+  const se = st.streaks[st.sel];
+  if (se && (se.accepted || showCand)){
+    ctx.save(); ctx.fillStyle = 'rgba(13,15,18,0.85)'; ctx.strokeStyle = '#4fd1ff'; ctx.lineWidth = 2;
+    for (const k of [1, 2]){
+      const [hx, hy] = toScreen(se['x'+k], se['y'+k]);
+      ctx.beginPath(); ctx.arc(hx, hy, epDrag && epDrag.end === k ? 6 : 5, 0, 7); ctx.fill(); ctx.stroke();
+    }
+    ctx.restore();
+  }
   if (drawing){ ctx.strokeStyle='#4fd1ff'; ctx.lineWidth=2; const [a,b]=toScreen(drawing.x1,drawing.y1),[c,d]=toScreen(drawing.x2,drawing.y2); ctx.beginPath(); ctx.moveTo(a,b); ctx.lineTo(c,d); ctx.stroke(); }
 }
 
-let drag = null, drawing = null, pixTimer = null;
+let drag = null, drawing = null, pixTimer = null, epDrag = null;
+// endpoint handle (1 or 2) of the selected streak within ~8 screen px of (mx,my), else 0
+function handleAt(mx, my){
+  const t = st.streaks[st.sel];
+  if (!t || !$('#ovl').checked || (!t.accepted && !$('#ovlCand').checked)) return 0;
+  let best = 0, bd = 8;
+  for (const k of [1, 2]){
+    const [hx, hy] = toScreen(t['x'+k], t['y'+k]);
+    const d = Math.hypot(mx-hx, my-hy);
+    if (d <= bd){ bd = d; best = k; }
+  }
+  return best;
+}
 cv.addEventListener('wheel', e => {
   e.preventDefault();
   const r = cv.getBoundingClientRect(); const mx = e.clientX - r.left, my = e.clientY - r.top;
@@ -847,14 +877,31 @@ cv.addEventListener('wheel', e => {
 cv.addEventListener('mousedown', e => {
   const r = cv.getBoundingClientRect(); const mx = e.clientX-r.left, my = e.clientY-r.top;
   if (st.drawMode){ const [x,y] = toImage(mx,my); drawing = {x1:x,y1:y,x2:x,y2:y}; return; }
+  const hk = handleAt(mx, my);
+  if (hk){ epDrag = {end: hk, moved: false}; cv.style.cursor = 'move'; e.preventDefault(); return; }
   drag = {mx, my, ox: st.view.ox, oy: st.view.oy, moved:false}; cv.style.cursor='grabbing';
 });
 window.addEventListener('mousemove', e => {
   const r = cv.getBoundingClientRect(); const mx = e.clientX-r.left, my = e.clientY-r.top;
   if (drawing){ const [x,y] = toImage(mx,my); drawing.x2=x; drawing.y2=y; draw(); return; }
+  if (epDrag){
+    const t = st.streaks[st.sel]; if (!t){ epDrag = null; return; }
+    const [x, y] = toImage(mx, my);
+    if (!epDrag.moved){
+      if (Math.hypot(x - t['x'+epDrag.end], y - t['y'+epDrag.end]) * st.view.s < 1) return;
+      epDrag.moved = true;
+      if (!t.det) t.det = {x1:t.x1, y1:t.y1, x2:t.x2, y2:t.y2, length:t.length, angle:t.angle};
+      t.edited = true;
+    }
+    t['x'+epDrag.end] = x; t['y'+epDrag.end] = y;
+    t.length = Math.hypot(t.x2-t.x1, t.y2-t.y1);
+    t.angle = Math.atan2(t.y2-t.y1, t.x2-t.x1)*180/Math.PI;
+    draw(); profRefresh(); return;
+  }
   if (drag){ const dx = mx-drag.mx, dy = my-drag.my; if (Math.abs(dx)+Math.abs(dy)>3) drag.moved=true;
     st.view.ox = drag.ox - dx/st.view.s; st.view.oy = drag.oy - dy/st.view.s; fitted = false; draw(); return; }
   if (!st.preview || e.target !== cv) return;
+  if (!st.drawMode) cv.style.cursor = handleAt(mx, my) ? 'move' : '';
   const [x,y] = toImage(mx,my).map(Math.floor);
   clearTimeout(pixTimer);
   pixTimer = setTimeout(async () => {
@@ -865,6 +912,11 @@ window.addEventListener('mousemove', e => {
 });
 window.addEventListener('mouseup', e => {
   cv.style.cursor='';
+  if (epDrag){
+    const moved = epDrag.moved; epDrag = null;
+    if (moved){ updateRadiant(); renderList(); queueSave(); }
+    draw(); return;
+  }
   if (drawing){
     const L = Math.hypot(drawing.x2-drawing.x1, drawing.y2-drawing.y1);
     if (L > 10){
@@ -893,6 +945,78 @@ function pick(mx, my){
 }
 function setDraw(on){ st.drawMode = on; cv.classList.toggle('draw', on); $('#btnDraw').classList.toggle('on', on); }
 
+// ---------------------------------------------------------------- endpoint edit panel + brightness profile
+let profKey = '', profBusy = false, profPending = false, profData = null;
+const profCv = $('#profCv');
+function profKeyNow(){
+  const t = st.streaks[st.sel]; if (!t) return '';
+  return [st.cur, t.id, ...['x1','y1','x2','y2'].map(k => t[k].toFixed(1))].join('|');
+}
+function profRefresh(){
+  const key = profKeyNow();
+  if (!key){ profKey = ''; profData = null; return; }
+  if (key === profKey) return;
+  profKey = key;
+  if (profBusy){ profPending = true; return; }    // one in flight, latest wins
+  profFetch();
+}
+async function profFetch(){
+  const t = st.streaks[st.sel]; if (!t) return;
+  profBusy = true; profPending = false;
+  const key = profKey;
+  try {
+    const d = await api(`/api/profile?image=${st.cur}&x1=${t.x1}&y1=${t.y1}&x2=${t.x2}&y2=${t.y2}`);
+    if (key === profKey){ profData = d; drawProfile(); }
+  } catch(e){ if (key === profKey){ profData = null; drawProfile(e.message); } }
+  profBusy = false;
+  if (profPending || profKey !== key){ profPending = false; if (st.streaks[st.sel]) profFetch(); }
+}
+function drawProfile(err){
+  const c = profCv, w = c.clientWidth, h = c.clientHeight; if (!w || !h) return;
+  const dpr = devicePixelRatio; c.width = Math.round(w*dpr); c.height = Math.round(h*dpr);
+  const g = c.getContext('2d'); g.setTransform(dpr,0,0,dpr,0,0); g.clearRect(0,0,w,h);
+  const css = n => getComputedStyle(document.documentElement).getPropertyValue(n).trim();
+  const p = profData;
+  if (!p){ g.fillStyle = css('--dim'); g.font = '11px '+css('--mono'); g.fillText(err || 'Loading profile…', 8, 16); return; }
+  const t0 = p.t[0], t1 = p.t[p.t.length-1];
+  // a faint trail is ~1-3 sigma per sample: show a ~30 px running mean (scaled to its own
+  // noise) over the raw samples, so the step where the trail ends stands out
+  const hw = Math.max(1, Math.round(15 / Math.max(p.t[1] - p.t[0], 0.5)));
+  const sm = p.d.map((_, i) => { let a = 0, n = 0;
+    for (let j = Math.max(0, i-hw); j <= Math.min(p.d.length-1, i+hw); j++) if (p.d[j] !== null){ a += p.d[j]; n++; }
+    return n > hw ? a / n : null; });
+  const sg = p.noise / Math.sqrt(2*hw + 1);
+  const vals = sm.filter(v => v !== null);
+  let lo = Math.min(-3*sg, ...vals), hi = Math.max(3*sg, ...vals);
+  const pad = (hi - lo) * 0.08 || 1e-6; lo -= pad; hi += pad;
+  const X = t => 4 + (t - t0)/(t1 - t0)*(w - 8), Y = v => Math.max(1, Math.min(h-1, h - 4 - (v - lo)/(hi - lo)*(h - 8)));
+  g.fillStyle = 'rgba(79,209,255,0.12)'; g.fillRect(4, Y(2*sg), w-8, Y(-2*sg)-Y(2*sg));
+  g.strokeStyle = css('--dim'); g.lineWidth = 1; g.beginPath(); g.moveTo(4, Y(0)); g.lineTo(w-4, Y(0)); g.stroke();
+  g.setLineDash([4,3]); g.strokeStyle = css('--accent');
+  for (const e of p.ends){ g.beginPath(); g.moveTo(X(e), 2); g.lineTo(X(e), h-2); g.stroke(); }
+  g.setLineDash([]);
+  const line = (arr, style, lw) => { g.strokeStyle = style; g.lineWidth = lw; g.beginPath(); let pen = false;
+    p.t.forEach((t, i) => { const v = arr[i]; if (v === null){ pen = false; return; }
+      if (pen) g.lineTo(X(t), Y(v)); else { g.moveTo(X(t), Y(v)); pen = true; } });
+    g.stroke(); };
+  g.globalAlpha = 0.25; line(p.d, css('--sel'), 1); g.globalAlpha = 1;
+  line(sm, css('--sel'), 1.8);
+}
+function updateEditPanel(){
+  const t = st.streaks[st.sel], box = $('#epPanel');
+  box.style.display = t ? '' : 'none';
+  if (!t) return;
+  $('#btnResetDet').disabled = !t.det;
+  $('#epInfo').textContent = t.det ? `Edited from ${Math.round(t.det.length)} px; ` + `now ${Math.round(t.length)} px` : 'Drag an end handle to lengthen or shorten.';
+  profRefresh(); drawProfile();
+}
+$('#btnResetDet').onclick = () => {
+  const t = st.streaks[st.sel]; if (!t || !t.det) return;
+  Object.assign(t, t.det); delete t.det; delete t.edited;
+  updateRadiant(); renderList(); draw(); queueSave();
+};
+window.addEventListener('resize', () => drawProfile());
+
 // ---------------------------------------------------------------- streak list
 function curFrame(){ return st.batch && st.info && sessFolder() ? (st.batch.frames||[]).find(f => f.name === curName()) : null; }
 function syncFrame(){
@@ -909,7 +1033,7 @@ function renderList(){
   $('#list').innerHTML = ord.map(i => { const t = st.streaks[i]; return `
     <div class="st ${i===st.sel?'sel':''} ${t.accepted?'':'rej'}" data-i="${i}">
       <div class="id">#${t.id}</div>
-      <div><div class="main"><span class="dot" style="background:${t.accepted?'var(--accent)':'var(--cand)'}"></span>${Math.round(t.length)} px @ ${Math.round(((t.angle%180)+180)%180)}°${t.manual?' <span class="tag">manual</span>':''}${streakTags(t)}${t.score?` <span class="tag" title="Score: brightness, length and radiant fit">score ${Math.round(t.score)}</span>`:''}</div>
+      <div><div class="main"><span class="dot" style="background:${t.accepted?'var(--accent)':'var(--cand)'}"></span>${Math.round(t.length)} px @ ${Math.round(((t.angle%180)+180)%180)}°${t.manual?' <span class="tag">manual</span>':''}${t.edited?' <span class="tag ed" title="Endpoints dragged by hand: a rescan will not move this streak">edited</span>':''}${streakTags(t)}${t.score?` <span class="tag" title="Score: brightness, length and radiant fit">score ${Math.round(t.score)}</span>`:''}</div>
         <div class="m">(${Math.round(t.x1)}, ${Math.round(t.y1)}) → (${Math.round(t.x2)}, ${Math.round(t.y2)})${t.manual?'':` · SNR ${t.line_snr.toFixed(0)}`}</div>${t.note?`<div class="note">${t.note}</div>`:''}</div>
       <button class="chk ${t.accepted?'yes':''}" data-a="${i}" title="Accept / reject">${t.accepted?'✓':''}</button>
     </div>`; }).join('') || '<div class="sec hint">No streaks yet. Run detection, or press D and drag on the image to mark one by hand.</div>';
@@ -922,6 +1046,7 @@ function renderList(){
   $('#fSel').textContent = t ? `#${t.id}: ${Math.round(t.length)} px, width ${t.width.toFixed(1)} px, angle ${t.angle.toFixed(1)}°${t.manual?'':`, trail SNR ${t.line_snr.toFixed(1)}, coverage ${(t.coverage*100).toFixed(0)}%`}` : '';
   const sel = document.querySelector('.st.sel'); if (sel) sel.scrollIntoView({block:'nearest'});
   updateColourPanel();
+  updateEditPanel();
 }
 // ---- per-meteor colour (manual mode)
 function updateColourPanel(){
@@ -1048,7 +1173,7 @@ $('#btnRevert').onclick = async () => {
 function download(name, text, type){ const a = document.createElement('a'); a.href = URL.createObjectURL(new Blob([text], {type})); a.download = name; a.click(); }
 const baseName = () => st.info.path.split('/').pop().replace(/\.xisf$/i,'');
 $('#btnCsv').onclick = () => {
-  const cols = ['id','accepted','manual','x1','y1','x2','y2','length','angle','width','line_snr','coverage','source'];
+  const cols = ['id','accepted','manual','edited','x1','y1','x2','y2','length','angle','width','line_snr','coverage','source'];
   download(baseName()+'_streaks.csv', [cols.join(',')].concat(st.streaks.map(t => cols.map(c => t[c] ?? '').join(','))).join('\n'), 'text/csv');
 };
 $('#btnJson').onclick = () => download(baseName()+'_streaks.json', JSON.stringify({file: st.info.path, radiant: st.radiant, streaks: st.streaks}, null, 2), 'application/json');
