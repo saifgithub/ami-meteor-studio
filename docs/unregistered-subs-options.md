@@ -91,7 +91,7 @@ Catches the most common user mistakes without risking worse results than a prope
 
 1. **A (foreground mask):** small, and helps every landscape set.
 2. **D (checks):** the registration check is done; the debayer and calibration checks are left, plus a pre-scan check so a wrong master is caught before a full scan.
-3. **B (rolling median):** try it on the failed Geminid subs. If it works well enough, C may not be needed.
+3. **B (rolling median):** the app's answer for subs that can't be registered; try it on the failed Geminid subs first.
 4. ~~**C (registration)**~~: not planned (see C).
 
 ## Not planned: calibration and debayering
