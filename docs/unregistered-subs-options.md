@@ -39,17 +39,28 @@ The user marks the foreground once per folder (draw a horizon line, or paint a r
 - Stored with the session; reused by Option C if that is built.
 - Work: a drawing tool in the viewer, a mask saved in `meteor_session`, applied to the difference image before detection.
 
-### B. Compare each sub with its neighbours (cheaper alternative to registration)
+### B. Rolling median: compare each sub with its neighbours
 
-Instead of one reference for the whole night, compare each sub with the median of the few subs just before and after it (e.g. 3 to 5 on each side).
+A variant of the **median** reference the app already has. The maths is the same (median of subs, subtracted from each sub); only the window changes.
 
-- Neighbouring subs are taken seconds apart, so they are nearly aligned already.
-  - **Tracker:** stars barely move between neighbours, so this may work on unregistered subs with no alignment at all.
-  - **Fixed tripod:** stars drift a few pixels between neighbours, so a small shift (or a small local registration) is still needed. Much easier than full registration across the night.
-- Also copes better with clouds, dew and a changing sky than one night-long reference.
-- A meteor in a neighbour sub would show as a dark streak in the difference; the median over several neighbours mostly removes it, and negative differences are ignored anyway.
+| | Median mode today | Rolling median (B) |
+|---|---|---|
+| Reference | one for the whole folder | a new one for each sub |
+| Built from | all subs (small sets) or 25 sampled evenly across the night | the few subs just before and after it (e.g. 4 to 10) |
+| Stars must line up | across the whole night | only over the minutes either side |
+
+When it helps:
+
+- **Registered subs:** little gain over today's median, except when the sky changes during the night (cloud, dew, moonrise).
+- **Unregistered subs, tracker:** the main use. The field drifts a lot over a night, so a night-long median smears and nothing cancels; over a few minutes the drift is small enough.
+- **Unregistered subs, fixed tripod:** not enough alone. Stars move several pixels between 15 s subs, so each neighbour needs a small shift first (estimated from the stars, much simpler than option C).
+
+Notes:
+
+- A meteor in a neighbour sub shows as a dark streak in the difference; the median over several neighbours mostly removes it, and negative differences are ignored anyway.
 - Exported layers stay in each sub's own geometry, so placing them on a master still needs registration somewhere (see point 4 above).
-- Work: a third Reference choice ("Neighbours") in Batch, a rolling median, optionally a per-pair shift estimate. Moderate.
+- **Cost:** each sub's median needs its neighbours too, so about N times the reading. Holding N full 240 MB subs per worker would run the Mac out of memory, so the median must be built in strips (as `reference.build_reference` already does), reading only a band of each neighbour at a time.
+- Work: a third Reference choice ("Rolling median") in Batch, a strip-wise median per sub in the scan worker, the alignment check adapted to it. Optional per-neighbour shift for tripod subs. Moderate.
 
 ### C. Built-in registration with a sky mask (biggest): not planned
 
@@ -80,7 +91,7 @@ Catches the most common user mistakes without risking worse results than a prope
 
 1. **A (foreground mask):** small, and helps every landscape set.
 2. **D (checks):** the registration check is done; the debayer and calibration checks are left, plus a pre-scan check so a wrong master is caught before a full scan.
-3. **B (neighbours):** try it on the failed Geminid subs. If it works well enough, C may not be needed.
+3. **B (rolling median):** try it on the failed Geminid subs. If it works well enough, C may not be needed.
 4. ~~**C (registration)**~~: not planned (see C).
 
 ## Not planned: calibration and debayering
