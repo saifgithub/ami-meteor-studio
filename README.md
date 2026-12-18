@@ -31,7 +31,7 @@ ami-meteor
 
 ## Using it
 
-Your subs should be calibrated, debayered (for colour cameras) and registered. XISF, FITS and TIFF files are accepted, so it fits straight into a PixInsight workflow.
+Your subs should be calibrated, debayered (for colour cameras) and registered. XISF, FITS and TIFF files are accepted (PixInsight friendly).
 
 1. **Batch:** choose the folder of subs and a reference, then press **Scan folder**.
 2. **Meteors:** go through each frame and accept or reject its streaks.
