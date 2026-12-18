@@ -15,7 +15,7 @@ Status: **implemented** (see the status section below). Design recorded 2026-12-
 
 **Differs from the design**
 
-- The scan key is the detector parameters plus the reference mode, not the frame-list hash. Decision: in median mode the key should use "median-of-set", so one changed frame does not force a full rescan. Stale frames are found by size and mtime instead. Check before relying on this: `scan.run_scan` still puts the reference identity (`ident`) in the key, and for a median that identity is a hash of the frame list. So in median mode one changed frame still changes the key today. Master mode is fine, because its identity is the master's size and mtime.
+- The scan key is the detector parameters plus the reference mode, not the frame-list hash. Decision: in median mode the key should use "median-of-set", so one changed frame does not force a full rescan. Stale frames are found by size and mtime instead. `scan.run_scan` keys a median reference by its mode only ("median-all" or "median-sample"); a master is keyed by its size and mtime.
 
 **Remains**
 

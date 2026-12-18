@@ -14,7 +14,7 @@ Status: **implemented** (see the status section below). Design recorded 2026-12-
 
 **Differs from the design**
 
-- Scan key: detector parameters plus the reference identity. Decision: for a median reference the identity is "median-of-set", not the frame-list hash, so one changed frame does not force a full rescan. Stale frames are found by size and mtime. Not yet in the code: `_prepare_reference` still builds the median identity from a hash of the frame list, and that goes into the key.
+- Scan key: detector parameters plus the reference identity. Decision: for a median reference the identity is "median-of-set", not the frame-list hash, so one changed frame does not force a full rescan. Stale frames are found by size and mtime. In the code, `run_scan` keys a median by its mode only ("median-all" or "median-sample").
 - No-master fallback (answers the open question below): with more than 40 frames, the reference is the median of 25 frames sampled evenly across the set, cached. With 40 frames or fewer, it is the median of all frames. In the UI the default reference is "Median of these frames", and "Master file" is an option. A rolling median of neighbours was not built.
 - Median mode (no master, 40 frames or fewer) uses the original `detect()` difference imaging, plus the negative check.
 - Tuned master parameters: `accept_snr` 20, `short_accept_snr` 20, `min_line_snr` 8, `neg_margin` 1.3, star mask `k` 5.0. The second star-leftover mask is off, because it erased the faint 09386 trail.
