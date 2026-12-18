@@ -32,7 +32,7 @@ from typing import Any, Callable
 import numpy as np
 
 from colour import (apply_adjustments, arcsinh_stretch, auto_stretch_params, colour_gains,
-                    describe_settings, measure_colour, _line)
+                    describe_settings, measure_colour, neutralize_params, _line)
 from formats import open_image, write_fits, write_jpeg, write_png16, write_tiff
 from meteor_layer import meteor_layer, soft_mask
 from xisf import FITSKeyword, XISFFile, XISFImage
@@ -89,6 +89,7 @@ class ExportOptions:
     # shared stretch (None = automatic from the base, else the reference)
     black: list[float] | float | None = None
     stretch: float | None = None
+    neutral: bool = True                 # base white balance (sky neutral, stars white) for stretched outputs
     # colour
     colour_mode: str = "none"            # none | auto | manual
     # extras
@@ -348,7 +349,7 @@ def _make_sheet(path: Path, thumbs: list[dict], cell: int = 360, cols: int = 4):
     tmp.replace(path)
 
 
-def _thumb(base: np.ndarray, layer: np.ndarray, s: dict, black, stretch: float, cell: int):
+def _thumb(base: np.ndarray, layer: np.ndarray, s: dict, black, stretch: float, cell: int, gains=None):
     """Stretched square crop of (base + layer) around one streak, resized to cell x cell."""
     from PIL import Image
     _, H, W = base.shape
@@ -359,7 +360,7 @@ def _thumb(base: np.ndarray, layer: np.ndarray, s: dict, black, stretch: float, 
     x0, y0 = int(np.clip(cx - half, 0, W - 2 * half)), int(np.clip(cy - half, 0, H - 2 * half))
     x1, y1 = int(min(x0 + 2 * half, W)), int(min(y0 + 2 * half, H))
     crop = base[:, y0:y1, x0:x1] + layer[:, y0:y1, x0:x1]
-    out = arcsinh_stretch(crop, black, stretch)
+    out = arcsinh_stretch(crop, black, stretch, gains=gains)
     if out.shape[0] == 1:
         out = np.repeat(out, 3, 0)
     img = Image.fromarray(np.rint(np.clip(out, 0, 1) * 255).astype(np.uint8).transpose(1, 2, 0), "RGB")
@@ -367,7 +368,7 @@ def _thumb(base: np.ndarray, layer: np.ndarray, s: dict, black, stretch: float, 
 
 
 CSV_COLUMNS = ["frame", "time", "id", "x1", "y1", "x2", "y2", "length", "angle", "width", "snr", "line_snr",
-               "coverage", "mean_signal", "flux", "r", "g", "b", "clipped_fraction", "colour_mode", "gain",
+               "coverage", "mean_signal", "flux", "r", "g", "b", "r_bal", "g_bal", "b_bal", "clipped_fraction", "colour_mode", "gain",
                "saturation", "smooth", "core_tint", "radiant_deg", "score", "flag", "note", "source"]
 
 
@@ -411,8 +412,12 @@ def _recipe(opts: ExportOptions, summary: dict, files: dict[str, str], stretch: 
         "   One arcsinh stretch was used for every stretched file in this export:",
         f"       black point per channel : {', '.join(f'{b:.6g}' for b in stretch['black'])}",
         f"       stretch factor          : {stretch['stretch']:.6g}   ({stretch.get('source', 'auto')})",
+        (f"       white balance gains     : {', '.join(f'{g:.5f}' for g in stretch['gains'])}   "
+         f"(neutral background / white stars, from {stretch.get('neutral_source', 'the base')})"
+         if stretch.get("gains") else "       white balance gains     : none (neutral balance off)"),
         "   Formula applied to the linear (base + meteors), pixel by pixel:",
-        "       x = max(v - black, 0) / (1 - mean(black));  L = mean over channels of x",
+        "       x = max(v - black, 0) * gain / (1 - mean(black));  L = mean over channels of x",
+        "       (gain = 1 when no white balance gains are listed above; the meteors-only picture has black 0)",
         "       out = x * asinh(stretch * L) / (asinh(stretch) * L);  then divide the pixel by max(its largest channel, 1)",
         "   This matches PixInsight ArcsinhStretch (Stretch Factor = the value above, black point = the values above",
         "   as a clipped black) closely, not bit for bit.",
@@ -444,10 +449,12 @@ def _frame_time(frame: dict, kws: list[FITSKeyword]) -> str:
 
 def run_export(frames: list[dict], reference: np.ndarray | tuple | None, out_dir: str | Path,
                options: Any, session=None, progress: Callable[[float, str], None] | None = None,
-               cancel=None) -> dict:
+               cancel=None, fits: dict | None = None) -> dict:
     """Write the selected outputs. frames = [{path, name, streaks, time}]; only accepted streaks
     are exported.  `reference` is the (C,H,W) array used for differencing (median or master);
-    a tuple (array, info) is accepted too.  Returns the summary dict."""
+    a tuple (array, info) is accepted too.  `fits` ({frame name: scan 'match' dict}) is for a
+    master reference: each frame is differenced against a_c * master_c + b_c with the
+    per-channel scale/offset the scan fitted.  Returns the summary dict."""
     t0 = time.time()
     opts = ExportOptions.from_dict(options)
     if isinstance(reference, tuple):
@@ -508,7 +515,8 @@ def run_export(frames: list[dict], reference: np.ndarray | tuple | None, out_dir
     need_stretch = (opts.stretched and (opts.meteors_composite or opts.base_composite)) or opts.sheet or opts.recipe
     stretch: dict = {}
     if need_stretch:
-        auto = auto_stretch_params(base_arr)
+        neu = neutralize_params(base_arr) if opts.neutral else None
+        auto = auto_stretch_params(base_arr, neutral=neu)
         black = opts.black
         if black is None:
             black = auto["black"]
@@ -518,9 +526,12 @@ def run_export(frames: list[dict], reference: np.ndarray | tuple | None, out_dir
         if len(black) == 1 and C > 1:
             black = black * C
         s = float(opts.stretch) if opts.stretch else auto["stretch"]
-        stretch = {"black": black, "stretch": s,
+        stretch = {"black": black, "stretch": s, "neutral": bool(neu),
+                   "gains": neu["gains"] if neu else None,
+                   "neutral_source": f"{neu['stars']} stars" if neu and neu["source"] == "stars" else "the sky only",
+                   "sky": neu["sky"] if neu else None,
                    "source": "user" if (opts.black is not None or opts.stretch) else
-                             "auto from " + ("the base image" if base_path is not None else "the median reference")}
+                             "auto from " + ("the base image" if base_path is not None else "the reference")}
     colour_on = opts.colour_mode != "none" or any(s.get("colour_mode") not in (None, "", "none")
                                                   for f in frames for s in _accepted(f))
     colour_ref = base_arr
@@ -566,7 +577,14 @@ def run_export(frames: list[dict], reference: np.ndarray | tuple | None, out_dir
             kws = list(im.keywords)
             template_kws = template_kws or kws
             lines = [_line(s) for s in streaks]
-            layer = meteor_layer(data, reference, lines, opts.pad, opts.extend, opts.feather)
+            ref_f = reference
+            m = (fits or {}).get(name) or (fits or {}).get(str(fr["path"]))
+            if m and m.get("scale") and len(m["scale"]) == C:
+                a = np.asarray(m["scale"], np.float32)[:, None, None]
+                b = np.asarray(m.get("offset") or [0.0] * C, np.float32)[:, None, None]
+                ref_f = np.where(reference != 0, a * reference + b, 0).astype(np.float32)
+            layer = meteor_layer(data, ref_f, lines, opts.pad, opts.extend, opts.feather)
+            ref_f = None
             gains = None
             cmeta: dict[str, Any] = {"mode": opts.colour_mode}
             need_cal = colour_on and any((s.get("colour_mode") or opts.colour_mode) != "none" for s in streaks)
@@ -604,10 +622,16 @@ def run_export(frames: list[dict], reference: np.ndarray | tuple | None, out_dir
                        "flux": round(meas["flux"], 6), "clipped_fraction": round(meas["clipped_fraction"], 4)}
                 for ch, v in zip("rgb", rgb if len(rgb) == 3 else [None] * 3):
                     row[ch] = None if v is None else round(v, 4)
+                bal = stretch.get("gains") if stretch else None
+                if bal and meas["rgb"] and len(bal) == 3:
+                    bv = np.asarray(meas["rgb"]) * np.asarray(bal)
+                    bv = bv / bv.sum() if bv.sum() > 0 else bv
+                    for ch, v in zip("rgb", bv):
+                        row[ch + "_bal"] = round(float(v), 4)
                 row["colour_mode"] = s.get("colour_mode") or opts.colour_mode
                 rows.append(row)
                 if opts.sheet:
-                    thumbs.append({"img": _thumb(base_arr, layer, s, stretch["black"], stretch["stretch"], 360),
+                    thumbs.append({"img": _thumb(base_arr, layer, s, stretch["black"], stretch["stretch"], 360, stretch.get("gains")),
                                    "name": name, "time": tstr, "id": s.get("id", "?")})
             all_streaks += [{**s, "frame": name} for s in streaks]
             n_ok += 1
@@ -642,7 +666,7 @@ def run_export(frames: list[dict], reference: np.ndarray | tuple | None, out_dir
                 if _is_cancelled(cancel):
                     raise ExportCancelled
                 # meteors have no sky: black 0, same stretch strength as everything else
-                st = arcsinh_stretch(combo, 0.0, stretch["stretch"])
+                st = arcsinh_stretch(combo, 0.0, stretch["stretch"], gains=stretch.get("gains"))
                 p = out_dir / "stretched" / ("meteors_combined" + STRETCH_EXT[opts.stretched_format])
                 _write_stretched(p, st, opts.stretched_format, opts.jpeg_quality, lc)
                 note("meteors_combined_stretched", p)
@@ -660,7 +684,7 @@ def run_export(frames: list[dict], reference: np.ndarray | tuple | None, out_dir
                 note("base_plus_meteors", p)
             if opts.stretched:
                 prog(0.94, "Stretching base + meteors")
-                st = arcsinh_stretch(total, stretch["black"], stretch["stretch"])
+                st = arcsinh_stretch(total, stretch["black"], stretch["stretch"], gains=stretch.get("gains"))
                 p = out_dir / "stretched" / ("base_plus_meteors" + STRETCH_EXT[opts.stretched_format])
                 _write_stretched(p, st, opts.stretched_format, opts.jpeg_quality, lc)
                 note("base_plus_meteors_stretched", p)
@@ -707,6 +731,9 @@ def run_export(frames: list[dict], reference: np.ndarray | tuple | None, out_dir
                "seconds": round(time.time() - t0, 1), "skipped": skipped, "cancelled": cancelled,
                "frames": n_ok, "meteors": len(all_streaks), "stretch": stretch or None,
                "colour": {"mode": opts.colour_mode, "gains": gains_log},
+               "neutral": ({"gains": stretch["gains"], "black": stretch["black"], "sky": stretch.get("sky"),
+                            "source": stretch.get("neutral_source")} if stretch.get("gains") else None),
+               "fitted_reference": bool(fits),
                "formats": {"linear": opts.linear_format, "stretched": opts.stretched_format},
                "outputs": [k for k, on in (("layers", opts.layers), ("meteors_composite", opts.meteors_composite),
                                            ("base_composite", opts.base_composite), ("mask", opts.mask),
@@ -716,7 +743,8 @@ def run_export(frames: list[dict], reference: np.ndarray | tuple | None, out_dir
         try:
             session.log_export({"kind": "export", "out_dir": str(out_dir), "outputs": summary["outputs"],
                                 "formats": summary["formats"], "colour_mode": opts.colour_mode,
-                                "stretch": summary["stretch"], "combine": opts.combine, "base": base_label,
+                                "stretch": summary["stretch"], "neutral": summary["neutral"],
+                                "fitted_reference": bool(fits), "combine": opts.combine, "base": base_label,
                                 "files": [f["path"] for f in files], "bytes": total_bytes,
                                 "frames": n_ok, "meteors": len(all_streaks), "cancelled": cancelled,
                                 "pad": opts.pad, "extend": opts.extend, "feather": opts.feather})

@@ -134,9 +134,12 @@ def _smooth_bg(lum: np.ndarray) -> np.ndarray:
     return bg[: lum.shape[0], : lum.shape[1]]
 
 
+_FLIP: bool | None = None      # vertical flip of FITS/TIFF frames (set by run_scan / the workers)
+
+
 def read_frame(path: Path):
-    """(data (C,H,W) float32, keywords dict, sample header)."""
-    f = open_image(path)
+    """(data (C,H,W) float32, keywords dict)."""
+    f = open_image(path, True) if _FLIP else open_image(path)
     im = f.images[0]
     kw = {k.name: k.value for k in im.keywords}
     return im.normalized(), kw
@@ -471,6 +474,8 @@ def _init_worker(cfg: dict):
     import warnings
     warnings.filterwarnings("ignore")
     os.environ.setdefault("OMP_NUM_THREADS", "1")
+    global _FLIP
+    _FLIP = bool(cfg.get("flip"))
     _W["cfg"] = cfg
     _W["dp"] = DetectParams(**cfg["dp"])
     _W["opts"] = ScanOpts(**{k: (tuple(v) if isinstance(v, list) else v) for k, v in cfg["opts"].items()})
@@ -737,22 +742,22 @@ def _prepare_reference(files: list[Path], master, opts: ScanOpts, progress):
     if master is not None:
         ident = "master:" + _ident(Path(master))
         desc = f"master {Path(master).name}"
-        src = lambda: open_image(Path(master)).images[0].normalized()  # noqa: E731
+        src = lambda: (open_image(Path(master), True) if _FLIP else open_image(Path(master))).images[0].normalized()  # noqa: E731
         mode = "master"
     elif len(files) <= opts.median_max_frames:
         if len(files) < 3:
             raise ValueError("Need a master or at least 3 frames to build a median reference")
         ident = "median-all:" + hashlib.sha1("\n".join(sorted(_ident(f) for f in files)).encode()).hexdigest()[:16]
         desc = f"median of all {len(files)} frames"
-        _ref.build_reference(files, lambda f, m: progress(0.15 * f, m))
-        path = _ref.CACHE_DIR / f"refc_{_ref._key(files)}.npy"
+        _ref.build_reference(files, lambda f, m: progress(0.15 * f, m), flip=_FLIP)
+        path = _ref.CACHE_DIR / f"refc_{_ref._key(files, _FLIP)}.npy"
         return {"mode": "median", "master": str(path)}, desc, ident
     else:
         idx = np.unique(np.linspace(0, len(files) - 1, opts.sample_frames).round().astype(int))
         sample = [files[i] for i in idx]
         ident = "median-sample:" + hashlib.sha1("\n".join(sorted(_ident(f) for f in sample)).encode()).hexdigest()[:16]
         desc = f"median of {len(sample)} frames sampled evenly across {len(files)}"
-        src = lambda: _ref.build_reference(sample, lambda f, m: progress(0.1 * f, m))  # noqa: E731
+        src = lambda: _ref.build_reference(sample, lambda f, m: progress(0.1 * f, m), flip=_FLIP)  # noqa: E731
         mode = "master"
     # noise of a typical frame (sets the star-mask depth)
     probe = [files[i] for i in np.unique(np.linspace(0, len(files) - 1, 3).round().astype(int))]
@@ -792,11 +797,15 @@ def summarize(session: Session, files: list[Path]) -> dict:
 
 
 def run_scan(folder, files, session: Session, master=None, params: dict | None = None, workers: int | None = None,
-             progress=None, cancel: threading.Event | None = None, force: bool = False, radiant=None) -> dict:
+             progress=None, cancel: threading.Event | None = None, force: bool = False, radiant=None,
+             flip: bool = False) -> dict:
     """Scan `files` (Paths) into `session`. See the module docstring.
 
     params: flat dict of overrides for DetectParams and ScanOpts fields (see master_params()).
-    radiant: optional (x, y) pixel position to rank trails against."""
+    radiant: optional (x, y) pixel position to rank trails against.
+    flip: read FITS/TIFF frames flipped vertically (XISF is never flipped)."""
+    global _FLIP
+    _FLIP = bool(flip)
     t_start = time.time()
     progress = progress or (lambda f, m: None)
     cancel = cancel or threading.Event()
@@ -814,14 +823,18 @@ def run_scan(folder, files, session: Session, master=None, params: dict | None =
     mode = cfg_ref["mode"]
     use_dp = dp if mode == "master" else dp_median
     scan_fields = {k: v for k, v in asdict(opts).items() if not k.startswith(("recur_", "cont_"))}
-    key = params_key({"detect": asdict(use_dp), "opts": scan_fields, "mode": mode, "reference": ident,
-                      "engine": ENGINE_VERSION})
+    kd = {"detect": asdict(use_dp), "opts": scan_fields, "mode": mode, "reference": ident,
+          "engine": ENGINE_VERSION}
+    if flip:
+        kd["flip"] = True
+    key = params_key(kd)
     todo = [f for f in files if force or session.needs_scan(f, key) is not None]
     summary["skipped"] = len(files) - len(todo)
     nw = max(1, min(workers or default_workers(), len(todo))) if todo else 0
-    cfg = {**cfg_ref, "dp": asdict(use_dp), "opts": asdict(opts), "key": key}
+    cfg = {**cfg_ref, "dp": asdict(use_dp), "opts": asdict(opts), "key": key, "flip": bool(flip)}
     session.set_setup(reference=desc, reference_ident=ident, mode=mode, engine=ENGINE_VERSION, key=key,
-                      master=str(master) if master else None, files=len(files))
+                      master=str(master) if master else None, files=len(files), flip=bool(flip),
+                      reference_file=cfg_ref["master"])
     rss = 0.0
     sec = []
     if todo:

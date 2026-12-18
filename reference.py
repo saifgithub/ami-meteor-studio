@@ -13,22 +13,27 @@ from typing import Callable
 
 import numpy as np
 
-from xisf import open_xisf
+try:
+    from formats import open_image
+except ImportError:  # pragma: no cover
+    from xisf import open_xisf as open_image
 
 CACHE_DIR = Path(os.environ.get("XISF_METEOR_CACHE", Path.home() / ".cache" / "xisf_meteor"))
 
 
-def _key(paths: list[Path]) -> str:
+def _key(paths: list[Path], flip: bool | None = None) -> str:
     h = hashlib.sha1()
+    if flip:
+        h.update(b"flip\n")                      # FITS/TIFF rows flipped: different pixels
     for p in sorted(paths):
         st = p.stat()
         h.update(f"{p.resolve()}|{st.st_size}|{int(st.st_mtime)}\n".encode())
     return h.hexdigest()[:16]
 
 
-def _source(path: Path):
+def _source(path: Path, flip: bool | None = None):
     """(C, H, W, getter(y0, y1) -> (C, rows, W)) for the first image of a file."""
-    im = open_xisf(path).images[0]
+    im = open_image(path, flip).images[0]
     mm = im.memmap()
     if mm is None:  # compressed or unusual layout: load it whole
         d = im.normalized()
@@ -37,17 +42,17 @@ def _source(path: Path):
 
 
 def build_reference(paths: list[Path], progress: Callable[[float, str], None] | None = None,
-                    use_cache: bool = True, step: int = 128) -> np.ndarray:
+                    use_cache: bool = True, step: int = 128, flip: bool | None = None) -> np.ndarray:
     """Per-pixel, per-channel median of all frames: (C, H, W) float32. Cached on disk."""
     paths = [Path(p) for p in paths]
     if len(paths) < 3:
         raise ValueError("Need at least 3 frames to build a reference")
-    cache = CACHE_DIR / f"refc_{_key(paths)}.npy"
+    cache = CACHE_DIR / f"refc_{_key(paths, flip)}.npy"
     if use_cache and cache.exists():
         if progress:
             progress(1.0, "Loaded cached reference")
         return np.load(cache)
-    srcs = [_source(p) for p in paths]
+    srcs = [_source(p, flip) for p in paths]
     C, H, W = srcs[0][:3]
     bad = [p.name for p, s in zip(paths, srcs) if tuple(s[:3]) != (C, H, W)]
     if bad:
