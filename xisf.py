@@ -170,7 +170,7 @@ class XISFImage:
 
 
 BLANK_HEADER = ('<?xml version="1.0" encoding="UTF-8"?><xisf version="1.0" xmlns="http://www.pixinsight.com/xisf">'
-                '<Metadata><Property id="XISF:CreatorApplication" type="String">XISF Meteor Studio</Property>'
+                '<Metadata><Property id="XISF:CreatorApplication" type="String">AMI Meteor Studio</Property>'
                 '</Metadata></xisf>')
 
 

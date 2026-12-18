@@ -1,4 +1,4 @@
-"""Image file formats for XISF Meteor Studio: FITS and TIFF import, FITS / TIFF / PNG / JPEG export.
+"""Image file formats for AMI Meteor Studio: FITS and TIFF import, FITS / TIFF / PNG / JPEG export.
 
 Everything here is pure numpy + zlib + Pillow (no astropy, no tifffile).
 
@@ -816,7 +816,7 @@ def write_tiff(path: str | Path, data: np.ndarray, bits: int = 32, description: 
             return o
 
         desc = (description or "").encode("ascii", "replace") + b"\0"
-        soft = b"XISF Meteor Studio\0"
+        soft = b"AMI Meteor Studio\0"
         ent: list[tuple[int, int, int, int | bytes]] = []  # tag, type, count, value-or-bytes
 
         def ifd_val(typ: int, vals: list[int]) -> int | bytes:

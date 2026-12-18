@@ -2,7 +2,7 @@
 <html lang="en">
 <head>
 <meta charset="utf-8">
-<title>XISF Meteor Studio</title>
+<title>AMI Meteor Studio</title>
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <style>
 :root{
@@ -20,6 +20,7 @@ button.primary:disabled{opacity:.5;cursor:default}
 button.on{border-color:var(--sel);color:var(--sel)}
 input[type=text],input[type=number],select{background:#0f1216;border:1px solid var(--line);border-radius:5px;padding:4px 6px}
 input[type=number]{width:72px}
+input.bad{border-color:var(--bad)!important;box-shadow:0 0 0 1px var(--bad)}
 #app{display:grid;grid-template-rows:44px 1fr 24px;grid-template-columns:230px 1fr 360px;height:100vh}
 header{grid-column:1/4;display:flex;align-items:center;gap:10px;padding:0 12px;border-bottom:1px solid var(--line);background:var(--panel)}
 header .brand{font-weight:700;letter-spacing:.3px}
@@ -125,26 +126,34 @@ dialog::backdrop{background:#000a}
 .msg{font-size:12px;margin-top:6px;min-height:16px;white-space:pre-line}
 .msg.err{color:var(--bad)} .msg.ok{color:var(--ok)}
 details summary{cursor:pointer;color:var(--dim);margin:4px 0}
+#help{width:720px}
+#help .body{max-height:70vh;overflow:auto;padding:12px 18px;font-size:13px;line-height:1.5}
+#help h2{margin:0;font-size:15px}
+#help h4{margin:14px 0 4px;font-size:11px;text-transform:uppercase;letter-spacing:.8px;color:var(--accent)}
+#help ol,#help ul{margin:4px 0;padding-left:20px}
+#help li{margin:3px 0}
+#help code{font-family:var(--mono);font-size:12px;color:var(--sel)}
 kbd{font-family:var(--mono);font-size:10px;border:1px solid var(--line);border-radius:3px;padding:0 4px;color:var(--dim)}
 </style>
 </head>
 <body>
 <div id="app">
   <header>
-    <div class="brand">XISF <span>Meteor</span> Studio</div>
-    <button id="btnOpen">Open…</button>
-    <div id="path">No file open</div>
+    <div class="brand">AMI <span>Meteor</span> Studio</div>
+    <button id="btnOpen" title="Open a single image (XISF, FITS or TIFF) to look at it or hunt for streaks in it">Open…</button>
+    <div id="path" title="The file currently shown in the viewer">No file open</div>
+    <button id="btnHelp" title="Getting started guide and what the exported files are (shortcut: ?)">Help</button>
   </header>
 
   <aside id="left">
-    <div class="sec"><h3>Images in file</h3><div id="images" class="hint">Open an .xisf file</div></div>
+    <div class="sec"><h3>Images in file</h3><div id="images" class="hint" title="The images stored in the open file: click one to view it">Open an .xisf file</div></div>
     <div class="sec"><h3>Display</h3>
-      <div class="row"><label>Stretch</label><select id="stretch"><option value="auto">Auto (STF)</option><option value="linear">Linear</option><option value="export" title="Previews the shared export stretch on the frame shown. The stretched export itself is base + meteors; this is the displayed frame with the same black, sky brightness and white balance.">Export stretch</option></select></div>
-      <div class="row"><label>Channel</label><select id="channel"><option value="rgb">RGB</option><option value="lum">Luminance</option><option value="r">R</option><option value="g">G</option><option value="b">B</option></select></div>
-      <div class="row"><label>Overlays</label><input type="checkbox" id="ovl" checked></div>
-      <div class="row"><label>Candidates</label><input type="checkbox" id="ovlCand" checked></div>
-      <div class="row"><label>Radiant lines</label><input type="checkbox" id="ovlRad"></div>
-      <div class="row"><button id="btnFit" style="flex:1">Fit <kbd>F</kbd></button><button id="btn100" style="flex:1">1:1 <kbd>1</kbd></button></div>
+      <div class="row" title="Screen display only: your files are not changed"><label>Stretch</label><select id="stretch" title="How the picture is brightened on screen only. Auto (STF) suits most linear data; this never changes your files."><option value="auto" title="Automatic screen stretch, like PixInsight's auto-stretch">Auto (STF)</option><option value="linear" title="Raw values with no stretch: usually very dark">Linear</option><option value="export" title="Previews the shared export stretch on the frame shown. The stretched export itself is base + meteors; this is the displayed frame with the same black, sky brightness and white balance.">Export stretch</option></select></div>
+      <div class="row"><label>Channel</label><select id="channel" title="Which colour channel to show. Luminance is the brightness of all three combined."><option value="rgb">RGB</option><option value="lum">Luminance</option><option value="r">R</option><option value="g">G</option><option value="b">B</option></select></div>
+      <div class="row"><label>Overlays</label><input type="checkbox" id="ovl" checked title="Show or hide the streak lines drawn over the image"></div>
+      <div class="row"><label>Candidates</label><input type="checkbox" id="ovlCand" checked title="Also show the weaker, not-yet-accepted candidate streaks (yellow)"></div>
+      <div class="row"><label>Radiant lines</label><input type="checkbox" id="ovlRad" title="Extend each accepted streak backwards as a faint line. Real meteors of one shower all point back to the same radiant."></div>
+      <div class="row"><button id="btnFit" style="flex:1" title="Fit the whole image in the window (F)">Fit <kbd>F</kbd></button><button id="btn100" style="flex:1" title="Show at actual pixel size (1)">1:1 <kbd>1</kbd></button></div>
     </div>
     <div class="sec"><h3>Keys</h3>
       <div class="keys">
@@ -159,6 +168,8 @@ kbd{font-family:var(--mono);font-size:10px;border:1px solid var(--line);border-r
         <span class="k"><kbd>E</kbd></span><span class="a">fit ends to the trail</span>
         <span class="k"><kbd>⌘Z</kbd></span><span class="a">undo</span>
         <span class="k"><kbd>⇧⌘Z</kbd></span><span class="a">redo</span>
+        <h4>Help</h4>
+        <span class="k"><kbd>?</kbd></span><span class="a">open the Help guide</span>
         <h4>View</h4>
         <span class="k"><kbd>F</kbd></span><span class="a">fit to window</span>
         <span class="k"><kbd>1</kbd></span><span class="a">1:1 pixels</span>
@@ -177,120 +188,120 @@ kbd{font-family:var(--mono);font-size:10px;border:1px solid var(--line);border-r
   </main>
 
   <aside id="right">
-    <div class="tabs"><button data-tab="t-met" class="on">Meteors</button><button data-tab="t-batch">Batch</button><button data-tab="t-exp">Export</button><button data-tab="t-hdr">Header</button><button data-tab="t-save">Save</button></div>
+    <div class="tabs"><button data-tab="t-batch" class="on" title="Scan a whole folder of subs for meteors, or reload a saved scan">Batch</button><button data-tab="t-met" title="Review the streaks of the open frame: accept, reject, adjust ends, colour">Meteors</button><button data-tab="t-exp" title="Write the meteor layers, composites and pictures to a folder">Export</button><button data-tab="t-hdr" title="View and edit the FITS keywords and properties of the open image">Header</button><button data-tab="t-save" title="Save a copy with the streaks recorded, or write masks and lists">Save</button></div>
 
-    <div class="tab on" id="t-met">
+    <div class="tab" id="t-met">
       <div class="sec">
-        <div class="row"><label>Detect on</label><select id="detSrc" style="width:170px"></select></div>
-        <div class="row" title="Subtract the median of the frame set (built in the Batch tab) so stars cancel and only moving things remain"><label>Subtract set reference</label><input type="checkbox" id="useRef" disabled></div>
-        <details><summary>Detection settings</summary>
-          <div class="row"><label>Candidate threshold (trail SNR)</label><input type="number" id="p_min_line_snr" value="12" step="1"></div>
-          <div class="row"><label>Auto-accept above</label><input type="number" id="p_accept_snr" value="25" step="1"></div>
-          <div class="row"><label>Min length (px)</label><input type="number" id="p_min_length" value="60" step="10"></div>
-          <div class="row"><label>Filter threshold (σ)</label><input type="number" id="p_threshold" value="5" step="0.5"></div>
-          <div class="row"><label>Binning</label><input type="number" id="p_bin" value="4" min="1" max="8"></div>
-          <div class="row"><label>Line kernel (binned px)</label><input type="number" id="p_kernel_len" value="25" step="2"></div>
-          <div class="row"><label>Min coverage</label><input type="number" id="p_min_coverage" value="0.6" step="0.05"></div>
+        <div class="row"><label>Detect on</label><select id="detSrc" style="width:170px" title="Which image in the file to search. In a stacked master the rejection_high map shows meteors best."></select></div>
+        <div class="row" title="Subtract the median of the frame set (built in the Batch tab) so stars cancel and only moving things remain"><label>Subtract set reference</label><input type="checkbox" id="useRef" disabled title="Available once the Batch tab has built a reference for this frame size"></div>
+        <details><summary title="Advanced search settings; the defaults work for most data">Detection settings</summary>
+          <div class="row" title="How strong a trail must be to be listed as a candidate. Lower finds fainter trails and more false ones. Typical 8-15 (about 8 with a reference)."><label>Candidate threshold (trail SNR)</label><input type="number" id="p_min_line_snr" value="12" step="1"></div>
+          <div class="row" title="Candidates stronger than this are accepted automatically. Typical 13-30."><label>Auto-accept above</label><input type="number" id="p_accept_snr" value="25" step="1"></div>
+          <div class="row" title="Ignore trails shorter than this many pixels. Typical 40-100."><label>Min length (px)</label><input type="number" id="p_min_length" value="60" step="10"></div>
+          <div class="row" title="How far above the noise a pixel must be to count as part of a trail. Typical 4-6."><label>Filter threshold (σ)</label><input type="number" id="p_threshold" value="5" step="0.5"></div>
+          <div class="row" title="Shrink the image by this factor before searching: faster, but short faint trails are lost. 4 is quick, 2 is more thorough, 1 is slowest."><label>Binning</label><input type="number" id="p_bin" value="4" min="1" max="8"></div>
+          <div class="row" title="Length of the line filter used to find straight trails, in binned pixels. Typical 15-35."><label>Line kernel (binned px)</label><input type="number" id="p_kernel_len" value="25" step="2"></div>
+          <div class="row" title="Fraction of the line that must actually be bright (0 to 1). Higher rejects dotted lines of noise. Typical 0.5-0.8."><label>Min coverage</label><input type="number" id="p_min_coverage" value="0.6" step="0.05"></div>
           <div class="hint">Binning 2 finds shorter trails (slower). Lower thresholds find fainter trails and more noise.</div>
         </details>
-        <div class="row" style="margin-top:8px"><button class="primary" id="btnDetect" style="flex:1" disabled>Find meteor streaks</button></div>
+        <div class="row" style="margin-top:8px"><button class="primary" id="btnDetect" style="flex:1" disabled title="Search the open image for meteor streaks (single frame only: use the Batch tab for a whole folder)">Find meteor streaks</button></div>
         <div class="msg" id="detMsg"></div>
       </div>
       <div class="sec">
-        <div class="stats"><div><b id="nAcc">0</b> accepted</div><div><b id="nCand" style="color:var(--cand)">0</b> candidates</div></div>
+        <div class="stats" title="Accepted streaks go into the export; yellow candidates are waiting for your decision"><div><b id="nAcc">0</b> accepted</div><div><b id="nCand" style="color:var(--cand)">0</b> candidates</div></div>
         <div class="hint" id="radTxt" style="margin-top:6px"></div>
         <div class="row" style="margin-top:6px">
-          <button id="btnAccAll">Accept all</button><button id="btnRejCand">Reject candidates</button><button id="btnDraw">Draw <kbd>D</kbd></button>
+          <button id="btnAccAll" title="Accept every streak in this frame, including weak candidates">Accept all</button><button id="btnRejCand" title="Delete all candidates that are not accepted yet, keeping accepted streaks">Reject candidates</button><button id="btnDraw" title="Draw a missed streak: drag on the image from one end to the other (D)">Draw <kbd>D</kbd></button>
         </div>
         <div class="row" style="margin-top:6px"><button id="btnUndo" disabled title="Undo the last change to this frame's streaks (Cmd/Ctrl+Z)">Undo</button><button id="btnRedo" disabled title="Redo (Cmd/Ctrl+Shift+Z or Ctrl+Y)">Redo</button></div>
       </div>
-      <details id="colDet"><summary>Colour</summary><div id="colBody"></div></details>
+      <details id="colDet"><summary title="Adjust the colour of the selected meteor in the export, with a before/after preview">Colour</summary><div id="colBody"></div></details>
       <div id="epPanel" style="display:none">
-        <div class="row"><span class="hint" id="epInfo">Drag an end handle to lengthen or shorten the streak.</span><span style="display:flex;gap:4px"><button id="btnFitEnds" title="Move both ends to where the trail fades into the noise (E)">Fit ends</button><button id="btnResetDet" disabled title="Restore the detected line">Reset to detected</button></span></div>
-        <canvas id="profCv" title="Brightness along the line (core minus sides). Blue band: ±2 sigma. Dashed: current ends."></canvas>
+        <div class="row"><span class="hint" id="epInfo" title="Drag the round handles at the ends of the selected streak on the image">Drag an end handle to lengthen or shorten the streak.</span><span style="display:flex;gap:4px"><button id="btnFitEnds" title="Move both ends to where the trail fades into the noise (E)">Fit ends</button><button id="btnResetDet" disabled title="Put the ends back where automatic detection placed them">Reset to detected</button></span></div>
+        <canvas id="profCv" title="Brightness along the selected streak. Put the ends (dashed lines) where the curve drops into the shaded noise band (±2 sigma); outside that it is only noise."></canvas>
       </div>
-      <div class="sortrow"><label>Sort</label><select class="sortSel"><option value="time">time</option><option value="score">score</option></select></div>
-      <div id="list"></div>
-      <details class="sec" id="remDet"><summary>Remove streaks from this image</summary>
+      <div class="sortrow"><label>Sort</label><select class="sortSel" title="Order the list by time of capture or by score (brightness, length and fit to the radiant)"><option value="time">time</option><option value="score">score</option></select></div>
+      <div id="list" title="Streaks in this frame: click one to select it, tick to accept or reject"></div>
+      <details class="sec" id="remDet"><summary title="Paint accepted streaks out of the image, for a single sub or a stack that kept a trail">Remove streaks from this image</summary>
         <div class="hint">Replaces pixels under accepted streaks with local background and matching noise, for single subs or a stack that kept a trail. Anything underneath, stars included, is replaced too.</div>
-        <div class="row"><label>Image</label><select id="remImg"></select></div>
-        <div class="row"><button id="btnRemove" style="flex:1">Remove accepted streaks</button><button id="btnRevert">Revert</button></div>
+        <div class="row"><label>Image</label><select id="remImg" title="Which image in the file to clean"></select></div>
+        <div class="row"><button id="btnRemove" style="flex:1" title="Replace pixels under the accepted streaks with matching background (kept in memory until you save)">Remove accepted streaks</button><button id="btnRevert" title="Undo the removal and restore the original pixels of this image">Revert</button></div>
         <div class="msg" id="remMsg"></div>
       </details>
     </div>
 
-    <div class="tab" id="t-batch">
+    <div class="tab on" id="t-batch">
       <div class="sec">
         <h3>Scan a folder of registered subs</h3>
-        <div class="hint">Builds the per-pixel median of all frames (stars, nebulosity and gradients), subtracts it from each frame and finds what is left. Much more sensitive than single-frame detection. The reference is cached, so a second scan of the same folder is quicker.</div>
-        <div class="row" style="margin-top:8px"><input type="text" id="batchDir" style="flex:1" placeholder="/path/to/registered"><button id="btnBatchBrowse">Browse</button></div>
-        <div class="row" title="What each frame is compared with"><label>Reference</label>
-          <label style="flex:none"><input type="radio" name="refMode" id="refMedian" value="median" checked> Median of these frames</label>
-          <label style="flex:none"><input type="radio" name="refMode" id="refMaster" value="master"> Master file</label></div>
-        <div class="row" id="masterRow" style="display:none"><input type="text" id="batchMaster" style="flex:1" placeholder="master file (XISF, FITS, TIFF)"><button id="btnMasterBrowse">Browse</button></div>
-        <div class="row" id="flipRow" style="display:none" title="Flip the frames vertically before comparing (FITS and TIFF only)"><label>Flip frames</label><input type="checkbox" id="batchFlip"></div>
-        <div id="orient"><span id="orientTxt"></span> <button id="btnFlipScan" style="display:none">Flip and scan</button></div>
-        <div class="row" title="Leave empty for automatic"><label>Workers</label><input type="number" id="batchWorkers" min="1" max="64" style="width:90px" placeholder="auto"><span class="hint" id="workersHint"></span></div>
-        <div class="row" title="Leave empty to use every image file in the folder; otherwise a pattern such as *.xisf"><label>Files</label><input type="text" id="batchPat" style="width:170px" placeholder="all images, or e.g. *.fits"></div>
-        <div class="row" title="Scan every frame again, even those already scanned with the same settings"><label>Rescan all</label><input type="checkbox" id="batchForce"></div>
-        <div class="row"><button class="primary" id="btnBatch" style="flex:1">Scan folder</button><button id="btnRescore" title="Re-rank and re-flag the saved scan with a radiant, without scanning again">Re-score</button><button id="btnBatchOpen" title="Load the saved session of this folder without scanning">Open folder</button><button id="btnBatchStop" disabled>Cancel</button></div>
+        <div class="hint">Compares every sub with a reference (the median of the subs, or your stacked master), so stars, nebulosity and gradients cancel and only moving things such as meteors are left. Much more sensitive than single-frame detection. Median references are cached, so a second scan of the same folder is quicker.</div>
+        <div class="row" style="margin-top:8px"><input type="text" id="batchDir" style="flex:1" placeholder="/path/to/registered" title="Folder holding your registered (aligned) sub-frames"><button id="btnBatchBrowse" title="Choose the folder of registered subs">Browse</button></div>
+        <div class="row" title="What each frame is compared with: the median of the subs, or your stacked master"><label>Reference</label>
+          <label style="flex:none" title="Per-pixel median of the subs themselves (up to 40 frames; for bigger sets 25 frames sampled evenly across the night). Most sensitive; first scan builds it, later scans reuse the cache."><input type="radio" name="refMode" id="refMedian" value="median" title="Per-pixel median of the subs themselves (up to 40 frames; for bigger sets 25 frames sampled evenly across the night). Most sensitive; first scan builds it, later scans reuse the cache."> Median</label>
+          <label style="flex:none" title="Your stacked master, registered to the subs. Quicker to start on a big set; its own star mask is used."><input type="radio" name="refMode" id="refMaster" value="master" checked title="Your stacked master, registered to the subs. Quicker to start on a big set; its own star mask is used."> Master</label></div>
+        <div class="row" id="masterRow"><input type="text" id="batchMaster" style="flex:1" placeholder="master file (XISF, FITS, TIFF)" title="Your stacked master image, registered to the subs"><button id="btnMasterBrowse" title="Choose your stacked master file">Browse</button></div>
+        <div class="row" id="flipRow" title="Flip the subs upside down before comparing. Needed when FITS or TIFF subs are stored bottom-up compared with the master (FITS and TIFF only)."><label>Flip frames</label><input type="checkbox" id="batchFlip"></div>
+        <div id="orient"><span id="orientTxt"></span> <button id="btnFlipScan" style="display:none" title="Flip the frames vertically and start the scan again">Flip and scan</button></div>
+        <div class="row" title="Leave empty for automatic"><label>Workers</label><input type="number" id="batchWorkers" min="1" max="64" style="width:90px" placeholder="auto" title="Number of frames processed at once. Empty = automatic; lower it if the computer runs out of memory."><span class="hint" id="workersHint"></span></div>
+        <div class="row" title="Leave empty to use every image file in the folder; otherwise a pattern such as *.xisf"><label>Files</label><input type="text" id="batchPat" style="width:170px" title="Optional file pattern, for example *.fits or light_*.xisf" placeholder="all images, or e.g. *.fits"></div>
+        <div class="row" title="Scan every frame again, even those already scanned with the same settings"><label>Rescan all</label><input type="checkbox" id="batchForce" title="Scan every frame again, even those already scanned with the same settings. Your accept/reject decisions are kept."></div>
+        <div class="row"><button class="primary" id="btnBatch" style="flex:1" title="Scan every frame in the folder for meteor streaks, using the chosen reference">Scan folder</button><button id="btnRescore" title="Re-rank and re-flag the saved scan with a radiant, without scanning again">Re-score</button><button id="btnBatchOpen" title="Load the saved session of this folder without scanning">Open folder</button><button id="btnBatchStop" disabled title="Stop the running scan; finished frames are kept">Cancel</button></div>
         <div class="bar"><div id="batchBar"></div></div>
         <div class="msg" id="batchMsg"></div>
         <div class="hint" id="sessInfo" style="margin-top:6px;word-break:break-all"></div>
-        <div class="row" title="Optional radiant position in pixels, for re-scoring. Empty: estimated from the meteors"><label>Radiant x, y</label><input type="number" id="radX" style="width:80px" placeholder="auto"><input type="number" id="radY" style="width:80px" placeholder="auto"></div>
-        <div class="row" style="margin-top:6px"><button id="btnSessClear" disabled>Clear session</button><button id="btnSessRebuild" disabled>Rebuild from exports</button></div>
+        <div class="row" title="Optional radiant position in pixels, for re-scoring. Empty: estimated from the meteors"><label>Radiant x, y</label><input type="number" id="radX" style="width:80px" placeholder="auto" title="Radiant x position in pixels"><input type="number" id="radY" style="width:80px" placeholder="auto" title="Radiant y position in pixels"></div>
+        <div class="row" style="margin-top:6px"><button id="btnSessClear" disabled title="Forget the saved scan and decisions for this folder (the meteor_session folder). Your image files are not touched.">Clear session</button><button id="btnSessRebuild" disabled title="Restore your accept/reject decisions from the sidecar files of earlier exports">Rebuild from exports</button></div>
         <div class="msg" id="sessMsg"></div>
       </div>
-      <div class="sec"><div class="stats"><div><b id="bFrames">0</b> frames</div><div><b id="bWith">0</b> with meteors</div><div><b id="bAcc">0</b> meteors</div></div>
+      <div class="sec"><div class="stats" title="Frames scanned, frames containing accepted meteors, and total accepted meteors"><div><b id="bFrames">0</b> frames</div><div><b id="bWith">0</b> with meteors</div><div><b id="bAcc">0</b> meteors</div></div>
         <div class="hint" style="margin-top:6px">Click a frame to open it with its streaks. Yellow counts are candidates to review.</div></div>
-      <div class="sortrow"><label>Sort</label><select class="sortSel"><option value="time">time</option><option value="score">score</option></select></div>
-      <div id="frames"></div>
+      <div class="sortrow"><label>Sort</label><select class="sortSel" title="Order the list by time of capture or by score (brightness, length and fit to the radiant)"><option value="time">time</option><option value="score">score</option></select></div>
+      <div id="frames" title="One row per frame: accepted count and candidates still to review. Click to open it."></div>
     </div>
 
     <div class="tab" id="t-exp">
       <div class="sec" id="expSec">
         <h3>Export</h3>
         <div class="hint">Frame minus reference, kept inside the accepted trails (zero elsewhere). Linear files are never stretched; add them to a master with PixelMath <code>$T + meteors_combined</code>.</div>
-        <div class="row" style="margin-top:8px"><input type="text" id="expDir" style="flex:1" placeholder="output folder (typed folders are created)"><button id="btnExpDirBrowse">Browse</button></div>
-        <div class="row"><button id="preLC" style="flex:1" title="Per-frame layers + meteors composite">Layers + composite</button><button id="preAll" style="flex:1" title="Everything, with base composite, stretched pictures and extras">Everything</button></div>
+        <div class="row" style="margin-top:8px"><input type="text" id="expDir" style="flex:1" placeholder="output folder (typed folders are created)" title="Where the exported files go. Typed folders are created. Your subs are never changed."><button id="btnExpDirBrowse" title="Choose the output folder">Browse</button></div>
+        <div class="row"><button id="preLC" style="flex:1" title="Quick set: one linear meteor-only layer per frame, plus one combined meteors image">Layers + composite</button><button id="preAll" style="flex:1" title="Tick every output: layers, composites, base + meteors, stretched pictures, mask, recipe, sheet and CSV">Everything</button></div>
         <div class="chks">
-          <label><input type="checkbox" id="oLayers" checked> Layers</label>
-          <label><input type="checkbox" id="oMeteors" checked> Meteors composite</label>
-          <label><input type="checkbox" id="oBase"> Base + meteors</label>
-          <label><input type="checkbox" id="oLinear" checked> Linear</label>
-          <label><input type="checkbox" id="oStretched"> Stretched</label>
+          <label><input type="checkbox" id="oLayers" checked title="One linear image per frame holding only that frame's meteors (black elsewhere)"> Layers</label>
+          <label><input type="checkbox" id="oMeteors" checked title="One linear image with the meteors of all frames combined (meteors_combined). Add it to your master in PixelMath: $T + meteors_combined"> Meteors composite</label>
+          <label><input type="checkbox" id="oBase" title="Your master (or chosen sub) with all the meteors added in, as a ready linear picture"> Base + meteors</label>
+          <label><input type="checkbox" id="oLinear" checked title="Write the linear (unstretched) files. They are never stretched, so they can be added to a master"> Linear</label>
+          <label><input type="checkbox" id="oStretched" title="Also write ready-to-view stretched pictures (JPEG or PNG/TIFF 16-bit) using the Shared stretch below"> Stretched</label>
         </div>
-        <div class="row" title="Master file (or a chosen sub) the meteors are added onto. Empty: the set's median reference"><input type="text" id="expBase" style="flex:1" placeholder="base: master file (empty = median reference)"><button id="btnBaseBrowse">Browse</button><button id="btnBaseSub" title="Use the frame open in the viewer">Selected sub</button></div>
-        <div class="row"><label>Linear format</label><select id="expLin"><option value="xisf">XISF</option><option value="fits">FITS</option><option value="tiff">TIFF (32-bit)</option></select></div>
-        <div class="row"><label>Compress layers</label><input type="checkbox" id="expCompL" checked><label style="flex:none">composites</label><input type="checkbox" id="expCompC"></div>
-        <div class="row"><label>Stretched format</label><select id="expStr"><option value="jpeg">JPEG</option><option value="png16">PNG 16-bit</option><option value="tiff16">TIFF 16-bit</option></select></div>
+        <div class="row" title="The image the meteors are added onto for Base + meteors and the stretched pictures: your stacked master, or one chosen sub. Empty: the set's median reference"><input type="text" id="expBase" style="flex:1" placeholder="base: master file (empty = median reference)"><button id="btnBaseBrowse" title="Choose your stacked master as the base">Browse</button><button id="btnBaseSub" title="Use the sub-frame open in the viewer as the base instead of a master">Selected sub</button></div>
+        <div class="row"><label>Linear format</label><select id="expLin" title="File type for the linear outputs. XISF is best for PixInsight; FITS and 32-bit TIFF open in most programs."><option value="xisf">XISF</option><option value="fits">FITS</option><option value="tiff">TIFF (32-bit)</option></select></div>
+        <div class="row" title="Lossless compression: smaller files, a little slower to write"><label>Compress layers</label><input type="checkbox" id="expCompL" checked title="Compress the per-frame layer files (they are mostly black, so they shrink a lot)"><label style="flex:none">composites</label><input type="checkbox" id="expCompC" title="Also compress the combined and base images (smaller, slower to open)"></div>
+        <div class="row"><label>Stretched format</label><select id="expStr" title="File type for stretched pictures: JPEG is small and easy to share; 16-bit PNG or TIFF keep more tonal detail for further editing"><option value="jpeg">JPEG</option><option value="png16">PNG 16-bit</option><option value="tiff16">TIFF 16-bit</option></select></div>
         <div class="row" title="Stretched pictures only: equalise the sky background and make the stars white before stretching. Linear files are never changed"><label>Neutral background/white balance</label><input type="checkbox" id="expNeutral" checked></div>
-        <div class="row"><label>Colour</label><select id="expColour"><option value="none">None (raw)</option><option value="auto">Auto</option><option value="manual">Auto + manual</option></select></div>
+        <div class="row"><label>Colour</label><select id="expColour" title="Meteor colour in the exports. None keeps the raw data; Auto balances the colour using the sky; Auto + manual also applies the per-meteor settings from the Colour panel in the Meteors tab."><option value="none">None (raw)</option><option value="auto">Auto</option><option value="manual">Auto + manual</option></select></div>
         <div class="hint" style="margin:-2px 0 6px">Per-meteor colour (mode, saturation, brightness) is set in the Meteors tab for the selected meteor.</div>
-        <details open><summary>Shared stretch</summary>
+        <details open><summary title="How the stretched pictures are brightened. The viewer can preview it live (Display > Stretch > Export stretch).">Shared stretch</summary>
           <div class="row" title="Black point on a 16-bit scale, whole numbers 0 to 65535 (0 to 255 would be far too coarse: in linear astro data the sky sits around 1% of full scale, a few hundred on this scale). One number is used for all channels; three separated by commas are R, G, B. Empty = automatic."><label>Black (0-65535)</label><input type="text" id="expBlack" style="width:130px" placeholder="auto"><button id="btnBlackPick" title="Click an empty patch of sky in the image to set the black point from it (Esc cancels)">Pick</button><button id="btnStrAuto" title="Automatic black point, sky brightness 20%">Auto</button></div>
           <div class="msg" id="pickMsg" style="margin:0 0 4px"></div>
-          <div class="row" title="How bright the sky background becomes in the stretched pictures. The stretch factor is solved from this and the black point."><label>Sky brightness</label><input type="range" id="expSkyR" min="5" max="50" step="1" value="20" style="flex:1"><input type="number" id="expSky" min="1" max="90" step="1" value="20" style="width:56px"><span class="hint">%</span></div>
+          <div class="row" title="How bright the sky background becomes in the stretched pictures. The stretch factor is solved from this and the black point."><label>Sky brightness</label><input type="range" id="expSkyR" title="Drag to set how bright the sky background becomes in stretched pictures (typically 15-30%)" min="5" max="50" step="1" value="20" style="flex:1"><input type="number" id="expSky" title="Sky brightness in percent (typically 15-30)" min="1" max="90" step="1" value="20" style="width:56px"><span class="hint">%</span></div>
           <input type="hidden" id="expStrength">
           <div class="hint" id="strInfo" style="margin:-2px 0 6px">stretch factor: -</div>
-          <canvas id="hist" width="300" height="90" style="width:100%;height:90px;background:#0b0d10;border:1px solid var(--line);border-radius:4px"></canvas>
+          <canvas id="hist" title="Histogram of the base image with the black point marked" width="300" height="90" style="width:100%;height:90px;background:#0b0d10;border:1px solid var(--line);border-radius:4px"></canvas>
           <div class="hint" id="histInfo"></div>
         </details>
         <div class="chks">
-          <label><input type="checkbox" id="oMask"> Mask</label>
-          <label><input type="checkbox" id="oRecipe"> PixelMath recipe</label>
-          <label><input type="checkbox" id="oSheet"> Meteor sheet</label>
-          <label><input type="checkbox" id="oCsv"> CSV list</label>
+          <label><input type="checkbox" id="oMask" title="Write a black-and-white mask of the accepted trails, for masking in your editing software"> Mask</label>
+          <label><input type="checkbox" id="oRecipe" title="Write a text file with step-by-step PixelMath instructions to add the meteors onto your master"> PixelMath recipe</label>
+          <label><input type="checkbox" id="oSheet" title="Write a contact sheet picture showing every accepted meteor, for a quick overview"> Meteor sheet</label>
+          <label><input type="checkbox" id="oCsv" title="Write a spreadsheet listing every accepted meteor: frame, position, length, angle, brightness"> CSV list</label>
         </div>
-        <details><summary>Geometry</summary>
-          <div class="row"><label>Combine</label><select id="expComb"><option value="max">max (lighten)</option><option value="sum">sum</option></select></div>
-          <div class="row" title="Extra margin around each trail (px)"><label>Margin (px)</label><input type="number" id="expPad" value="8" step="1"></div>
-          <div class="row" title="Lengthen each trail at both ends to catch faint tails (px)"><label>Extend ends (px)</label><input type="number" id="expExt" value="15" step="5"></div>
-          <div class="row"><label>Feather (px)</label><input type="number" id="expFeather" value="3" step="1"></div>
+        <details><summary title="How the meteor areas are cut out and combined">Geometry</summary>
+          <div class="row"><label>Combine</label><select id="expComb" title="How overlapping meteors from different frames are merged in the combined image. max keeps the brighter pixel (usually what you want); sum adds them."><option value="max">max (lighten)</option><option value="sum">sum</option></select></div>
+          <div class="row" title="Extra margin around each trail (px)"><label>Margin (px)</label><input type="number" id="expPad" title="Extra width kept around each trail, in pixels. Typical 5-15." value="8" step="1"></div>
+          <div class="row" title="Lengthen each trail at both ends to catch faint tails (px)"><label>Extend ends (px)</label><input type="number" id="expExt" title="Lengthen each trail at both ends, in pixels, to catch faint tails. Typical 10-30." value="15" step="5"></div>
+          <div class="row" title="Soften the edge of the cut-out so it blends in without a hard border. Typical 2-5 px."><label>Feather (px)</label><input type="number" id="expFeather" value="3" step="1"></div>
         </details>
-        <div class="row"><label>Replace existing</label><input type="checkbox" id="expOver"></div>
-        <div class="hint" id="expEst"></div>
-        <div class="row"><button class="primary" id="btnExpAll" style="flex:1" disabled>Export all frames</button><button id="btnExpOne" disabled>This frame</button><button id="btnExpStop" disabled>Cancel</button></div>
+        <div class="row"><label>Replace existing</label><input type="checkbox" id="expOver" title="Overwrite files that already exist in the output folder. Off: existing files are skipped."></div>
+        <div class="hint" id="expEst" title="Estimated disk space for the chosen outputs"></div>
+        <div class="row"><button class="primary" id="btnExpAll" style="flex:1" disabled title="Write the chosen outputs for every frame that has accepted meteors">Export all frames</button><button id="btnExpOne" disabled title="Export only the frame open in the viewer: a quick way to test your settings">This frame</button><button id="btnExpStop" disabled title="Stop the export; files already written are kept">Cancel</button></div>
         <div class="bar"><div id="expBar"></div></div>
         <div class="msg" id="expMsg"></div>
         <div id="expRes" class="hint" style="max-height:180px;overflow:auto;word-break:break-all"></div>
@@ -301,7 +312,7 @@ kbd{font-family:var(--mono);font-size:10px;border:1px solid var(--line);border-r
       <div class="sec">
         <h3>FITS keywords — <span id="kwImg"></span></h3>
         <table class="kw" id="kwTable"></table>
-        <div class="row" style="margin-top:8px"><button id="btnKwAdd">+ Keyword</button><button class="primary" id="btnKwApply">Apply edits</button></div>
+        <div class="row" style="margin-top:8px"><button id="btnKwAdd" title="Add a new FITS keyword row">+ Keyword</button><button class="primary" id="btnKwApply" title="Keep these keyword edits in memory; they are written when you save">Apply edits</button></div>
         <div class="msg" id="kwMsg"></div>
         <div class="hint">Edits are kept in memory and written when you save.</div>
       </div>
@@ -311,18 +322,18 @@ kbd{font-family:var(--mono);font-size:10px;border:1px solid var(--line);border-r
     <div class="tab" id="t-save">
       <div class="sec"><h3>Annotate &amp; save XISF</h3>
         <div class="hint">Writes a new XISF with accepted streaks stored as the <code>Meteor:Streaks</code> property (JSON) and a <code>METEORS</code> FITS keyword. Includes keyword edits and any streak removal. The source file is never overwritten.</div>
-        <div class="row"><input type="text" id="savePath" style="flex:1"></div>
+        <div class="row"><input type="text" id="savePath" style="flex:1" title="New file to write. The original is never overwritten."></div>
         <div class="row"><label>Images to include</label></div>
         <div id="saveImgs"></div>
-        <div class="row"><label>Overwrite if exists</label><input type="checkbox" id="saveOver"></div>
-        <button class="primary" id="btnSave" style="width:100%">Save XISF</button>
+        <div class="row"><label>Overwrite if exists</label><input type="checkbox" id="saveOver" title="Replace the file above if it already exists"></div>
+        <button class="primary" id="btnSave" style="width:100%" title="Write a copy of this file with the accepted streaks recorded in it">Save XISF</button>
         <div class="msg" id="saveMsg"></div>
       </div>
       <div class="sec"><h3>Streaks, mask, snapshot</h3>
-        <div class="row"><button id="btnCsv" style="flex:1">Streaks CSV</button><button id="btnJson" style="flex:1">Streaks JSON</button></div>
-        <div class="row"><input type="text" id="maskPath" style="flex:1"></div>
-        <div class="row"><button id="btnMaskPng" style="flex:1">Mask PNG</button><button id="btnMaskXisf" style="flex:1">Mask XISF</button></div>
-        <div class="row"><button id="btnSnap" style="flex:1">Snapshot of view (PNG)</button></div>
+        <div class="row"><button id="btnCsv" style="flex:1" title="Download the streaks of this frame as a spreadsheet (CSV)">Streaks CSV</button><button id="btnJson" style="flex:1" title="Download the streaks of this frame as a JSON file">Streaks JSON</button></div>
+        <div class="row"><input type="text" id="maskPath" style="flex:1" title="Where to write the mask file"></div>
+        <div class="row"><button id="btnMaskPng" style="flex:1" title="Write a black-and-white mask of the accepted streaks as a PNG picture">Mask PNG</button><button id="btnMaskXisf" style="flex:1" title="Write the mask of the accepted streaks as an XISF image for PixInsight">Mask XISF</button></div>
+        <div class="row"><button id="btnSnap" style="flex:1" title="Save what the viewer currently shows (with overlays) as a PNG">Snapshot of view (PNG)</button></div>
         <div class="msg" id="maskMsg"></div>
       </div>
     </div>
@@ -331,9 +342,34 @@ kbd{font-family:var(--mono);font-size:10px;border:1px solid var(--line);border-r
 </div>
 
 <dialog id="fb">
-  <div class="sec" style="display:flex;gap:6px"><input type="text" id="fbPath" style="flex:1"><button id="fbGo">Go</button></div>
+  <div class="sec" style="display:flex;gap:6px"><input type="text" id="fbPath" style="flex:1" title="Type or paste a folder or file path"><button id="fbGo" title="Go to the typed path">Go</button></div>
   <div id="fb-list"></div>
-  <div class="sec" style="display:flex;justify-content:flex-end;gap:6px;border:0"><span class="hint" style="flex:1" id="fbMsg"></span><button class="primary" id="fbChoose" style="display:none">Choose this folder</button><button id="fbClose">Cancel</button></div>
+  <div class="sec" style="display:flex;justify-content:flex-end;gap:6px;border:0"><span class="hint" style="flex:1" id="fbMsg"></span><button class="primary" id="fbChoose" style="display:none" title="Use the folder shown above">Choose this folder</button><button id="fbClose" title="Close without choosing">Cancel</button></div>
+</dialog>
+
+<dialog id="help">
+  <div class="sec" style="display:flex;align-items:center;gap:6px"><h2 style="flex:1">AMI Meteor Studio: getting started</h2><button id="helpClose" title="Close the help (Esc)">Close</button></div>
+  <div class="body">
+    <h4>Getting started</h4>
+    <ol>
+      <li><b>Batch.</b> <i>Browse</i> to the folder of registered subs. Choose the <b>Reference</b>: <b>Master</b> (then <i>Browse</i> to your stacked master) or <b>Median</b> (built from the subs themselves). Press <b>Scan folder</b>, or <b>Open folder</b> to reload a saved scan.</li>
+      <li><b>Review.</b> Click a frame in the list. In <b>Meteors</b>, go through each streak: <kbd>A</kbd> accept, <kbd>R</kbd> reject, drag the round end handles or press <kbd>E</kbd> to fit the ends, <kbd>D</kbd> to draw one that was missed. The profile shows brightness along the line: put the ends where the curve drops into the shaded noise band.</li>
+      <li><b>Colour (optional).</b> Open the <b>Colour</b> panel for the selected meteor. Choose <i>Manual</i> for sliders; the before/after preview shows the effect.</li>
+      <li><b>Export.</b> Choose the output folder, the base (your master or a <i>Selected sub</i>) and the outputs. Set the <b>Shared stretch</b>: <i>Black</i> (use <i>Pick</i> on an empty patch of sky) and the <i>Sky brightness</i> slider; the viewer shows the result live. Then <b>Export all frames</b>.</li>
+    </ol>
+    <h4>What the files are</h4>
+    <ul>
+      <li><b>Layers</b>: one linear, meteor-only image per frame. Add them onto your master in PixelMath.</li>
+      <li><b>Meteors composite</b>: all frames combined into <code>meteors_combined</code>. In PixelMath: <code>$T + meteors_combined</code>.</li>
+      <li><b>Base + meteors</b>: your master with the meteors already added (linear).</li>
+      <li><b>Stretched pictures</b>: ready-to-view JPEG/PNG/TIFF made with the Shared stretch.</li>
+      <li><b>Mask</b>: black and white mask of the accepted trails. <b>Recipe</b>: PixelMath instructions. <b>Sheet</b>: picture of all meteors. <b>CSV</b>: list of meteors.</li>
+    </ul>
+    <h4>Your decisions are saved</h4>
+    <p style="margin:4px 0">Accept/reject choices and end positions are saved automatically in a <code>meteor_session</code> folder inside the subs folder, and come back when you open the folder again. Undo with <kbd>⌘Z</kbd> (<kbd>Ctrl+Z</kbd>). Your images are never modified.</p>
+    <h4>Keys</h4>
+    <p style="margin:4px 0"><kbd>N</kbd>/<kbd>P</kbd> next/previous &middot; <kbd>A</kbd> accept &middot; <kbd>R</kbd> reject &middot; <kbd>⌫</kbd> delete &middot; <kbd>D</kbd> draw &middot; <kbd>E</kbd> fit ends &middot; <kbd>⌘Z</kbd>/<kbd>⇧⌘Z</kbd> undo/redo &middot; <kbd>F</kbd> fit &middot; <kbd>1</kbd> 1:1 &middot; <kbd>Esc</kbd> deselect &middot; <kbd>?</kbd> this help. The full list is in the left panel.</p>
+  </div>
 </dialog>
 
 <script>
@@ -384,6 +420,7 @@ function loadInfo(info){
     msg('#detMsg', `${a} streaks and ${st.streaks.length-a} candidates from the saved session.`, 'ok'); }
   const usedPending = st.pendingUsed; st.pendingUsed = false;
   renderImages(); selectImage(0); renderList(); renderFrames();
+  showTab('t-met');   // a file or frame was opened: go to its streaks
   autoSession(usedPending);
 }
 const DEF = {plain:{min_line_snr:12, accept_snr:25}, ref:{min_line_snr:8, accept_snr:13}};
@@ -619,7 +656,10 @@ async function pollBatch(){
 }
 const refMode = () => $('#refMaster').checked ? 'master' : 'median';
 function syncRefUi(){ $('#masterRow').style.display = $('#refMaster').checked ? '' : 'none'; $('#flipRow').style.display = $('#refMaster').checked ? '' : 'none'; }
-document.querySelectorAll('input[name=refMode]').forEach(e => e.onchange = syncRefUi);
+document.querySelectorAll('input[name=refMode]').forEach(e => e.onchange = () => { syncRefUi(); $('#batchMaster').classList.remove('bad'); });
+$('#batchMaster').addEventListener('input', () => $('#batchMaster').classList.remove('bad'));
+$('#batchMaster').addEventListener('change', () => $('#batchMaster').classList.remove('bad'));
+syncRefUi();
 function batchBody(extra){
   const w = parseInt($('#batchWorkers').value, 10);
   return {folder: $('#batchDir').value, pattern: $('#batchPat').value.trim(), force: $('#batchForce').checked,
@@ -627,6 +667,11 @@ function batchBody(extra){
     flip: $('#batchFlip').checked, ...(extra||{})};
 }
 async function startBatch(extra){
+  if (refMode() === 'master' && !$('#batchMaster').value.trim()){
+    msg('#batchMsg', 'Choose a master file, or select Median', 'err');
+    $('#batchMaster').classList.add('bad'); $('#batchMaster').focus();
+    return;
+  }
   try { $('#orient').classList.remove('on'); await flushSave().then(()=>api('/api/batch/start', batchBody(extra))); clearTimeout(batchTimer); pollBatch(); }
   catch(e){ msg('#batchMsg', e.message, 'err') }
 }
@@ -1234,7 +1279,7 @@ function renderList(){
       <div class="id">#${t.id}</div>
       <div><div class="main"><span class="dot" style="background:${t.accepted?'var(--accent)':'var(--cand)'}"></span>${swatchHtml(t)}${Math.round(t.length)} px @ ${Math.round(((t.angle%180)+180)%180)}°${t.manual?' <span class="tag">manual</span>':''}${t.edited?' <span class="tag ed" title="Endpoints dragged by hand: a rescan will not move this streak">edited</span>':''}${streakTags(t)}${t.colour_mode?` <span class="tag col" title="Per-meteor colour mode: ${esc(t.colour_mode)}">colour: ${esc(t.colour_mode)}</span>`:''}${t.score?` <span class="tag" title="Score: brightness, length and radiant fit">score ${Math.round(t.score)}</span>`:''}</div>
         <div class="m">(${Math.round(t.x1)}, ${Math.round(t.y1)}) → (${Math.round(t.x2)}, ${Math.round(t.y2)})${t.manual?'':` · SNR ${t.line_snr.toFixed(0)}`}</div>${t.note?`<div class="note">${t.note}</div>`:''}</div>
-      <button class="chk ${t.accepted?'yes':''}" data-a="${i}" title="Accept / reject">${t.accepted?'✓':''}</button>
+      <button class="chk ${t.accepted?'yes':''}" data-a="${i}" title="Accept or reject this streak (A / R)">${t.accepted?'✓':''}</button>
     </div>`; }).join('') || '<div class="sec hint">No streaks yet. Run detection, or press D and drag on the image to mark one by hand.</div>';
   document.querySelectorAll('.st').forEach(e => e.onclick = ev => {
     const i = +e.dataset.i;
@@ -1268,14 +1313,14 @@ function updateColourPanel(){
   const v = (k,d) => t[k] === undefined || t[k] === null ? d : t[k];
   const dis = manual ? '' : ' disabled';
   box.innerHTML = `<div class="row"><b>Meteor #${t.id}</b><span style="flex:1"></span><span class="swatch" id="cSw" title="Measured colour of this meteor"></span></div>
-    <div class="row"><label>Mode</label><select id="cMode"><option value="">Same as export (${modeLabel(exp)})</option><option value="none">None</option><option value="auto">Auto</option><option value="manual">Manual</option></select></div>
-    <div class="row"><label>Brightness</label><input type="range" id="cGain" min="0.2" max="4" step="0.05"${dis}><span id="cGainV" class="hint" style="width:34px"></span></div>
-    <div class="row"><label>Saturation</label><input type="range" id="cSat" min="0" max="3" step="0.05"${dis}><span id="cSatV" class="hint" style="width:34px"></span></div>
-    <div class="row"><label>Chroma smoothing</label><input type="range" id="cSm" min="0" max="4" step="0.25"${dis}><span id="cSmV" class="hint" style="width:34px"></span></div>
+    <div class="row"><label>Mode</label><select id="cMode" title="Colour treatment for this meteor. Same as export follows the Colour setting in the Export tab; Manual unlocks the sliders."><option value="">Same as export (${modeLabel(exp)})</option><option value="none">None</option><option value="auto">Auto</option><option value="manual">Manual</option></select></div>
+    <div class="row"><label>Brightness</label><input type="range" id="cGain" title="Make this meteor brighter or dimmer in the export (1.00 = unchanged)" min="0.2" max="4" step="0.05"${dis}><span id="cGainV" class="hint" style="width:34px"></span></div>
+    <div class="row"><label>Saturation</label><input type="range" id="cSat" title="Colour strength of this meteor (1.00 = unchanged, 0 = grey)" min="0" max="3" step="0.05"${dis}><span id="cSatV" class="hint" style="width:34px"></span></div>
+    <div class="row"><label>Chroma smoothing</label><input type="range" id="cSm" title="Smooth out colour noise along the trail (1.00 = default; higher = smoother)" min="0" max="4" step="0.25"${dis}><span id="cSmV" class="hint" style="width:34px"></span></div>
     <div class="row" title="Estimates the colour of saturated trail pixels from the unclipped part of the trail"><label>Colour clipped core (estimate)</label><input type="checkbox" id="cCore"${dis}></div>
     ${manual ? '' : '<div class="hint">Choose Manual to adjust this meteor.</div>'}
     <div class="row"><button id="cReset" ${COL_KEYS.some(k => t[k] !== undefined && t[k] !== null) ? '' : 'disabled'} title="Clear this meteor's colour settings">Reset colour</button><span class="hint" id="cMeas" style="flex:1"></span></div>
-    <div id="colPrev"><figure><img id="cBefore" alt=""><figcaption>Before (brightest part, 1:1)</figcaption></figure><figure><img id="cAfter" alt=""><figcaption>After</figcaption></figure></div>
+    <div id="colPrev"><figure><img id="cBefore" alt="" title="The brightest part of the meteor as it is now"><figcaption>Before (brightest part, 1:1)</figcaption></figure><figure><img id="cAfter" alt="" title="The same part after these colour settings"><figcaption>After</figcaption></figure></div>
     <div class="hint" id="cPrevMsg"></div>`;
   $('#cMode').value = t.colour_mode || ''; $('#cGain').value = v('gain',1); $('#cSat').value = v('saturation',1);
   $('#cSm').value = v('smooth',1); $('#cCore').checked = !!t.core_tint;
@@ -1369,8 +1414,9 @@ $('#btnRejCand').onclick = () => { pushUndo(); st.streaks = st.streaks.filter(t=
 $('#btnDraw').onclick = () => setDraw(!st.drawMode);
 
 window.addEventListener('keydown', e => {
-  if (e.key === 'Escape' && st.pickMode && !$('#fb').open){ setPick(false); return; }
-  if (['INPUT','SELECT','TEXTAREA'].includes(document.activeElement.tagName) || $('#fb').open) return;
+  if (e.key === 'Escape' && st.pickMode && !$('#fb').open && !$('#help').open){ setPick(false); return; }
+  if (['INPUT','SELECT','TEXTAREA'].includes(document.activeElement.tagName) || $('#fb').open || $('#help').open) return;
+  if (e.key === '?'){ e.preventDefault(); $('#help').showModal(); return; }
   if ((e.metaKey || e.ctrlKey) && !e.altKey){
     const k = e.key.toLowerCase();
     if (k === 'z'){ e.preventDefault(); e.shiftKey ? redo() : undo(); return; }
@@ -1446,16 +1492,19 @@ $('#btnMaskXisf').onclick = () => mask('xisf');
 $('#btnSnap').onclick = () => { const a = document.createElement('a'); a.href = cv.toDataURL('image/png'); a.download = baseName()+'_view.png'; a.click(); };
 
 // ---------------------------------------------------------------- misc
-document.querySelectorAll('.tabs button').forEach(b => b.onclick = () => {
-  document.querySelectorAll('.tabs button').forEach(x => x.classList.toggle('on', x===b));
-  document.querySelectorAll('.tab').forEach(t => t.classList.toggle('on', t.id === b.dataset.tab));
-  if (b.dataset.tab === 't-exp'){ loadHist(); refreshEst(); }
+function showTab(id){
+  document.querySelectorAll('.tabs button').forEach(x => x.classList.toggle('on', x.dataset.tab === id));
+  document.querySelectorAll('.tab').forEach(t => t.classList.toggle('on', t.id === id));
+  if (id === 't-exp'){ loadHist(); refreshEst(); }
   else setPick(false);
-});
+}
+document.querySelectorAll('.tabs button').forEach(b => b.onclick = () => showTab(b.dataset.tab));
 ['#stretch','#channel'].forEach(s => $(s).onchange = async () => {
   if (s === '#stretch' && $('#stretch').value === 'export' && !(+$('#expStrength').value > 0)) await loadHist();   // the factor comes from the Export tab's solve
   expTagUpdate(); await loadPreview(); draw(); });
 ['#ovl','#ovlCand','#ovlRad'].forEach(s => $(s).onchange = draw);
+$('#btnHelp').onclick = () => $('#help').showModal();
+$('#helpClose').onclick = () => $('#help').close();
 $('#btnFit').onclick = fit;
 $('#btn100').onclick = () => { const r=cv.getBoundingClientRect(); const [cx,cy]=toImage(r.width/2,r.height/2); zoomTo(1/devicePixelRatio,cx,cy); };
 

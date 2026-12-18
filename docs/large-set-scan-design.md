@@ -41,7 +41,7 @@ Status: **implemented** (see the status section below). Design recorded 2026-12-
 
 ## Where things stand
 
-XISF Meteor Studio (`xisf_meteor/`) works today on a small set of registered subs:
+AMI Meteor Studio (`xisf_meteor/`) works today on a small set of registered subs:
 
 | Piece | File | What it does |
 |---|---|---|

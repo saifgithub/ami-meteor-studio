@@ -1,4 +1,4 @@
-"""XISF Meteor Studio — local web app.
+"""AMI Meteor Studio — local web app.
 
 Run:   python3 app.py [optional/path/to/file.xisf]
 Open:  http://127.0.0.1:8765
@@ -39,7 +39,7 @@ import export as export_mod
 warnings.filterwarnings("ignore", category=RuntimeWarning)
 
 HERE = Path(__file__).parent
-app = FastAPI(title="XISF Meteor Studio")
+app = FastAPI(title="AMI Meteor Studio")
 LOCK = threading.Lock()
 
 
@@ -565,8 +565,9 @@ def save(req: SaveReq):
         if req.embed_streaks:
             st = [s for s in req.streaks if s.get("accepted", True)]
             extra = {"Meteor:Streaks": json.dumps(st), "Meteor:Count": str(len(st))}
-            kw = [k for k in imgs[0].keywords if k.name != "METEORS"]
+            kw = [k for k in imgs[0].keywords if k.name not in ("METEORS", "CREATOR")]
             kw.append(FITSKeyword("METEORS", str(len(st)), "Meteor streaks identified"))
+            kw.append(FITSKeyword("CREATOR", "'AMI Meteor Studio'", "Software that wrote this file"))
             imgs[0].keywords = kw
         t = time.time()
         doc.save(out, imgs, extra)
@@ -1348,7 +1349,7 @@ def main():
     if len(sys.argv) > 1:
         S.doc = open_xisf(sys.argv[1])
     url = f"http://127.0.0.1:{port}"
-    print(f"XISF Meteor Studio → {url}")
+    print(f"AMI Meteor Studio → {url}")
     if os.environ.get("NO_BROWSER") is None:
         threading.Timer(1.0, lambda: webbrowser.open(url)).start()
     uvicorn.run(app, host="127.0.0.1", port=port, log_level="warning")

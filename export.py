@@ -265,8 +265,9 @@ def estimate_export(frames: list[dict], options, out_dir: str | Path | None = No
 # writers
 # --------------------------------------------------------------------------
 def _kw_with_count(kws: list[FITSKeyword], n: int, extra: dict[str, str] | None = None) -> list[FITSKeyword]:
-    out = [k for k in kws if k.name not in ("METEORS",)]
+    out = [k for k in kws if k.name not in ("METEORS", "CREATOR")]
     out.append(FITSKeyword("METEORS", str(n), "Meteor streaks in this file"))
+    out.append(FITSKeyword("CREATOR", "'AMI Meteor Studio'", "Software that wrote this file"))
     return out
 
 
@@ -379,7 +380,7 @@ def _recipe(opts: ExportOptions, summary: dict, files: dict[str, str], stretch: 
     L = [
         "PixelMath recipe: rebuild the base + meteors composite in PixInsight",
         "=" * 66,
-        f"Created by XISF Meteor Studio, {time.strftime('%Y-%m-%d %H:%M:%S')}",
+        f"Created by AMI Meteor Studio, {time.strftime('%Y-%m-%d %H:%M:%S')}",
         "",
         "Files (relative to this export folder)",
         f"  meteors only, linear : linear/{comp}" + ("" if opts.meteors_composite and opts.linear else "   (NOT written in this export)"),
