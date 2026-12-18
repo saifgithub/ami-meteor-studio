@@ -62,6 +62,14 @@ aside{background:var(--panel);overflow:auto;border-right:1px solid var(--line)}
 .fr:hover{background:var(--panel2)}
 .fr.cur{background:#14303b}
 .fr .n0{color:var(--dim)}
+.fr{grid-template-columns:1fr auto auto auto}
+.fr .nm{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.tag{font-family:var(--mono);font-size:10px;border:1px solid var(--line);border-radius:3px;padding:0 4px;margin-left:5px;color:var(--dim)}
+.tag.stale{color:#f2a33e;border-color:#f2a33e}
+.tag.ed{color:var(--sel);border-color:var(--sel)}
+.tag.err{color:var(--bad);border-color:var(--bad)}
+#saveInd{margin-left:auto}
+#saveInd.ok{color:var(--ok)} #saveInd.pend{color:var(--cand)} #saveInd.bad{color:var(--bad)}
 .bar{height:6px;background:#20242b;border-radius:3px;overflow:hidden;margin-top:8px}
 .bar div{height:100%;background:var(--accent);width:0;transition:width .3s}
 .st .dot{display:inline-block;width:8px;height:8px;border-radius:50%;margin-right:5px;vertical-align:middle}
@@ -160,9 +168,13 @@ kbd{font-family:var(--mono);font-size:10px;border:1px solid var(--line);border-r
         <div class="hint">Builds the per-pixel median of all frames (stars, nebulosity and gradients), subtracts it from each frame and finds what is left. Much more sensitive than single-frame detection. The reference is cached, so a second scan of the same folder is quicker.</div>
         <div class="row" style="margin-top:8px"><input type="text" id="batchDir" style="flex:1" placeholder="/path/to/registered"></div>
         <div class="row" title="Leave empty to pick the largest set of frames sharing a suffix such as _c_d_r"><label>Files</label><input type="text" id="batchPat" style="width:170px" placeholder="auto, or e.g. *_c_d_r.xisf"></div>
-        <div class="row"><button class="primary" id="btnBatch" style="flex:1">Scan folder</button><button id="btnBatchStop" disabled>Cancel</button></div>
+        <div class="row" title="Scan every frame again, even those already scanned with the same settings"><label>Rescan all</label><input type="checkbox" id="batchForce"></div>
+        <div class="row"><button class="primary" id="btnBatch" style="flex:1">Scan folder</button><button id="btnBatchOpen" title="Load the saved session of this folder without scanning">Open folder</button><button id="btnBatchStop" disabled>Cancel</button></div>
         <div class="bar"><div id="batchBar"></div></div>
         <div class="msg" id="batchMsg"></div>
+        <div class="hint" id="sessInfo" style="margin-top:6px;word-break:break-all"></div>
+        <div class="row" style="margin-top:6px"><button id="btnSessClear" disabled>Clear session</button><button id="btnSessRebuild" disabled>Rebuild from exports</button></div>
+        <div class="msg" id="sessMsg"></div>
       </div>
       <div class="sec"><div class="stats"><div><b id="bFrames">0</b> frames</div><div><b id="bWith">0</b> with meteors</div><div><b id="bAcc">0</b> meteors</div></div>
         <div class="hint" style="margin-top:6px">Click a frame to open it with its streaks. Yellow counts are candidates to review.</div></div>
@@ -217,7 +229,7 @@ kbd{font-family:var(--mono);font-size:10px;border:1px solid var(--line);border-r
       </div>
     </div>
   </aside>
-  <footer><span id="fInfo">Ready</span><span id="fSel"></span></footer>
+  <footer><span id="fInfo">Ready</span><span id="fSel"></span><span id="saveInd"></span></footer>
 </div>
 
 <dialog id="fb">
@@ -246,6 +258,7 @@ function msg(id, text, kind){ const e=$(id); e.textContent=text||''; e.className
 
 // ---------------------------------------------------------------- open
 async function openPath(p){
+  await flushSave();
   busy(true, 'Opening '+p.split('/').pop()+'…');
   try {
     const info = await api('/api/open', {path:p});
@@ -268,10 +281,12 @@ function loadInfo(info){
   else msg('#detMsg', rej>=0 ? 'This is a stacked master: meteors were rejected during integration, so detection runs on the rejection_high map.' : '');
   setRefAvailable(info.refMatch);
   if (!$('#batchDir').value) $('#batchDir').value = info.path.replace(/\/[^\/]*$/, '');
-  if (st.pendingStreaks){ st.streaks = st.pendingStreaks; st.pendingStreaks = null; updateRadiant();
+  if (st.pendingStreaks){ st.streaks = st.pendingStreaks; st.pendingStreaks = null; st.pendingUsed = true; updateRadiant();
     const a = st.streaks.filter(t=>t.accepted).length;
-    msg('#detMsg', `Batch result: ${a} streaks and ${st.streaks.length-a} candidates (reference subtracted).`, 'ok'); }
+    msg('#detMsg', `${a} streaks and ${st.streaks.length-a} candidates from the saved session.`, 'ok'); }
+  const usedPending = st.pendingUsed; st.pendingUsed = false;
   renderImages(); selectImage(0); renderList(); renderFrames();
+  autoSession(usedPending);
 }
 const DEF = {plain:{min_line_snr:12, accept_snr:25}, ref:{min_line_snr:8, accept_snr:13}};
 function setRefAvailable(ok){
@@ -287,41 +302,165 @@ $('#useRef').onchange = applyDefaults;
 
 // ---------------------------------------------------------------- batch
 let batchTimer = null;
+const dirOf = p => p.replace(/\/[^\/]*$/, '');
+const curName = () => st.info ? st.info.path.split('/').pop() : '';
+function sessFolder(){   // the session folder the open file belongs to, if one is loaded
+  if (!st.sess || !st.info) return null;
+  const d = dirOf(st.info.path);
+  return (d === st.sess.folder || d === st.sess.req) ? st.sess.folder : null;
+}
 function renderFrames(){
   const B = st.batch; if (!B) return;
   const fr = B.frames || [];
-  $('#bFrames').textContent = fr.length + (B.total && B.state==='running' ? '/'+B.total : '');
+  const done = fr.filter(f=>f.status==='done');
+  $('#bFrames').textContent = done.length + (B.total && B.state==='running' ? '/'+B.total : '');
   $('#bWith').textContent = fr.filter(f=>f.accepted).length;
   $('#bAcc').textContent = fr.reduce((a,f)=>a+f.accepted,0);
-  const cur = st.info && st.info.path;
-  const ready = B.state === 'done' && !!B.reference;
+  const ready = ['done','loaded'].includes(B.state) && !!B.reference;
   $('#btnExpAll').disabled = !ready || !fr.some(f=>f.accepted); $('#btnExpOne').disabled = !ready || !curFrame();
   if (!$('#expDir').value && B.folder) $('#expDir').value = B.folder.replace(/\/$/, '') + '/meteor_layers';
-  $('#frames').innerHTML = fr.map((f,i) => `<div class="fr ${f.path===cur?'cur':''}" data-i="${i}">
-      <div>${f.name.replace(/\.xisf$/i,'')}</div>
+  const cur = sessFolder() ? curName() : null;
+  $('#frames').innerHTML = fr.map((f,i) => `<div class="fr ${f.name===cur?'cur':''}" data-i="${i}">
+      <div class="nm">${esc(f.name.replace(/\.xisf$/i,''))}</div>
+      <div>${f.stale?'<span class="tag stale" title="File changed since it was scanned: a scan will redo it, your decisions are kept">changed</span>':''}${f.edited?'<span class="tag ed" title="You edited this frame">edited</span>':''}${f.status==='error'?`<span class="tag err" title="${esc(f.error||'')}">error</span>`:''}${f.status==='pending'?'<span class="tag">not scanned</span>':''}</div>
       <div class="${f.accepted?'':'n0'}" style="${f.accepted?'color:var(--accent)':''}">${f.accepted} ✓</div>
       <div class="${f.candidates?'':'n0'}" style="${f.candidates?'color:var(--cand)':''}">${f.candidates} ?</div></div>`).join('');
-  document.querySelectorAll('.fr').forEach(e => e.onclick = () => {
+  document.querySelectorAll('.fr').forEach(e => e.onclick = async () => {
+    await flushSave();
     const f = st.batch.frames[+e.dataset.i];
     st.pendingStreaks = f.streaks.map(t => ({...t}));
     openPath(f.path);
   });
+  renderSession();
 }
+function renderSession(){
+  const S_ = st.sess;
+  $('#btnSessClear').disabled = $('#btnSessRebuild').disabled = !S_ || (st.batch && st.batch.state==='running');
+  if (!S_){ $('#sessInfo').textContent = ''; return; }
+  $('#sessInfo').innerHTML = `Session saved in <code>${esc(S_.dir)}</code>` +
+    (S_.fallback ? `<br><span style="color:#f2a33e">The frames folder is read-only, so the session is kept in the cache instead.</span>` : '') +
+    `<br>${S_.frames} frames scanned · ${S_.edited} edited` + (S_.exports && S_.exports.length ? ` · ${S_.exports.length} export(s) logged` : '');
+}
+function applySession(sum, req){
+  st.sess = {...sum, req: req || sum.folder};
+  const ex = (sum.settings || {}).export;
+  if (ex){
+    if (ex.out_dir) $('#expDir').value = ex.out_dir;
+    $('#expPer').checked = ex.per_frame !== false;
+    if (ex.combine !== undefined) $('#expComb').value = ex.combine;
+    if (ex.pad !== undefined) $('#expPad').value = ex.pad;
+    if (ex.extend !== undefined) $('#expExt').value = ex.extend;
+    $('#expOver').checked = !!ex.overwrite;
+  } else $('#expDir').value = sum.folder.replace(/\/$/, '') + '/meteor_layers';
+  renderSession();
+}
+function refOk(R){ return !!(R && st.info && R.shape.slice(-2).join()===[st.info.images[0].height, st.info.images[0].width].join()); }
+async function openFolder(folder, onlyExisting){
+  const r = await api('/api/session?folder='+encodeURIComponent(folder)+'&pattern='+encodeURIComponent($('#batchPat').value.trim())+(onlyExisting?'&only_existing=1':''));
+  if (!r.exists && onlyExisting) return null;
+  st.batch = {state:'loaded', folder:r.summary.folder, frames:r.frames, reference:r.reference, total:r.files, message:r.message, progress:1};
+  msg('#batchMsg', r.message, 'ok'); $('#batchBar').style.width = '100%';
+  applySession(r.summary, folder);
+  if (st.info) setRefAvailable(refOk(r.reference));
+  renderFrames();
+  return r;
+}
+$('#btnBatchOpen').onclick = async () => {
+  const d = $('#batchDir').value.trim(); if (!d) return msg('#batchMsg', 'Give a folder', 'err');
+  await flushSave();
+  try {
+    const r = await openFolder(d, false);
+    msg('#batchMsg', r.exists ? `${r.message}${r.reference_loaded ? '' : ' (median reference not cached yet: scan to export)'}` : 'No saved session in this folder yet: press Scan folder.', r.exists ? 'ok' : '');
+    $('#batchBar').style.width = '100%';
+  } catch(e){ msg('#batchMsg', e.message, 'err') }
+};
+let autoBusy = false;
+async function autoSession(usedPending){
+  if (!st.info || autoBusy) return;
+  const dir = dirOf(st.info.path);
+  try {
+    if (!sessFolder()){
+      if (st.batch && st.batch.state === 'running') return;
+      autoBusy = true;
+      const r = await openFolder(dir, true);
+      if (!r) return;
+      if (!$('#batchDir').value || $('#batchDir').value === dir) $('#batchDir').value = dir;
+    } else if (usedPending) return;
+    const f = curFrame();
+    if (f && !usedPending && (f.edited || f.streaks.length)){
+      st.streaks = f.streaks.map(t => ({...t})); st.sel = -1; updateRadiant(); renderList(); draw();
+      msg('#detMsg', `${st.streaks.filter(t=>t.accepted).length} streaks and ${st.streaks.filter(t=>!t.accepted).length} candidates from the saved session.`, 'ok');
+    }
+  } catch(e){} finally { autoBusy = false }
+}
+// ---- autosave
+let saveTimer = null, saveSnap = null;
+function setSaveInd(text, kind){ const e = $('#saveInd'); e.textContent = text; e.className = kind || ''; }
+function queueSave(){
+  if (!st.info) return;
+  const folder = sessFolder();
+  if (!folder){ setSaveInd('Not saved: open this folder in the Batch tab to keep edits', 'bad'); return; }
+  saveSnap = {folder, name: curName(), streaks: JSON.parse(JSON.stringify(st.streaks))};
+  const f = curFrame(); if (f){ f.edited = true; }
+  setSaveInd('Unsaved…', 'pend');
+  clearTimeout(saveTimer); saveTimer = setTimeout(flushSave, 500);
+}
+async function flushSave(){
+  clearTimeout(saveTimer);
+  if (!saveSnap) return;
+  const snap = saveSnap; saveSnap = null;
+  try {
+    await api('/api/session/frame', snap);
+    if (!saveSnap) setSaveInd('Saved ' + new Date().toLocaleTimeString(), 'ok');
+  } catch(e){ if (!saveSnap) saveSnap = snap; setSaveInd('Save failed: ' + e.message, 'bad'); }
+}
+window.addEventListener('beforeunload', () => {
+  if (saveSnap) navigator.sendBeacon('/api/session/frame', new Blob([JSON.stringify(saveSnap)], {type:'application/json'}));
+});
+$('#btnSessClear').onclick = async () => {
+  if (!st.sess) return;
+  if (!confirm(`Clear the saved session for\n${st.sess.folder}\n\nAll scan results, your decisions and the export log are removed from the list. A backup copy of the session folder is kept.`)) return;
+  try {
+    saveSnap = null; clearTimeout(saveTimer);
+    const r = await api('/api/session/clear', {folder: st.sess.folder});
+    st.sess = {...r.summary, req: st.sess.req};
+    if (st.batch) st.batch.frames = r.frames;
+    renderFrames();
+    msg('#sessMsg', `Session cleared. Backup kept at ${r.backup}`, 'ok');
+  } catch(e){ msg('#sessMsg', e.message, 'err') }
+};
+$('#btnSessRebuild').onclick = async () => {
+  if (!st.sess) return;
+  const d = prompt('Folder with the exported meteor layers (*_meteor.xisf or *.meteors.json):', $('#expDir').value || (st.sess.folder + '/meteor_layers'));
+  if (!d) return;
+  try {
+    const r = await api('/api/session/rebuild', {folder: st.sess.folder, export_dir: d});
+    st.sess = {...r.summary, req: st.sess.req};
+    if (st.batch) st.batch.frames = r.frames;
+    renderFrames();
+    msg('#sessMsg', `Restored decisions for ${r.restored} frame(s) from ${d}`, 'ok');
+  } catch(e){ msg('#sessMsg', e.message, 'err') }
+};
+function applySessionInfo(sum){ const same = st.sess && st.sess.folder === sum.folder; st.sess = {...sum, req: same ? st.sess.req : sum.folder}; }
 async function pollBatch(){
   try {
-    const B = await api('/api/batch'); st.batch = B;
+    const B = await api('/api/batch');
+    if (B.state !== 'running' && ((B.state === 'idle' && st.batch && st.batch.state === 'loaded') ||
+        (!st.batch && st.info && B.folder && dirOf(st.info.path) !== B.folder) || (st.batch && st.batch.folder !== B.folder && st.batch.state === 'loaded'))) return;
+    st.batch = B;
     $('#batchBar').style.width = ((B.progress||0)*100).toFixed(1)+'%';
     const running = B.state === 'running';
     $('#btnBatch').disabled = running; $('#btnBatchStop').disabled = !running;
     const el = B.started && running ? ` · ${Math.round(Date.now()/1000 - B.started)} s` : '';
     msg('#batchMsg', (B.message||'') + el + (B.using ? ` · ${B.using}` : ''), B.state==='error'?'err':(B.state==='done'?'ok':''));
+    if (B.session) applySessionInfo(B.session);
     renderFrames();
     if (running) batchTimer = setTimeout(pollBatch, 1000);
-    else if (st.info) setRefAvailable(B.reference && B.reference.shape.slice(-2).join()===[st.info.images[0].height, st.info.images[0].width].join());
+    else if (st.info) setRefAvailable(refOk(B.reference));
   } catch(e){}
 }
 $('#btnBatch').onclick = async () => {
-  try { await api('/api/batch/start', {folder: $('#batchDir').value, pattern: $('#batchPat').value.trim()}); clearTimeout(batchTimer); pollBatch(); }
+  try { await flushSave().then(()=>api('/api/batch/start', {folder: $('#batchDir').value, pattern: $('#batchPat').value.trim(), force: $('#batchForce').checked})); clearTimeout(batchTimer); pollBatch(); }
   catch(e){ msg('#batchMsg', e.message, 'err') }
 };
 async function exportMeteors(frames, single){
@@ -329,7 +468,7 @@ async function exportMeteors(frames, single){
   busy(true, `Writing meteor layers for ${frames.length} frame(s)…`); msg('#expMsg', '');
   try {
     const r = await api('/api/export_meteors', {frames: frames.map(f => ({path:f.path, streaks:f.streaks})),
-      out_dir: $('#expDir').value, per_frame: single || $('#expPer').checked, combined: !!comb, combine: comb || 'max',
+      folder: st.sess ? st.sess.folder : '', out_dir: $('#expDir').value, per_frame: single || $('#expPer').checked, combined: !!comb, combine: comb || 'max',
       pad: +$('#expPad').value, extend: +$('#expExt').value, overwrite: $('#expOver').checked});
     msg('#expMsg', `Wrote ${r.written.length} file(s) in ${r.seconds}s:\n` + r.written.map(w => w.split('/').pop()).join('\n'), 'ok');
   } catch(e){ msg('#expMsg', e.message, 'err') } finally { busy(false) }
@@ -510,7 +649,7 @@ window.addEventListener('mouseup', e => {
       const id = Math.max(0, ...st.streaks.map(t=>t.id)) + 1;
       st.streaks.push({id, ...drawing, width:5, accepted:true, manual:true, source:'manual', line_snr:0, coverage:0, snr:0,
         length:L, angle: Math.atan2(drawing.y2-drawing.y1, drawing.x2-drawing.x1)*180/Math.PI});
-      st.sel = st.streaks.length-1; updateRadiant(); renderList();
+      st.sel = st.streaks.length-1; updateRadiant(); renderList(); queueSave();
     }
     drawing = null; setDraw(false); draw(); return;
   }
@@ -533,7 +672,7 @@ function pick(mx, my){
 function setDraw(on){ st.drawMode = on; cv.classList.toggle('draw', on); $('#btnDraw').classList.toggle('on', on); }
 
 // ---------------------------------------------------------------- streak list
-function curFrame(){ return st.batch && st.info ? (st.batch.frames||[]).find(f => f.path === st.info.path) : null; }
+function curFrame(){ return st.batch && st.info && sessFolder() ? (st.batch.frames||[]).find(f => f.name === curName()) : null; }
 function syncFrame(){
   const f = curFrame(); if (!f) return;
   f.streaks = st.streaks; f.accepted = st.streaks.filter(t=>t.accepted).length; f.candidates = st.streaks.length - f.accepted;
@@ -552,7 +691,7 @@ function renderList(){
     </div>`).join('') || '<div class="sec hint">No streaks yet. Run detection, or press D and drag on the image to mark one by hand.</div>';
   document.querySelectorAll('.st').forEach(e => e.onclick = ev => {
     const i = +e.dataset.i;
-    if (ev.target.dataset.a !== undefined){ st.streaks[i].accepted = !st.streaks[i].accepted; updateRadiant(); renderList(); draw(); return; }
+    if (ev.target.dataset.a !== undefined){ st.streaks[i].accepted = !st.streaks[i].accepted; updateRadiant(); renderList(); draw(); queueSave(); return; }
     focusStreak(i);
   });
   const t = st.streaks[st.sel];
@@ -583,13 +722,13 @@ $('#btnDetect').onclick = async () => {
     const r = await api('/api/detect', {image: +$('#detSrc').value, params, reference: $('#useRef').checked});
     const manual = st.streaks.filter(t => t.manual);
     st.streaks = r.streaks.concat(manual.map((t,k) => ({...t, id: r.streaks.length + k + 1})));
-    st.sel = -1; updateRadiant(); renderList(); draw();
+    st.sel = -1; updateRadiant(); renderList(); draw(); queueSave();
     const acc = r.streaks.filter(t=>t.accepted).length;
     msg('#detMsg', `Found ${acc} streaks and ${r.streaks.length-acc} weaker candidates in ${r.info.seconds}s${r.info.reference?' (reference subtracted)':''}.`, 'ok');
   } catch(e){ msg('#detMsg', e.message, 'err') } finally { busy(false) }
 };
-$('#btnAccAll').onclick = () => { st.streaks.forEach(t=>t.accepted=true); updateRadiant(); renderList(); draw(); };
-$('#btnRejCand').onclick = () => { st.streaks = st.streaks.filter(t=>t.accepted); st.sel=-1; renderList(); draw(); };
+$('#btnAccAll').onclick = () => { st.streaks.forEach(t=>t.accepted=true); updateRadiant(); renderList(); draw(); queueSave(); };
+$('#btnRejCand').onclick = () => { st.streaks = st.streaks.filter(t=>t.accepted); st.sel=-1; renderList(); draw(); queueSave(); };
 $('#btnDraw').onclick = () => setDraw(!st.drawMode);
 
 window.addEventListener('keydown', e => {
@@ -597,9 +736,9 @@ window.addEventListener('keydown', e => {
   const n = st.streaks.length;
   if (e.key==='n'||e.key==='N'||e.key==='ArrowDown'){ if(n){ focusStreak((st.sel+1)%n); e.preventDefault(); } }
   else if (e.key==='p'||e.key==='P'||e.key==='ArrowUp'){ if(n){ focusStreak((st.sel-1+n)%n); e.preventDefault(); } }
-  else if ((e.key==='a'||e.key==='A') && st.streaks[st.sel]){ st.streaks[st.sel].accepted = true; updateRadiant(); renderList(); draw(); }
-  else if ((e.key==='r'||e.key==='R') && st.streaks[st.sel]){ st.streaks[st.sel].accepted = false; updateRadiant(); renderList(); draw(); }
-  else if ((e.key==='Backspace'||e.key==='Delete') && st.streaks[st.sel]){ st.streaks.splice(st.sel,1); st.sel=-1; updateRadiant(); renderList(); draw(); }
+  else if ((e.key==='a'||e.key==='A') && st.streaks[st.sel]){ st.streaks[st.sel].accepted = true; updateRadiant(); renderList(); draw(); queueSave(); }
+  else if ((e.key==='r'||e.key==='R') && st.streaks[st.sel]){ st.streaks[st.sel].accepted = false; updateRadiant(); renderList(); draw(); queueSave(); }
+  else if ((e.key==='Backspace'||e.key==='Delete') && st.streaks[st.sel]){ st.streaks.splice(st.sel,1); st.sel=-1; updateRadiant(); renderList(); draw(); queueSave(); }
   else if (e.key==='d'||e.key==='D') setDraw(!st.drawMode);
   else if (e.key==='f'||e.key==='F') fit();
   else if (e.key==='1'){ const r=cv.getBoundingClientRect(); const [cx,cy]=toImage(r.width/2,r.height/2); zoomTo(1/devicePixelRatio,cx,cy); }

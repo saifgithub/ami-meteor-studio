@@ -5,6 +5,7 @@ Open:  http://127.0.0.1:8765
 """
 from __future__ import annotations
 
+import hashlib
 import io
 import json
 import re
@@ -14,6 +15,7 @@ import threading
 import time
 import warnings
 import webbrowser
+from dataclasses import asdict
 from pathlib import Path
 
 import numpy as np
@@ -25,7 +27,8 @@ from pydantic import BaseModel
 from scipy import ndimage as ndi
 
 from detect import DetectParams, Streak, detect, radiant, reference_params, streak_mask
-from reference import build_reference
+from reference import CACHE_DIR, _key as ref_key, build_reference
+from session import DIRNAME, Session, file_id, params_key, rebuild_from_exports
 from meteor_layer import meteor_layer
 from xisf import FITSKeyword, XISFFile, open_xisf
 
@@ -440,6 +443,7 @@ class BatchReq(BaseModel):
     folder: str
     pattern: str = ""   # empty = auto: largest group of frames with the same processing suffix
     use_cache: bool = True
+    force: bool = False  # rescan every frame, even those already scanned with the same settings
 
 
 def _frame_set(folder: Path, pattern: str) -> list[Path]:
@@ -473,13 +477,55 @@ def _frame_set(folder: Path, pattern: str) -> list[Path]:
     return [f for f, g in geo.items() if g == common]
 
 
-def _batch_run(folder: Path, pattern: str, use_cache: bool):
+# ---- sessions (results and edits saved next to the frames)
+SESSIONS: dict[str, Session] = {}
+
+
+def _folder_of(folder: str) -> Path:
+    p = Path(folder).expanduser()
+    if p.is_file():
+        p = p.parent
+    if not p.is_dir():
+        raise HTTPException(404, f"Not a folder: {p}")
+    return p.resolve()
+
+
+def get_session(folder: str | Path) -> Session:
+    p = Path(folder).expanduser().resolve()
+    if str(p) not in SESSIONS:
+        SESSIONS[str(p)] = Session(p)
+    return SESSIONS[str(p)]
+
+
+def _session_exists_on_disk(folder: Path) -> bool:
+    if str(folder) in SESSIONS:
+        return SESSIONS[str(folder)].exists()
+    d = folder / DIRNAME
+    if (d / "session.json").exists() or (d / "scan.jsonl").exists():
+        return True
+    d = CACHE_DIR / "sessions" / hashlib.sha1(str(folder).encode()).hexdigest()[:16]
+    return (d / "session.json").exists() or (d / "scan.jsonl").exists()
+
+
+def _keyword(im, name: str) -> str | None:
+    for k in im.keywords:
+        if k.name.upper() == name:
+            return str(k.value).strip().strip("'").strip() or None
+    return None
+
+
+def _json_safe(o):
+    return json.loads(json.dumps(o, default=lambda v: v.item() if hasattr(v, "item") else str(v)))
+
+
+def _batch_run(folder: Path, pattern: str, use_cache: bool, force: bool):
     B = S.batch
     try:
         files = _frame_set(folder, pattern)
         if len(files) < 3:
             raise ValueError(f"Found {len(files)} matching frames in {folder}; need at least 3 registered subs")
-        B.update(total=len(files), message="Building median reference",
+        sess = get_session(folder)
+        B.update(total=len(files), files=[str(f) for f in files], message="Building median reference",
                  using=f"{len(files)} files like {files[0].name}")
 
         def prog(f, m):
@@ -489,17 +535,31 @@ def _batch_run(folder: Path, pattern: str, use_cache: bool):
         ref = build_reference(files, prog, use_cache=use_cache)
         S.ref, S.ref_info = ref, {"folder": str(folder), "frames": len(files), "shape": list(ref.shape)}
         p = reference_params()
-        for n, f in enumerate(files):
+        rkey = ref_key(files)
+        key = params_key({"params": asdict(p), "reference": "median-of-set"})  # one changed frame must not force a full rescan
+        sess.set_setup(reference={"kind": "median", "frames": len(files), "key": rkey, "first": files[0].name,
+                                  "shape": list(ref.shape)},
+                       params=asdict(p), pattern=pattern, key=key, started=time.time())
+        todo = [f for f in files if force or sess.needs_scan(f, key)]
+        skipped = len(files) - len(todo)
+        note = f"{skipped} already scanned, {len(todo)} to scan" if skipped or force else f"{len(todo)} to scan"
+        B.update(note=note, message=note, skipped=skipped, to_scan=len(todo))
+        for n, f in enumerate(todo):
             if BATCH_CANCEL.is_set():
                 raise InterruptedError
-            B.update(progress=0.3 + 0.7 * n / len(files), message=f"Detecting {n + 1}/{len(files)}: {f.name}")
+            B.update(progress=0.3 + 0.7 * n / max(len(todo), 1),
+                     message=f"Detecting {n + 1}/{len(todo)}: {f.name} ({note})")
             t = time.time()
-            streaks, _ = detect(open_xisf(f).images[0].data, "image", p, source=f.name, reference=ref)
-            B["frames"].append({"path": str(f), "name": f.name, "seconds": round(time.time() - t, 1),
-                                "accepted": sum(s.accepted for s in streaks),
-                                "candidates": sum(not s.accepted for s in streaks),
-                                "streaks": [s.to_dict() for s in streaks]})
-        B.update(state="done", progress=1.0, message=f"Done: {len(files)} frames")
+            rec = {"path": str(f), "name": f.name, **file_id(f), "key": key}
+            try:
+                im = open_xisf(f).images[0]
+                streaks, _ = detect(im.data, "image", p, source=f.name, reference=ref)
+                rec.update(status="done", streaks=[s.to_dict() for s in streaks], time=_keyword(im, "DATE-OBS"))
+            except Exception as e:
+                rec.update(status="error", streaks=[], error=f"{type(e).__name__}: {e}")
+            rec["seconds"] = round(time.time() - t, 1)
+            sess.add_scan(_json_safe(rec))
+        B.update(state="done", progress=1.0, message=f"Done: {len(files)} frames ({note})")
     except InterruptedError:
         B.update(state="cancelled", message="Cancelled")
     except Exception as e:
@@ -508,24 +568,32 @@ def _batch_run(folder: Path, pattern: str, use_cache: bool):
 
 @app.post("/api/batch/start")
 def batch_start(req: BatchReq):
-    folder = Path(req.folder).expanduser()
-    if folder.is_file():
-        folder = folder.parent
-    if not folder.is_dir():
-        raise HTTPException(404, f"Not a folder: {folder}")
+    folder = _folder_of(req.folder)
     if S.batch.get("state") == "running":
         raise HTTPException(409, "A batch is already running")
     BATCH_CANCEL.clear()
     S.batch = {"state": "running", "folder": str(folder), "progress": 0.0, "message": "Reading headers",
-               "total": 0, "frames": [], "started": time.time()}
-    threading.Thread(target=_batch_run, args=(folder, req.pattern, req.use_cache), daemon=True).start()
+               "total": 0, "files": [], "started": time.time()}
+    threading.Thread(target=_batch_run, args=(folder, req.pattern, req.use_cache, req.force), daemon=True).start()
     return batch_status()
+
+
+def _frames_for(B: dict) -> list[dict]:
+    folder = B.get("folder")
+    if not folder:
+        return []
+    sess = get_session(folder)
+    files = [Path(f) for f in B.get("files", [])]
+    return sess.frames(files if files else None)
 
 
 @app.get("/api/batch")
 def batch_status():
-    out = {k: v for k, v in S.batch.items()}
+    out = {k: v for k, v in S.batch.items() if k != "files"}
+    out["frames"] = _frames_for(S.batch)
     out["reference"] = S.ref_info
+    if S.batch.get("folder"):
+        out["session"] = get_session(S.batch["folder"]).summary()
     return JSONResponse(out)
 
 
@@ -533,6 +601,80 @@ def batch_status():
 def batch_cancel():
     BATCH_CANCEL.set()
     return {"ok": True}
+
+
+# ---------------------------------------------------------------- session endpoints
+@app.get("/api/session")
+def session_open(folder: str, pattern: str = "", only_existing: bool = False):
+    """Load a folder's saved session (no scanning): summary + frame list. Also
+    loads the cached median reference if there is one, so export works."""
+    f = _folder_of(folder)
+    if only_existing and not _session_exists_on_disk(f):
+        return {"exists": False}
+    if S.batch.get("state") == "running":
+        raise HTTPException(409, "A batch is running")
+    sess = get_session(f)
+    pattern = pattern or sess.data.get("setup", {}).get("pattern", "")
+    files = _frame_set(f, pattern)
+    ref_loaded = False
+    if len(files) >= 3:
+        cache = CACHE_DIR / f"refc_{ref_key(files)}.npy"
+        if cache.exists():
+            S.ref = np.load(cache)
+            S.ref_info = {"folder": str(f), "frames": len(files), "shape": list(S.ref.shape)}
+            ref_loaded = True
+        elif S.ref_info and S.ref_info.get("folder") != str(f):
+            S.ref, S.ref_info = None, None
+    S.batch = {"state": "loaded", "folder": str(f), "progress": 1.0, "total": len(files),
+               "files": [str(x) for x in files], "pattern": pattern,
+               "message": f"Opened session: {sum(1 for x in files if x.name in sess.scan)} of {len(files)} frames scanned"}
+    return {"exists": sess.exists(), "summary": sess.summary(), "frames": _frames_for(S.batch),
+            "reference_loaded": ref_loaded, "reference": S.ref_info, "files": len(files),
+            "message": S.batch["message"]}
+
+
+class FrameDecision(BaseModel):
+    folder: str
+    name: str
+    streaks: list[dict]
+
+
+@app.post("/api/session/frame")
+def session_frame(req: FrameDecision):
+    f = _folder_of(req.folder)
+    sess = get_session(f)
+    sess.set_decision(req.name, req.streaks)
+    streaks, edited = sess.frame_streaks(req.name)
+    return {"ok": True, "saved": sess.data.get("saved"), "dir": str(sess.dir), "fallback": sess.fallback}
+
+
+class FolderReq(BaseModel):
+    folder: str
+
+
+@app.post("/api/session/clear")
+def session_clear(req: FolderReq):
+    if S.batch.get("state") == "running":
+        raise HTTPException(409, "A batch is running")
+    sess = get_session(_folder_of(req.folder))
+    bak = sess.clear()
+    return {"backup": bak, "summary": sess.summary(), "frames": _frames_for(S.batch) if S.batch.get("folder") == str(sess.folder) else []}
+
+
+class RebuildReq(BaseModel):
+    folder: str
+    export_dir: str
+
+
+@app.post("/api/session/rebuild")
+def session_rebuild(req: RebuildReq):
+    sess = get_session(_folder_of(req.folder))
+    d = Path(req.export_dir).expanduser()
+    if not d.is_dir():
+        raise HTTPException(404, f"Not a folder: {d}")
+    n = rebuild_from_exports(sess, d)
+    return {"restored": n, "summary": sess.summary(),
+            "frames": _frames_for(S.batch) if S.batch.get("folder") == str(sess.folder) else []}
 
 
 # ---------------------------------------------------------------- meteor-only export
@@ -551,6 +693,7 @@ class ExportReq(BaseModel):
     extend: float = 15.0
     feather: float = 3.0
     overwrite: bool = False
+    folder: str = ""
 
 
 @app.post("/api/export_meteors")
@@ -615,6 +758,17 @@ def export_meteors(req: ExportReq):
             "Meteor:Streaks": json.dumps(all_streaks),
             "Meteor:Count": str(len(all_streaks))})
         written.append(str(out))
+    try:
+        folder = req.folder or str(Path(req.frames[0].path).parent)
+        sess = get_session(folder)
+        sess.log_export({"kind": "meteor_layers", "out_dir": str(out_dir), "files": written,
+                         "combine": req.combine if req.combined else "", "per_frame": req.per_frame,
+                         "pad": req.pad, "extend": req.extend, "feather": req.feather})
+        sess.set_settings(export={"out_dir": str(out_dir), "per_frame": req.per_frame,
+                                  "combine": req.combine if req.combined else "", "pad": req.pad,
+                                  "extend": req.extend, "overwrite": req.overwrite})
+    except Exception as e:  # the export itself succeeded; do not fail it over the log
+        print("session log failed:", e)
     return {"written": written, "frames": len(frames), "seconds": round(time.time() - t0, 1)}
 
 
