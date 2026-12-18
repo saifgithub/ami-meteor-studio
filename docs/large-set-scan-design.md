@@ -30,7 +30,6 @@ Status: **implemented** (see the status section below). Design recorded 2026-12-
 
 **Remains**
 
-- The median key fix above.
 - The user's decision on the faint straight trails.
 - Strobe periodicity, twin red/green tracks, end shape, and a more sensitive continuation check that samples pixels (all later).
 - Not yet run on a large real set (about 1500 frames).
