@@ -2,6 +2,8 @@
 
 Status: **implemented** (see the status section below). Design recorded 2026-12-18 at the end of the discussion, before moving on to post-processing.
 
+- Faint trails in master mode: decided to keep them as candidates. Trails below `ScanOpts.faint_review_snr` (80) are not auto-accepted; they get the note "faint trail: meteor or satellite? check". On the 21 subs: 10 accepted (all SNR 85+), the 4 likely satellites plus the faint real meteors (09279, 09315, 09359, 09446 #2, 09516) and 09418 wait as candidates. Median mode is unchanged (15 accepted).
+
 ## Status (2026-12-18)
 
 **Implemented** in `scan.py`, called from `app.py`:
@@ -23,7 +25,7 @@ Status: **implemented** (see the status section below). Design recorded 2026-12-
 **Results on the 21-sub tuning set**
 
 - Master mode: all 15 bright meteors found. Faint 09433 (candidate) and 09516 found.
-- Long faint straight trails were also accepted on 09096, 09316, 09319 and 09388, frames believed to be meteor-free. They are visually real thin trails, probably satellites. SNR cannot separate them from faint real meteors. Continuation cannot fire, because the subs are far apart in time. **Open question for the user:** how to treat these.
+- Long faint straight trails were also accepted on 09096, 09316, 09319 and 09388, frames believed to be meteor-free. They are visually real thin trails, probably satellites. SNR cannot separate them from faint real meteors. Continuation cannot fire, because the subs are far apart in time. **Decided (2026-12-18): keep them as candidates:** how to treat these.
 - 09535 is flagged poor_match (FWHM 5.8 against 3.0 px).
 - Median mode: 15 accepted in 14 frames, 6 candidates.
 - Timing: about 36-49 s for 21 frames with 4-6 workers, about 2-2.3 GB RAM per worker.

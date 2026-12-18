@@ -80,6 +80,8 @@ class ScanOpts:
     poor_sky_ratio: float = 1.6
     poor_star_resid: float = 0.5
     poor_min_stars: int = 15
+    # master mode finds faint straight trails that may be satellites; below this they wait for review
+    faint_review_snr: float = 80.0
     # median reference without a master
     median_max_frames: int = 40
     sample_frames: int = 25
@@ -437,7 +439,7 @@ def analyse_frame(data: np.ndarray, pack: dict, opts: ScanOpts, dp: DetectParams
 # ----------------------------------------------------------------------------
 # streak records
 # ----------------------------------------------------------------------------
-def streak_record(s, neg_snr: float, opts: ScanOpts, poor: bool) -> dict:
+def streak_record(s, neg_snr: float, opts: ScanOpts, poor: bool, master: bool = False) -> dict:
     """One streak as stored in the session. accepted0/flag0/note0 hold the frame's own verdict
     (detector + inverted-image check + match quality); rescore() starts from it each time."""
     d = s.to_dict()
@@ -450,6 +452,8 @@ def streak_record(s, neg_snr: float, opts: ScanOpts, poor: bool) -> dict:
             reason = f"not clearly above this frame's inverted-image level (neg SNR {neg_snr:.1f}): check"
         elif poor:
             reason = "poor match to the master in this frame: check manually"
+        elif master and s.line_snr < opts.faint_review_snr:
+            reason = f"faint trail (SNR {s.line_snr:.0f}): meteor or satellite? check"
         if reason:
             d["accepted"] = False
             d["flag"] = "check"
@@ -522,7 +526,7 @@ def scan_frame(path: str, cfg: dict | None = None) -> dict:
             match = {"mode": "median"}
             poor = False
         neg_snr = max([s.line_snr for s in neg], default=0.0) if opts.neg_check else 0.0
-        recs = [streak_record(s, neg_snr, opts, poor) for s in streaks]
+        recs = [streak_record(s, neg_snr, opts, poor, master=(mode == "master")) for s in streaks]
         rec["streaks"] = recs
         rec["flags"] = {"neg_snr": round(float(neg_snr), 2), "poor_match": bool(poor)}
         if neg:
