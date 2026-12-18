@@ -1,0 +1,66 @@
+"""Median reference frame for a set of registered subs.
+
+Subtracting the per-pixel median of the set from each sub cancels stars,
+nebulosity and gradients, so only things that changed between frames
+(meteors, satellites, planes) are left.
+"""
+from __future__ import annotations
+
+import hashlib
+import os
+from pathlib import Path
+from typing import Callable
+
+import numpy as np
+
+from xisf import open_xisf
+
+CACHE_DIR = Path(os.environ.get("XISF_METEOR_CACHE", Path.home() / ".cache" / "xisf_meteor"))
+
+
+def _key(paths: list[Path]) -> str:
+    h = hashlib.sha1()
+    for p in sorted(paths):
+        st = p.stat()
+        h.update(f"{p.resolve()}|{st.st_size}|{int(st.st_mtime)}\n".encode())
+    return h.hexdigest()[:16]
+
+
+def _source(path: Path):
+    """(C, H, W, getter(y0, y1) -> (C, rows, W)) for the first image of a file."""
+    im = open_xisf(path).images[0]
+    mm = im.memmap()
+    if mm is None:  # compressed or unusual layout: load it whole
+        d = im.normalized()
+        return im.channels, im.height, im.width, lambda a, b: d[:, a:b]
+    return im.channels, im.height, im.width, lambda a, b: np.asarray(mm[:, a:b], dtype=np.float32)
+
+
+def build_reference(paths: list[Path], progress: Callable[[float, str], None] | None = None,
+                    use_cache: bool = True, step: int = 128) -> np.ndarray:
+    """Per-pixel, per-channel median of all frames: (C, H, W) float32. Cached on disk."""
+    paths = [Path(p) for p in paths]
+    if len(paths) < 3:
+        raise ValueError("Need at least 3 frames to build a reference")
+    cache = CACHE_DIR / f"refc_{_key(paths)}.npy"
+    if use_cache and cache.exists():
+        if progress:
+            progress(1.0, "Loaded cached reference")
+        return np.load(cache)
+    srcs = [_source(p) for p in paths]
+    C, H, W = srcs[0][:3]
+    bad = [p.name for p, s in zip(paths, srcs) if tuple(s[:3]) != (C, H, W)]
+    if bad:
+        raise ValueError(f"Frames differ in size (are they registered?): {', '.join(bad[:5])}")
+    ref = np.empty((C, H, W), np.float32)
+    for y in range(0, H, step):
+        stack = np.stack([s[3](y, y + step) for s in srcs])   # (N, C, rows, W)
+        ref[:, y:y + step] = np.median(stack, axis=0)
+        if progress:
+            progress(min(1.0, (y + step) / H), f"Building median reference ({len(paths)} frames)")
+    if use_cache:
+        CACHE_DIR.mkdir(parents=True, exist_ok=True)
+        tmp = cache.with_suffix(".tmp.npy")
+        np.save(tmp, ref)
+        tmp.replace(cache)
+    return ref

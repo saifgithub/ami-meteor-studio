@@ -1,0 +1,633 @@
+"""XISF Meteor Studio — local web app.
+
+Run:   python3 app.py [optional/path/to/file.xisf]
+Open:  http://127.0.0.1:8765
+"""
+from __future__ import annotations
+
+import io
+import json
+import re
+import os
+import sys
+import threading
+import time
+import warnings
+import webbrowser
+from pathlib import Path
+
+import numpy as np
+import uvicorn
+from fastapi import FastAPI, HTTPException
+from fastapi.responses import FileResponse, JSONResponse, Response
+from PIL import Image
+from pydantic import BaseModel
+from scipy import ndimage as ndi
+
+from detect import DetectParams, Streak, detect, radiant, reference_params, streak_mask
+from reference import build_reference
+from meteor_layer import meteor_layer
+from xisf import FITSKeyword, XISFFile, open_xisf
+
+warnings.filterwarnings("ignore", category=RuntimeWarning)
+
+HERE = Path(__file__).parent
+app = FastAPI(title="XISF Meteor Studio")
+LOCK = threading.Lock()
+
+
+class State:
+    doc: XISFFile | None = None
+    stretch: dict[tuple[int, str], tuple] = {}
+    originals: dict[int, np.ndarray] = {}   # pre-edit copies for revert
+    dirty: set[int] = set()
+    ref: np.ndarray | None = None          # median luminance of a frame set
+    ref_info: dict | None = None
+    batch: dict = {"state": "idle"}
+
+
+S = State()
+BATCH_CANCEL = threading.Event()
+
+
+# ---------------------------------------------------------------- helpers
+def _doc() -> XISFFile:
+    if S.doc is None:
+        raise HTTPException(400, "No file open")
+    return S.doc
+
+
+def _is_rejection(img) -> bool:
+    return (img.image_type or "").lower().startswith("rejection") or (img.id or "").startswith("rejection")
+
+
+def _mtf(m, x):
+    return ((m - 1) * x) / (((2 * m - 1) * x) - m)
+
+
+def _stretch_params(i: int, mode: str):
+    key = (i, mode)
+    if key in S.stretch:
+        return S.stretch[key]
+    img = _doc().images[i]
+    d = img.normalized()
+    sub = d[:, ::4, ::4]
+    params = []
+    for c in sub:
+        if mode == "linear":
+            lo, hi = np.percentile(c, [0.5, 99.9])
+            params.append((float(lo), float(max(hi, lo + 1e-6)), 0.5))
+            continue
+        med = float(np.median(c))
+        mad = float(np.median(np.abs(c - med))) * 1.4826
+        if _is_rejection(img):
+            # rejection maps: show fraction rejected, saturating at ~2 frames
+            hi = float(np.percentile(c, 99.99)) or 1.0
+            params.append((0.0, max(hi * 0.5, 1e-6), 0.5))
+            continue
+        lo = max(med - 2.8 * mad, float(c.min()))
+        hi = 1.0 if img.bounds in (None, (0.0, 1.0)) else float(c.max())
+        hi = max(hi, med + 1e-6)
+        x = (med - lo) / (hi - lo)
+        m = float(_mtf(0.25, x)) if 0 < x < 1 else 0.5
+        params.append((lo, hi, m))
+    S.stretch[key] = params
+    return params
+
+
+def _render(i: int, region=None, outw: int = 1600, mode: str = "auto", channel: str = "rgb") -> bytes:
+    img = _doc().images[i]
+    d = img.normalized()
+    H, W = d.shape[1:]
+    x, y, w, h = region or (0, 0, W, H)
+    x, y = max(0, int(x)), max(0, int(y))
+    w, h = min(int(w), W - x), min(int(h), H - y)
+    if w <= 0 or h <= 0:
+        raise HTTPException(400, "empty region")
+    step = max(1, int(w // max(outw, 1)))
+    view = d[:, y:y + h, x:x + w]
+    if step > 1:
+        hh, ww = (h // step) * step, (w // step) * step
+        view = view[:, :hh, :ww].reshape(view.shape[0], hh // step, step, ww // step, step).mean(axis=(2, 4))
+    params = _stretch_params(i, mode)
+    out = []
+    for c, (lo, hi, m) in zip(view, params):
+        v = np.clip((c - lo) / (hi - lo), 0, 1)
+        if mode != "linear" and abs(m - 0.5) > 1e-6:
+            v = _mtf(m, v)
+        out.append(v)
+    if channel in ("r", "g", "b") and len(out) == 3:
+        out = [out["rgb".index(channel)]]
+    if channel == "lum" or len(out) == 1:
+        arr = np.mean(out, axis=0) if len(out) > 1 else out[0]
+        pil = Image.fromarray((arr * 255).astype(np.uint8), "L")
+    else:
+        arr = np.stack(out[:3], axis=-1)
+        pil = Image.fromarray((arr * 255).astype(np.uint8), "RGB")
+    if pil.width > outw:
+        pil = pil.resize((outw, max(1, round(pil.height * outw / pil.width))), Image.LANCZOS)
+    buf = io.BytesIO()
+    pil.save(buf, "JPEG", quality=88)
+    return buf.getvalue()
+
+
+def _info():
+    doc = _doc()
+    images = []
+    for i, im in enumerate(doc.images):
+        props = {}
+        for k, v in im.properties.items():
+            sv = v if isinstance(v, str) else json.dumps(v)
+            props[k] = sv if len(sv) < 400 else sv[:400] + f"… ({len(sv)} chars)"
+        images.append({
+            "index": i, "id": im.id, "width": im.width, "height": im.height,
+            "channels": im.channels, "sampleFormat": im.sample_format,
+            "colorSpace": im.color_space, "imageType": im.image_type,
+            "rejection": _is_rejection(im), "edited": i in S.dirty,
+            "keywords": [k.__dict__ for k in im.keywords], "properties": props,
+        })
+    saved = None
+    for im in doc.images:
+        if "Meteor:Streaks" in im.properties:
+            try:
+                saved = json.loads(im.properties["Meteor:Streaks"])
+            except Exception:
+                pass
+    return {"path": str(doc.path), "size": doc.path.stat().st_size, "images": images,
+            "properties": {k: (v if isinstance(v, str) else json.dumps(v)) for k, v in doc.properties.items()},
+            "savedStreaks": saved,
+            "refMatch": any(_ref_for(im) is not None for im in doc.images),
+            "reference": S.ref_info}
+
+
+def _streaks_from(payload: list[dict]) -> list[Streak]:
+    out = []
+    for d in payload:
+        d = dict(d)
+        d.setdefault("id", len(out) + 1)
+        d.setdefault("accepted", True)
+        d.setdefault("line_snr", 0.0)
+        d.setdefault("coverage", 0.0)
+        d.setdefault("mean_signal", 0.0)
+        d.setdefault("snr", 0.0)
+        d.setdefault("source", "manual")
+        d.setdefault("width", 4.0)
+        d["length"] = float(np.hypot(d["x2"] - d["x1"], d["y2"] - d["y1"]))
+        d["angle"] = float(np.degrees(np.arctan2(d["y2"] - d["y1"], d["x2"] - d["x1"])))
+        allowed = Streak.__dataclass_fields__.keys()
+        out.append(Streak(**{k: v for k, v in d.items() if k in allowed}))
+    return out
+
+
+# ---------------------------------------------------------------- routes
+@app.get("/")
+def index():
+    return FileResponse(HERE / "static" / "index.html")
+
+
+@app.get("/api/browse")
+def browse(path: str = ""):
+    p = Path(path).expanduser() if path else (S.doc.path.parent if S.doc else Path.cwd())
+    if p.is_file():
+        p = p.parent
+    if not p.is_dir():
+        raise HTTPException(404, f"Not a folder: {p}")
+    dirs, files = [], []
+    try:
+        for e in sorted(p.iterdir(), key=lambda e: e.name.lower()):
+            if e.name.startswith("."):
+                continue
+            if e.is_dir():
+                dirs.append(e.name)
+            elif e.suffix.lower() == ".xisf":
+                files.append({"name": e.name, "size": e.stat().st_size})
+    except PermissionError:
+        raise HTTPException(403, "Permission denied")
+    return {"path": str(p), "parent": str(p.parent), "dirs": dirs, "files": files}
+
+
+class OpenReq(BaseModel):
+    path: str
+
+
+@app.post("/api/open")
+def open_file(req: OpenReq):
+    with LOCK:
+        try:
+            doc = open_xisf(Path(req.path).expanduser())
+        except Exception as e:
+            raise HTTPException(400, f"Cannot open: {e}")
+        S.doc, S.stretch, S.originals, S.dirty = doc, {}, {}, set()
+        return _info()
+
+
+@app.get("/api/info")
+def info():
+    return _info()
+
+
+@app.get("/api/preview")
+def preview(image: int = 0, outw: int = 2000, stretch: str = "auto", channel: str = "rgb"):
+    with LOCK:
+        return Response(_render(image, None, outw, stretch, channel), media_type="image/jpeg",
+                        headers={"Cache-Control": "no-store"})
+
+
+@app.get("/api/crop")
+def crop(image: int, x: float, y: float, w: float, h: float, outw: int = 1200,
+         stretch: str = "auto", channel: str = "rgb"):
+    with LOCK:
+        return Response(_render(image, (x, y, w, h), outw, stretch, channel), media_type="image/jpeg",
+                        headers={"Cache-Control": "no-store"})
+
+
+@app.get("/api/pixel")
+def pixel(image: int, x: int, y: int):
+    im = _doc().images[image]
+    if not (0 <= x < im.width and 0 <= y < im.height):
+        return {"values": None}
+    return {"values": [float(c[y, x]) for c in im.data]}
+
+
+class DetectReq(BaseModel):
+    image: int
+    params: dict = {}
+    reference: bool = False
+
+
+def _ref_for(im) -> np.ndarray | None:
+    if S.ref is None or S.ref.shape[-2:] != (im.height, im.width) or _is_rejection(im):
+        return None
+    return S.ref
+
+
+@app.post("/api/detect")
+def run_detect(req: DetectReq):
+    with LOCK:
+        doc = _doc()
+        im = doc.images[req.image]
+        ref = _ref_for(im) if req.reference else None
+        if req.reference and ref is None:
+            raise HTTPException(400, "No matching reference: scan this frame's folder first (Batch tab)")
+        base = reference_params() if ref is not None else DetectParams()
+        fields = DetectParams.__dataclass_fields__
+        p = DetectParams(**{**base.__dict__, **{k: type(getattr(base, k))(v) for k, v in req.params.items() if k in fields}})
+        t = time.time()
+        streaks, inf = detect(im.data, "rejection" if _is_rejection(im) else "image", p,
+                              source=im.id or str(req.image), reference=ref)
+        inf["reference"] = ref is not None
+        inf["seconds"] = round(time.time() - t, 2)
+        return {"streaks": [s.to_dict() for s in streaks], "info": inf}
+
+
+class StreakList(BaseModel):
+    streaks: list[dict]
+
+
+@app.post("/api/radiant")
+def calc_radiant(req: StreakList):
+    return {"radiant": radiant(_streaks_from(req.streaks))}
+
+
+class RemoveReq(BaseModel):
+    image: int
+    streaks: list[dict]
+    pad: float = 4.0
+
+
+@app.post("/api/remove_streaks")
+def remove_streaks(req: RemoveReq):
+    """Replace pixels under accepted streaks with local background + noise."""
+    with LOCK:
+        im = _doc().images[req.image]
+        st = _streaks_from(req.streaks)
+        data = im.data
+        if req.image not in S.originals:
+            S.originals[req.image] = data.copy()
+        data = data.copy()
+        rng = np.random.default_rng(0)
+        H, W = data.shape[1:]
+        n = 0
+        for s in st:
+            if not s.accepted:
+                continue
+            m = streak_mask((H, W), [s], pad=req.pad)
+            ys, xs = np.nonzero(m)
+            if ys.size == 0:
+                continue
+            y0, y1 = max(ys.min() - 40, 0), min(ys.max() + 41, H)
+            x0, x1 = max(xs.min() - 40, 0), min(xs.max() + 41, W)
+            mm = m[y0:y1, x0:x1]
+            ring = ndi.binary_dilation(mm, iterations=12) & ~mm
+            for c in range(data.shape[0]):
+                blk = data[c, y0:y1, x0:x1].astype(np.float32)
+                # nearest-valid fill, then smooth -> background estimate
+                idx = ndi.distance_transform_edt(mm, return_distances=False, return_indices=True)
+                filled = blk[idx[0], idx[1]]
+                bg = ndi.median_filter(filled, size=9)
+                vals = blk[ring]
+                sig = float(np.median(np.abs(vals - np.median(vals)))) * 1.4826 if vals.size else 0.0
+                noise = rng.normal(0, sig, size=int(mm.sum())).astype(np.float32)
+                blk[mm] = bg[mm] + noise
+                if np.issubdtype(data.dtype, np.integer):
+                    info = np.iinfo(data.dtype)
+                    blk = np.clip(np.round(blk), info.min, info.max)
+                data[c, y0:y1, x0:x1] = blk.astype(data.dtype)
+            n += 1
+        im.data = data
+        S.dirty.add(req.image)
+        S.stretch = {k: v for k, v in S.stretch.items() if k[0] != req.image}
+        return {"removed": n}
+
+
+class RevertReq(BaseModel):
+    image: int
+
+
+@app.post("/api/revert")
+def revert(req: RevertReq):
+    with LOCK:
+        if req.image in S.originals:
+            _doc().images[req.image].data = S.originals.pop(req.image)
+            S.dirty.discard(req.image)
+            S.stretch = {k: v for k, v in S.stretch.items() if k[0] != req.image}
+        return {"ok": True}
+
+
+class KeywordsReq(BaseModel):
+    image: int
+    keywords: list[dict]
+
+
+@app.post("/api/keywords")
+def set_keywords(req: KeywordsReq):
+    with LOCK:
+        im = _doc().images[req.image]
+        im.keywords = [FITSKeyword(str(k.get("name", "")).upper()[:8], str(k.get("value", "")),
+                                   str(k.get("comment", ""))) for k in req.keywords if k.get("name")]
+        S.dirty.add(req.image)
+        return {"ok": True, "count": len(im.keywords)}
+
+
+class SaveReq(BaseModel):
+    path: str
+    images: list[int] | None = None
+    streaks: list[dict] = []
+    embed_streaks: bool = True
+    overwrite: bool = False
+
+
+@app.post("/api/save")
+def save(req: SaveReq):
+    with LOCK:
+        doc = _doc()
+        out = Path(req.path).expanduser()
+        if out.suffix.lower() != ".xisf":
+            out = out.with_suffix(".xisf")
+        if out.exists() and not req.overwrite:
+            raise HTTPException(409, f"{out.name} already exists")
+        if out.resolve() == doc.path.resolve():
+            raise HTTPException(409, "Refusing to overwrite the open source file; choose a new name")
+        idx = req.images if req.images else list(range(len(doc.images)))
+        imgs = [doc.images[i] for i in idx]
+        extra = None
+        if req.embed_streaks:
+            st = [s for s in req.streaks if s.get("accepted", True)]
+            extra = {"Meteor:Streaks": json.dumps(st), "Meteor:Count": str(len(st))}
+            kw = [k for k in imgs[0].keywords if k.name != "METEORS"]
+            kw.append(FITSKeyword("METEORS", str(len(st)), "Meteor streaks identified"))
+            imgs[0].keywords = kw
+        t = time.time()
+        doc.save(out, imgs, extra)
+        return {"path": str(out), "bytes": out.stat().st_size, "seconds": round(time.time() - t, 1)}
+
+
+class MaskReq(BaseModel):
+    path: str
+    image: int
+    streaks: list[dict]
+    pad: float = 4.0
+    fmt: str = "png"
+
+
+@app.post("/api/export_mask")
+def export_mask(req: MaskReq):
+    with LOCK:
+        im = _doc().images[req.image]
+        m = streak_mask((im.height, im.width), _streaks_from(req.streaks), pad=req.pad)
+        out = Path(req.path).expanduser()
+        if req.fmt == "xisf":
+            # minimal standalone XISF mask (Float32 gray)
+            from xisf import SIGNATURE
+            import struct
+            data = m.astype(np.float32)
+            xml = (f'<?xml version="1.0" encoding="UTF-8"?><xisf version="1.0" xmlns="http://www.pixinsight.com/xisf">'
+                   f'<Image geometry="{im.width}:{im.height}:1" sampleFormat="Float32" bounds="0:1" colorSpace="Gray" '
+                   f'location="attachment:4096:{data.nbytes}"/></xisf>').encode()
+            out = out.with_suffix(".xisf")
+            with open(out, "wb") as f:
+                f.write(SIGNATURE + struct.pack("<I", len(xml)) + b"\0" * 4 + xml)
+                f.write(b"\0" * (4096 - f.tell()))
+                f.write(data.tobytes())
+        else:
+            out = out.with_suffix(".png")
+            Image.fromarray((m * 255).astype(np.uint8)).save(out)
+        return {"path": str(out), "pixels": int(m.sum())}
+
+
+# ---------------------------------------------------------------- batch
+class BatchReq(BaseModel):
+    folder: str
+    pattern: str = ""   # empty = auto: largest group of frames with the same processing suffix
+    use_cache: bool = True
+
+
+def _frame_set(folder: Path, pattern: str) -> list[Path]:
+    """Frames to use. With no pattern: skip stacks, group files by their
+    processing suffix (10X09078_c_d_r -> c_d_r) and take the largest group,
+    so calibrated and uncalibrated copies of the same frame are not mixed.
+    Then keep the files whose first image has the most common geometry."""
+    files = [f for f in sorted(folder.glob(pattern or "*.xisf"))
+             if not f.name.startswith(".") and not f.name.endswith("_meteors.xisf")]
+    if not pattern:
+        files = [f for f in files if not re.search(r"integration|master|stack|drizzle", f.stem, re.I)]
+        groups: dict[str, list[Path]] = {}
+        for f in files:
+            groups.setdefault(f.stem.split("_", 1)[1] if "_" in f.stem else "", []).append(f)
+        if groups:
+            # prefer the most-processed copy (c_d_r over d_r) if it is nearly as big
+            big = max(len(g) for g in groups.values())
+            files = max((g for g in groups.values() if len(g) >= 0.8 * big),
+                        key=lambda g: (len(g[0].stem.split("_", 1)[-1]), len(g)))
+    geo: dict[Path, tuple] = {}
+    for f in files:
+        try:
+            im = open_xisf(f).images[0]
+            geo[f] = (im.width, im.height, im.channels)
+        except Exception:
+            continue
+    if not geo:
+        return []
+    vals = list(geo.values())
+    common = max(set(vals), key=vals.count)
+    return [f for f, g in geo.items() if g == common]
+
+
+def _batch_run(folder: Path, pattern: str, use_cache: bool):
+    B = S.batch
+    try:
+        files = _frame_set(folder, pattern)
+        if len(files) < 3:
+            raise ValueError(f"Found {len(files)} matching frames in {folder}; need at least 3 registered subs")
+        B.update(total=len(files), message="Building median reference",
+                 using=f"{len(files)} files like {files[0].name}")
+
+        def prog(f, m):
+            B.update(progress=0.3 * f, message=m)
+            if BATCH_CANCEL.is_set():
+                raise InterruptedError
+        ref = build_reference(files, prog, use_cache=use_cache)
+        S.ref, S.ref_info = ref, {"folder": str(folder), "frames": len(files), "shape": list(ref.shape)}
+        p = reference_params()
+        for n, f in enumerate(files):
+            if BATCH_CANCEL.is_set():
+                raise InterruptedError
+            B.update(progress=0.3 + 0.7 * n / len(files), message=f"Detecting {n + 1}/{len(files)}: {f.name}")
+            t = time.time()
+            streaks, _ = detect(open_xisf(f).images[0].data, "image", p, source=f.name, reference=ref)
+            B["frames"].append({"path": str(f), "name": f.name, "seconds": round(time.time() - t, 1),
+                                "accepted": sum(s.accepted for s in streaks),
+                                "candidates": sum(not s.accepted for s in streaks),
+                                "streaks": [s.to_dict() for s in streaks]})
+        B.update(state="done", progress=1.0, message=f"Done: {len(files)} frames")
+    except InterruptedError:
+        B.update(state="cancelled", message="Cancelled")
+    except Exception as e:
+        B.update(state="error", message=str(e))
+
+
+@app.post("/api/batch/start")
+def batch_start(req: BatchReq):
+    folder = Path(req.folder).expanduser()
+    if folder.is_file():
+        folder = folder.parent
+    if not folder.is_dir():
+        raise HTTPException(404, f"Not a folder: {folder}")
+    if S.batch.get("state") == "running":
+        raise HTTPException(409, "A batch is already running")
+    BATCH_CANCEL.clear()
+    S.batch = {"state": "running", "folder": str(folder), "progress": 0.0, "message": "Reading headers",
+               "total": 0, "frames": [], "started": time.time()}
+    threading.Thread(target=_batch_run, args=(folder, req.pattern, req.use_cache), daemon=True).start()
+    return batch_status()
+
+
+@app.get("/api/batch")
+def batch_status():
+    out = {k: v for k, v in S.batch.items()}
+    out["reference"] = S.ref_info
+    return JSONResponse(out)
+
+
+@app.post("/api/batch/cancel")
+def batch_cancel():
+    BATCH_CANCEL.set()
+    return {"ok": True}
+
+
+# ---------------------------------------------------------------- meteor-only export
+class ExportFrame(BaseModel):
+    path: str
+    streaks: list[dict]
+
+
+class ExportReq(BaseModel):
+    frames: list[ExportFrame]
+    out_dir: str
+    per_frame: bool = True
+    combined: bool = True
+    combine: str = "max"        # max | sum
+    pad: float = 8.0
+    extend: float = 15.0
+    feather: float = 3.0
+    overwrite: bool = False
+
+
+@app.post("/api/export_meteors")
+def export_meteors(req: ExportReq):
+    """Write meteor-only XISF layers: frame minus the set's median reference,
+    kept inside the accepted trails, zero elsewhere."""
+    if S.ref is None or S.ref.ndim != 3:
+        raise HTTPException(400, "No colour reference: scan the subs folder first (Batch tab)")
+    out_dir = Path(req.out_dir).expanduser()
+    if not out_dir.is_absolute():
+        raise HTTPException(400, "Give the output folder as a full path, e.g. /Volumes/…/meteor_layers")
+    frames = [f for f in req.frames if any(d.get("accepted", True) for d in f.streaks)]
+    if not frames:
+        raise HTTPException(400, "No accepted streaks to export")
+    sources = {Path(f.path).resolve() for f in req.frames}
+    targets = []
+    if req.per_frame:
+        targets += [out_dir / (Path(f.path).stem + "_meteor.xisf") for f in frames]
+    if req.combined:
+        targets.append(out_dir / "meteors_combined.xisf")
+    for t in targets:
+        if t.resolve() in sources:
+            raise HTTPException(400, f"Refusing to overwrite a source frame: {t}")
+        if t.exists() and not req.overwrite:
+            raise HTTPException(409, f"{t.name} already exists in {out_dir} (tick 'Replace existing')")
+    out_dir.mkdir(parents=True, exist_ok=True)
+    t0 = time.time()
+    combo, template, written, all_streaks = None, None, [], []
+    for f in frames:
+        doc = open_xisf(f.path)
+        im = doc.images[0]
+        if S.ref.shape != im.data.shape:
+            raise HTTPException(400, f"{Path(f.path).name}: size {im.data.shape} does not match the reference {S.ref.shape}")
+        streaks = [s for s in _streaks_from(f.streaks) if s.accepted]
+        layer = meteor_layer(im.normalized(), S.ref, streaks, req.pad, req.extend, req.feather)
+        if req.combined:
+            if combo is None:
+                combo = layer.copy()
+            elif req.combine == "sum":
+                combo += layer
+            else:
+                np.maximum(combo, layer, out=combo)
+            all_streaks += [{**s.to_dict(), "frame": Path(f.path).name} for s in streaks]
+            template = template or f.path
+        if req.per_frame:
+            im.data = layer
+            out = out_dir / (Path(f.path).stem + "_meteor.xisf")
+            doc.save(out, images=[im], extra_properties={
+                "Meteor:Layer": f"{Path(f.path).name} minus the per-pixel median of {S.ref_info['frames']} frames, "
+                                f"inside the accepted trails only (zero elsewhere). Add onto a master (PixelMath $T + layer).",
+                "Meteor:Streaks": json.dumps([s.to_dict() for s in streaks]),
+                "Meteor:Count": str(len(streaks))})
+            written.append(str(out))
+    if req.combined and combo is not None:
+        doc = open_xisf(template)
+        im = doc.images[0]
+        im.data = np.clip(combo, 0, 1) if req.combine == "sum" else combo
+        out = out_dir / "meteors_combined.xisf"
+        doc.save(out, images=[im], extra_properties={
+            "Meteor:Layer": f"{req.combine} of the meteor-only layers of {len(frames)} frames. "
+                            f"Header copied from {Path(template).name}. Add onto a master (PixelMath $T + layer).",
+            "Meteor:Streaks": json.dumps(all_streaks),
+            "Meteor:Count": str(len(all_streaks))})
+        written.append(str(out))
+    return {"written": written, "frames": len(frames), "seconds": round(time.time() - t0, 1)}
+
+
+def main():
+    port = int(os.environ.get("PORT", 8765))
+    if len(sys.argv) > 1:
+        S.doc = open_xisf(sys.argv[1])
+    url = f"http://127.0.0.1:{port}"
+    print(f"XISF Meteor Studio → {url}")
+    if os.environ.get("NO_BROWSER") is None:
+        threading.Timer(1.0, lambda: webbrowser.open(url)).start()
+    uvicorn.run(app, host="127.0.0.1", port=port, log_level="warning")
+
+
+if __name__ == "__main__":
+    main()

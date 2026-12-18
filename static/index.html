@@ -1,0 +1,679 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>XISF Meteor Studio</title>
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<style>
+:root{
+  --bg:#0d0f12; --panel:#15181d; --panel2:#1b1f26; --line:#2a2f38; --text:#d9dde3; --dim:#8a93a0;
+  --accent:#ff6a3d; --cand:#f2c14e; --sel:#4fd1ff; --ok:#5bd68a; --bad:#ff5a6a;
+  --mono: ui-monospace, "SF Mono", Menlo, monospace;
+}
+*{box-sizing:border-box}
+html,body{margin:0;height:100%;background:var(--bg);color:var(--text);font:13px/1.4 -apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif}
+button,input,select{font:inherit;color:inherit}
+button{background:var(--panel2);border:1px solid var(--line);border-radius:6px;padding:5px 10px;cursor:pointer}
+button:hover{border-color:#3d4450}
+button.primary{background:var(--accent);border-color:var(--accent);color:#120804;font-weight:600}
+button.primary:disabled{opacity:.5;cursor:default}
+button.on{border-color:var(--sel);color:var(--sel)}
+input[type=text],input[type=number],select{background:#0f1216;border:1px solid var(--line);border-radius:5px;padding:4px 6px}
+input[type=number]{width:72px}
+#app{display:grid;grid-template-rows:44px 1fr 24px;grid-template-columns:230px 1fr 360px;height:100vh}
+header{grid-column:1/4;display:flex;align-items:center;gap:10px;padding:0 12px;border-bottom:1px solid var(--line);background:var(--panel)}
+header .brand{font-weight:700;letter-spacing:.3px}
+header .brand span{color:var(--accent)}
+#path{flex:1;font-family:var(--mono);font-size:12px;color:var(--dim);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+aside{background:var(--panel);overflow:auto;border-right:1px solid var(--line)}
+#right{border-right:0;border-left:1px solid var(--line);display:flex;flex-direction:column}
+.sec{padding:10px 12px;border-bottom:1px solid var(--line)}
+.sec h3{margin:0 0 8px;font-size:11px;text-transform:uppercase;letter-spacing:.8px;color:var(--dim);font-weight:600}
+.imgitem{padding:7px 8px;border-radius:6px;cursor:pointer;border:1px solid transparent;margin-bottom:4px}
+.imgitem:hover{background:var(--panel2)}
+.imgitem.active{border-color:var(--accent);background:var(--panel2)}
+.imgitem .t{font-weight:600}
+.imgitem .s{color:var(--dim);font-size:11px;font-family:var(--mono)}
+.tag{display:inline-block;font-size:10px;padding:0 5px;border-radius:3px;background:#2b2230;color:#e7a6ff;margin-left:4px}
+.tag.ed{background:#2e2414;color:var(--cand)}
+.row{display:flex;align-items:center;gap:6px;margin:5px 0}
+.row label{flex:1;color:var(--dim)}
+#viewer{position:relative;overflow:hidden;background:#050607}
+#cv{position:absolute;inset:0;width:100%;height:100%;cursor:grab}
+#cv.draw{cursor:crosshair}
+#hud{position:absolute;left:10px;bottom:10px;font-family:var(--mono);font-size:11px;background:#000a;padding:4px 8px;border-radius:5px;pointer-events:none}
+#busy{position:absolute;inset:0;display:none;align-items:center;justify-content:center;background:#0008;font-size:14px}
+#busy.show{display:flex}
+#busy div{background:var(--panel);padding:14px 20px;border-radius:8px;border:1px solid var(--line)}
+.tabs{display:flex;border-bottom:1px solid var(--line)}
+.tabs button{flex:1;border:0;border-radius:0;background:none;padding:9px;color:var(--dim);border-bottom:2px solid transparent}
+.tabs button.on{color:var(--text);border-bottom-color:var(--accent)}
+.tab{display:none;overflow:auto;flex:1}
+.tab.on{display:block}
+#list{font-size:12px}
+.st{display:grid;grid-template-columns:28px 1fr auto;gap:6px;align-items:center;padding:6px 12px;border-bottom:1px solid #20242b;cursor:pointer}
+.st:hover{background:var(--panel2)}
+.st.sel{background:#14303b}
+.st .id{font-family:var(--mono);color:var(--dim)}
+.st .m{font-family:var(--mono);font-size:11px;color:var(--dim)}
+.st.rej .main{opacity:.45;text-decoration:line-through}
+.st .note{font-size:11px;color:var(--cand)}
+.fr{display:grid;grid-template-columns:1fr auto auto;gap:8px;align-items:center;padding:6px 12px;border-bottom:1px solid #20242b;cursor:pointer;font-family:var(--mono);font-size:12px}
+.fr:hover{background:var(--panel2)}
+.fr.cur{background:#14303b}
+.fr .n0{color:var(--dim)}
+.bar{height:6px;background:#20242b;border-radius:3px;overflow:hidden;margin-top:8px}
+.bar div{height:100%;background:var(--accent);width:0;transition:width .3s}
+.st .dot{display:inline-block;width:8px;height:8px;border-radius:50%;margin-right:5px;vertical-align:middle}
+.chk{width:22px;height:22px;padding:0;display:flex;align-items:center;justify-content:center;border-radius:5px}
+.chk.yes{background:#183424;border-color:var(--ok);color:var(--ok)}
+.stats{display:flex;gap:14px;font-family:var(--mono);font-size:12px}
+.stats b{color:var(--accent);font-size:16px}
+table.kw{width:100%;border-collapse:collapse;font-size:11px}
+table.kw td{padding:1px 2px;border-bottom:1px solid #20242b}
+table.kw input{width:100%;background:transparent;border:0;padding:3px;font-family:var(--mono);font-size:11px}
+table.kw input:focus{background:#0f1216;outline:1px solid var(--line)}
+.props{font-family:var(--mono);font-size:11px;word-break:break-all}
+.props div{padding:3px 0;border-bottom:1px solid #20242b}
+.props span{color:var(--dim)}
+footer{grid-column:1/4;border-top:1px solid var(--line);background:var(--panel);font-size:11px;color:var(--dim);padding:0 12px;display:flex;align-items:center;gap:16px}
+dialog{background:var(--panel);color:var(--text);border:1px solid var(--line);border-radius:10px;width:640px;max-width:92vw;padding:0}
+dialog::backdrop{background:#000a}
+#fb-list{height:380px;overflow:auto;font-family:var(--mono);font-size:12px}
+#fb-list div{padding:5px 12px;cursor:pointer}
+#fb-list div:hover{background:var(--panel2)}
+#fb-list .d{color:var(--sel)}
+.hint{color:var(--dim);font-size:11px}
+.msg{font-size:12px;margin-top:6px;min-height:16px;white-space:pre-line}
+.msg.err{color:var(--bad)} .msg.ok{color:var(--ok)}
+details summary{cursor:pointer;color:var(--dim);margin:4px 0}
+kbd{font-family:var(--mono);font-size:10px;border:1px solid var(--line);border-radius:3px;padding:0 4px;color:var(--dim)}
+</style>
+</head>
+<body>
+<div id="app">
+  <header>
+    <div class="brand">XISF <span>Meteor</span> Studio</div>
+    <button id="btnOpen">Open…</button>
+    <div id="path">No file open</div>
+  </header>
+
+  <aside id="left">
+    <div class="sec"><h3>Images in file</h3><div id="images" class="hint">Open an .xisf file</div></div>
+    <div class="sec"><h3>Display</h3>
+      <div class="row"><label>Stretch</label><select id="stretch"><option value="auto">Auto (STF)</option><option value="linear">Linear</option></select></div>
+      <div class="row"><label>Channel</label><select id="channel"><option value="rgb">RGB</option><option value="lum">Luminance</option><option value="r">R</option><option value="g">G</option><option value="b">B</option></select></div>
+      <div class="row"><label>Overlays</label><input type="checkbox" id="ovl" checked></div>
+      <div class="row"><label>Candidates</label><input type="checkbox" id="ovlCand" checked></div>
+      <div class="row"><label>Radiant lines</label><input type="checkbox" id="ovlRad"></div>
+      <div class="row"><button id="btnFit" style="flex:1">Fit <kbd>F</kbd></button><button id="btn100" style="flex:1">1:1 <kbd>1</kbd></button></div>
+    </div>
+    <div class="sec"><h3>Keys</h3>
+      <div class="hint" style="line-height:1.9">
+        <kbd>N</kbd>/<kbd>P</kbd> next / previous streak<br>
+        <kbd>A</kbd> accept · <kbd>R</kbd> reject · <kbd>⌫</kbd> delete<br>
+        <kbd>D</kbd> draw a streak (drag)<br>
+        scroll = zoom · drag = pan
+      </div>
+    </div>
+  </aside>
+
+  <main id="viewer">
+    <canvas id="cv"></canvas>
+    <div id="hud">—</div>
+    <div id="busy"><div id="busyText">Working…</div></div>
+  </main>
+
+  <aside id="right">
+    <div class="tabs"><button data-tab="t-met" class="on">Meteors</button><button data-tab="t-batch">Batch</button><button data-tab="t-hdr">Header</button><button data-tab="t-save">Save / Export</button></div>
+
+    <div class="tab on" id="t-met">
+      <div class="sec">
+        <div class="row"><label>Detect on</label><select id="detSrc" style="width:170px"></select></div>
+        <div class="row" title="Subtract the median of the frame set (built in the Batch tab) so stars cancel and only moving things remain"><label>Subtract set reference</label><input type="checkbox" id="useRef" disabled></div>
+        <details><summary>Detection settings</summary>
+          <div class="row"><label>Candidate threshold (trail SNR)</label><input type="number" id="p_min_line_snr" value="12" step="1"></div>
+          <div class="row"><label>Auto-accept above</label><input type="number" id="p_accept_snr" value="25" step="1"></div>
+          <div class="row"><label>Min length (px)</label><input type="number" id="p_min_length" value="60" step="10"></div>
+          <div class="row"><label>Filter threshold (σ)</label><input type="number" id="p_threshold" value="5" step="0.5"></div>
+          <div class="row"><label>Binning</label><input type="number" id="p_bin" value="4" min="1" max="8"></div>
+          <div class="row"><label>Line kernel (binned px)</label><input type="number" id="p_kernel_len" value="25" step="2"></div>
+          <div class="row"><label>Min coverage</label><input type="number" id="p_min_coverage" value="0.6" step="0.05"></div>
+          <div class="hint">Binning 2 finds shorter trails (slower). Lower thresholds find fainter trails and more noise.</div>
+        </details>
+        <div class="row" style="margin-top:8px"><button class="primary" id="btnDetect" style="flex:1" disabled>Find meteor streaks</button></div>
+        <div class="msg" id="detMsg"></div>
+      </div>
+      <div class="sec">
+        <div class="stats"><div><b id="nAcc">0</b> accepted</div><div><b id="nCand" style="color:var(--cand)">0</b> candidates</div></div>
+        <div class="hint" id="radTxt" style="margin-top:6px"></div>
+        <div class="row" style="margin-top:6px">
+          <button id="btnAccAll">Accept all</button><button id="btnRejCand">Reject candidates</button><button id="btnDraw">Draw <kbd>D</kbd></button>
+        </div>
+      </div>
+      <div id="list"></div>
+    </div>
+
+    <div class="tab" id="t-batch">
+      <div class="sec">
+        <h3>Scan a folder of registered subs</h3>
+        <div class="hint">Builds the per-pixel median of all frames (stars, nebulosity and gradients), subtracts it from each frame and finds what is left. Much more sensitive than single-frame detection. The reference is cached, so a second scan of the same folder is quicker.</div>
+        <div class="row" style="margin-top:8px"><input type="text" id="batchDir" style="flex:1" placeholder="/path/to/registered"></div>
+        <div class="row" title="Leave empty to pick the largest set of frames sharing a suffix such as _c_d_r"><label>Files</label><input type="text" id="batchPat" style="width:170px" placeholder="auto, or e.g. *_c_d_r.xisf"></div>
+        <div class="row"><button class="primary" id="btnBatch" style="flex:1">Scan folder</button><button id="btnBatchStop" disabled>Cancel</button></div>
+        <div class="bar"><div id="batchBar"></div></div>
+        <div class="msg" id="batchMsg"></div>
+      </div>
+      <div class="sec"><div class="stats"><div><b id="bFrames">0</b> frames</div><div><b id="bWith">0</b> with meteors</div><div><b id="bAcc">0</b> meteors</div></div>
+        <div class="hint" style="margin-top:6px">Click a frame to open it with its streaks. Yellow counts are candidates to review.</div></div>
+      <div class="sec">
+        <h3>Export meteors only</h3>
+        <div class="hint">Writes each frame minus the median reference, kept only inside its accepted trails (zero everywhere else), plus one file combining them all. The layers hold only light <i>above</i> the sky, so add them onto a clean master with PixelMath: <code>$T + meteors_combined</code> (same registration, same scale). "max" below only decides how overlapping trails from different frames merge.</div>
+        <div class="row" style="margin-top:8px"><input type="text" id="expDir" style="flex:1" placeholder="output folder"></div>
+        <div class="row"><label>One file per frame</label><input type="checkbox" id="expPer" checked></div>
+        <div class="row"><label>Combined file</label><select id="expComb"><option value="max">max (lighten)</option><option value="sum">sum</option><option value="">none</option></select></div>
+        <div class="row" title="Extra margin around each trail (px)"><label>Margin (px)</label><input type="number" id="expPad" value="8" step="1"></div>
+        <div class="row" title="Lengthen each trail at both ends to catch faint tails (px)"><label>Extend ends (px)</label><input type="number" id="expExt" value="15" step="5"></div>
+        <div class="row"><label>Replace existing</label><input type="checkbox" id="expOver"></div>
+        <div class="row"><button class="primary" id="btnExpAll" style="flex:1" disabled>Export all frames</button><button id="btnExpOne" disabled>This frame</button></div>
+        <div class="msg" id="expMsg"></div>
+      </div>
+      <div id="frames"></div>
+    </div>
+
+    <div class="tab" id="t-hdr">
+      <div class="sec">
+        <h3>FITS keywords — <span id="kwImg"></span></h3>
+        <table class="kw" id="kwTable"></table>
+        <div class="row" style="margin-top:8px"><button id="btnKwAdd">+ Keyword</button><button class="primary" id="btnKwApply">Apply edits</button></div>
+        <div class="msg" id="kwMsg"></div>
+        <div class="hint">Edits are kept in memory and written when you save.</div>
+      </div>
+      <div class="sec"><h3>Image properties</h3><div class="props" id="props"></div></div>
+    </div>
+
+    <div class="tab" id="t-save">
+      <div class="sec"><h3>Annotate &amp; save XISF</h3>
+        <div class="hint">Writes a new XISF with accepted streaks stored as the <code>Meteor:Streaks</code> property (JSON) and a <code>METEORS</code> FITS keyword. Includes keyword edits and any streak removal. The source file is never overwritten.</div>
+        <div class="row"><input type="text" id="savePath" style="flex:1"></div>
+        <div class="row"><label>Images to include</label></div>
+        <div id="saveImgs"></div>
+        <div class="row"><label>Overwrite if exists</label><input type="checkbox" id="saveOver"></div>
+        <button class="primary" id="btnSave" style="width:100%">Save XISF</button>
+        <div class="msg" id="saveMsg"></div>
+      </div>
+      <div class="sec"><h3>Remove streaks from an image</h3>
+        <div class="hint">Replaces pixels under accepted streaks with local background and matching noise, for single subs or a stack that kept a trail. Anything underneath, stars included, is replaced too.</div>
+        <div class="row"><label>Image</label><select id="remImg"></select></div>
+        <div class="row"><button id="btnRemove" style="flex:1">Remove accepted streaks</button><button id="btnRevert">Revert</button></div>
+        <div class="msg" id="remMsg"></div>
+      </div>
+      <div class="sec"><h3>Export</h3>
+        <div class="row"><button id="btnCsv" style="flex:1">Streaks CSV</button><button id="btnJson" style="flex:1">Streaks JSON</button></div>
+        <div class="row"><input type="text" id="maskPath" style="flex:1"></div>
+        <div class="row"><button id="btnMaskPng" style="flex:1">Mask PNG</button><button id="btnMaskXisf" style="flex:1">Mask XISF</button></div>
+        <div class="row"><button id="btnSnap" style="flex:1">Snapshot of view (PNG)</button></div>
+        <div class="msg" id="expMsg"></div>
+      </div>
+    </div>
+  </aside>
+  <footer><span id="fInfo">Ready</span><span id="fSel"></span></footer>
+</div>
+
+<dialog id="fb">
+  <div class="sec" style="display:flex;gap:6px"><input type="text" id="fbPath" style="flex:1"><button id="fbGo">Go</button></div>
+  <div id="fb-list"></div>
+  <div class="sec" style="display:flex;justify-content:flex-end;gap:6px;border:0"><span class="hint" style="flex:1" id="fbMsg"></span><button id="fbClose">Cancel</button></div>
+</dialog>
+
+<script>
+const $ = s => document.querySelector(s);
+const api = async (url, body) => {
+  const r = await fetch(url, body ? {method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify(body)} : {});
+  if (!r.ok) { let t = await r.text(); try { t = JSON.parse(t).detail } catch(e){}; throw new Error(t); }
+  return r.json();
+};
+const fmtBytes = n => n > 1e9 ? (n/1e9).toFixed(2)+' GB' : (n/1e6).toFixed(1)+' MB';
+
+const st = {
+  info:null, cur:0, streaks:[], sel:-1, radiant:null, drawMode:false,
+  view:{s:0.1, ox:0, oy:0}, preview:null, previewW:0, hi:null, hiKey:'', W:0, H:0,
+};
+const cv = $('#cv'), ctx = cv.getContext('2d');
+
+function busy(on, text){ $('#busy').classList.toggle('show', on); if(text) $('#busyText').textContent = text; }
+function msg(id, text, kind){ const e=$(id); e.textContent=text||''; e.className='msg '+(kind||''); }
+
+// ---------------------------------------------------------------- open
+async function openPath(p){
+  busy(true, 'Opening '+p.split('/').pop()+'…');
+  try {
+    const info = await api('/api/open', {path:p});
+    loadInfo(info);
+  } catch(e){ alert(e.message) } finally { busy(false) }
+}
+function loadInfo(info){
+  st.info = info; st.streaks = []; st.sel = -1; st.radiant = null;
+  $('#path').textContent = info.path + '  ·  ' + fmtBytes(info.size);
+  const rej = info.images.findIndex(i => i.id === 'rejection_high');
+  const opts = info.images.map(i => `<option value="${i.index}">${i.id||('image '+i.index)}${i.rejection?' (rejection)':''}</option>`).join('');
+  $('#detSrc').innerHTML = opts; $('#detSrc').value = rej >= 0 ? rej : 0;
+  $('#remImg').innerHTML = opts;
+  $('#btnDetect').disabled = false;
+  const base = info.path.replace(/\.xisf$/i,'');
+  $('#savePath').value = base + '_meteors.xisf';
+  $('#maskPath').value = base + '_meteor_mask.png';
+  $('#saveImgs').innerHTML = info.images.map(i => `<div class="row"><label>${i.id||i.index} <span class="hint">${i.imageType||''}</span></label><input type="checkbox" class="saveImg" value="${i.index}" ${i.rejection?'':'checked'}></div>`).join('');
+  if (info.savedStreaks){ st.streaks = info.savedStreaks.map(s => ({...s, accepted:true})); msg('#detMsg', `Loaded ${st.streaks.length} streaks saved in this file.`, 'ok'); updateRadiant(); }
+  else msg('#detMsg', rej>=0 ? 'This is a stacked master: meteors were rejected during integration, so detection runs on the rejection_high map.' : '');
+  setRefAvailable(info.refMatch);
+  if (!$('#batchDir').value) $('#batchDir').value = info.path.replace(/\/[^\/]*$/, '');
+  if (st.pendingStreaks){ st.streaks = st.pendingStreaks; st.pendingStreaks = null; updateRadiant();
+    const a = st.streaks.filter(t=>t.accepted).length;
+    msg('#detMsg', `Batch result: ${a} streaks and ${st.streaks.length-a} candidates (reference subtracted).`, 'ok'); }
+  renderImages(); selectImage(0); renderList(); renderFrames();
+}
+const DEF = {plain:{min_line_snr:12, accept_snr:25}, ref:{min_line_snr:8, accept_snr:13}};
+function setRefAvailable(ok){
+  const c = $('#useRef'); const was = c.checked;
+  c.disabled = !ok; c.checked = !!ok;
+  if (c.checked !== was) applyDefaults();
+}
+function applyDefaults(){
+  const d = $('#useRef').checked ? DEF.ref : DEF.plain;
+  Object.entries(d).forEach(([k,v]) => $('#p_'+k).value = v);
+}
+$('#useRef').onchange = applyDefaults;
+
+// ---------------------------------------------------------------- batch
+let batchTimer = null;
+function renderFrames(){
+  const B = st.batch; if (!B) return;
+  const fr = B.frames || [];
+  $('#bFrames').textContent = fr.length + (B.total && B.state==='running' ? '/'+B.total : '');
+  $('#bWith').textContent = fr.filter(f=>f.accepted).length;
+  $('#bAcc').textContent = fr.reduce((a,f)=>a+f.accepted,0);
+  const cur = st.info && st.info.path;
+  const ready = B.state === 'done' && !!B.reference;
+  $('#btnExpAll').disabled = !ready || !fr.some(f=>f.accepted); $('#btnExpOne').disabled = !ready || !curFrame();
+  if (!$('#expDir').value && B.folder) $('#expDir').value = B.folder.replace(/\/$/, '') + '/meteor_layers';
+  $('#frames').innerHTML = fr.map((f,i) => `<div class="fr ${f.path===cur?'cur':''}" data-i="${i}">
+      <div>${f.name.replace(/\.xisf$/i,'')}</div>
+      <div class="${f.accepted?'':'n0'}" style="${f.accepted?'color:var(--accent)':''}">${f.accepted} ✓</div>
+      <div class="${f.candidates?'':'n0'}" style="${f.candidates?'color:var(--cand)':''}">${f.candidates} ?</div></div>`).join('');
+  document.querySelectorAll('.fr').forEach(e => e.onclick = () => {
+    const f = st.batch.frames[+e.dataset.i];
+    st.pendingStreaks = f.streaks.map(t => ({...t}));
+    openPath(f.path);
+  });
+}
+async function pollBatch(){
+  try {
+    const B = await api('/api/batch'); st.batch = B;
+    $('#batchBar').style.width = ((B.progress||0)*100).toFixed(1)+'%';
+    const running = B.state === 'running';
+    $('#btnBatch').disabled = running; $('#btnBatchStop').disabled = !running;
+    const el = B.started && running ? ` · ${Math.round(Date.now()/1000 - B.started)} s` : '';
+    msg('#batchMsg', (B.message||'') + el + (B.using ? ` · ${B.using}` : ''), B.state==='error'?'err':(B.state==='done'?'ok':''));
+    renderFrames();
+    if (running) batchTimer = setTimeout(pollBatch, 1000);
+    else if (st.info) setRefAvailable(B.reference && B.reference.shape.slice(-2).join()===[st.info.images[0].height, st.info.images[0].width].join());
+  } catch(e){}
+}
+$('#btnBatch').onclick = async () => {
+  try { await api('/api/batch/start', {folder: $('#batchDir').value, pattern: $('#batchPat').value.trim()}); clearTimeout(batchTimer); pollBatch(); }
+  catch(e){ msg('#batchMsg', e.message, 'err') }
+};
+async function exportMeteors(frames, single){
+  const comb = single ? '' : $('#expComb').value;
+  busy(true, `Writing meteor layers for ${frames.length} frame(s)…`); msg('#expMsg', '');
+  try {
+    const r = await api('/api/export_meteors', {frames: frames.map(f => ({path:f.path, streaks:f.streaks})),
+      out_dir: $('#expDir').value, per_frame: single || $('#expPer').checked, combined: !!comb, combine: comb || 'max',
+      pad: +$('#expPad').value, extend: +$('#expExt').value, overwrite: $('#expOver').checked});
+    msg('#expMsg', `Wrote ${r.written.length} file(s) in ${r.seconds}s:\n` + r.written.map(w => w.split('/').pop()).join('\n'), 'ok');
+  } catch(e){ msg('#expMsg', e.message, 'err') } finally { busy(false) }
+}
+$('#btnExpAll').onclick = () => exportMeteors(st.batch.frames.filter(f => f.accepted));
+$('#btnExpOne').onclick = () => { const f = curFrame(); if (f) exportMeteors([f], true); };
+$('#btnBatchStop').onclick = () => api('/api/batch/cancel', {});
+function renderImages(){
+  $('#images').innerHTML = st.info.images.map(i => `
+    <div class="imgitem ${i.index===st.cur?'active':''}" data-i="${i.index}">
+      <div class="t">${i.id||('image '+i.index)}${i.rejection?'<span class="tag">rejection</span>':''}${i.edited?'<span class="tag ed">edited</span>':''}</div>
+      <div class="s">${i.width}×${i.height}×${i.channels} ${i.sampleFormat}</div>
+      <div class="s">${i.imageType||''} ${i.colorSpace}</div>
+    </div>`).join('');
+  document.querySelectorAll('.imgitem').forEach(e => e.onclick = () => selectImage(+e.dataset.i));
+}
+async function selectImage(i){
+  st.cur = i; renderImages(); renderHeader();
+  const im = st.info.images[i];
+  const first = !st.W;
+  st.W = im.width; st.H = im.height;
+  await loadPreview();
+  if (first || !st.preview) fit();
+  draw();
+}
+async function loadPreview(){
+  const im = st.info.images[st.cur];
+  const outw = Math.min(2400, im.width);
+  const url = `/api/preview?image=${st.cur}&outw=${outw}&stretch=${$('#stretch').value}&channel=${$('#channel').value}&t=${Date.now()}`;
+  busy(true, 'Rendering preview…');
+  try {
+    st.preview = await loadImg(url); st.previewW = st.preview.width; st.hi = null; st.hiKey='';
+  } finally { busy(false) }
+}
+const loadImg = url => new Promise((res, rej) => { const im = new Image(); im.onload = () => res(im); im.onerror = () => rej(new Error('image load failed')); im.src = url; });
+
+// ---------------------------------------------------------------- file browser
+async function browse(p){
+  try {
+    const r = await api('/api/browse?path='+encodeURIComponent(p||''));
+    $('#fbPath').value = r.path;
+    $('#fb-list').innerHTML = `<div class="d" data-d="${r.parent}">⬑ ..</div>` +
+      r.dirs.map(d => `<div class="d" data-d="${r.path}/${d}">▸ ${d}</div>`).join('') +
+      r.files.map(f => `<div data-f="${r.path}/${f.name}">${f.name} <span class="hint">${fmtBytes(f.size)}</span></div>`).join('') ||
+      '<div class="hint">empty</div>';
+    $('#fbMsg').textContent = `${r.files.length} XISF file(s)`;
+    document.querySelectorAll('#fb-list div').forEach(e => e.onclick = () => {
+      if (e.dataset.d) browse(e.dataset.d);
+      else if (e.dataset.f){ $('#fb').close(); openPath(e.dataset.f); }
+    });
+  } catch(e){ $('#fbMsg').textContent = e.message }
+}
+$('#btnOpen').onclick = () => { $('#fb').showModal(); browse(st.info ? st.info.path : ''); };
+$('#fbGo').onclick = () => { const p = $('#fbPath').value.trim(); p.toLowerCase().endsWith('.xisf') ? ($('#fb').close(), openPath(p)) : browse(p); };
+$('#fbPath').onkeydown = e => { if (e.key==='Enter') $('#fbGo').click(); };
+$('#fbClose').onclick = () => $('#fb').close();
+
+// ---------------------------------------------------------------- viewer
+let fitted = true;
+function resize(){ const r = cv.getBoundingClientRect(); cv.width = r.width*devicePixelRatio; cv.height = r.height*devicePixelRatio; if (fitted && st.W) fit(); else draw(); }
+new ResizeObserver(resize).observe($('#viewer'));
+function fit(){
+  const r = cv.getBoundingClientRect();
+  const s = Math.min(r.width/st.W, r.height/st.H) * 0.98;
+  st.view = {s, ox: -(r.width/s - st.W)/2, oy: -(r.height/s - st.H)/2};
+  fitted = true; draw();
+}
+function zoomTo(s, cx, cy){ // cx,cy image coords to center
+  const r = cv.getBoundingClientRect();
+  st.view = {s, ox: cx - r.width/2/s, oy: cy - r.height/2/s}; fitted = false; draw();
+}
+const toScreen = (x,y) => [(x - st.view.ox)*st.view.s, (y - st.view.oy)*st.view.s];
+const toImage = (sx,sy) => [sx/st.view.s + st.view.ox, sy/st.view.s + st.view.oy];
+
+let hiTimer = null;
+function draw(){
+  const dpr = devicePixelRatio; ctx.setTransform(dpr,0,0,dpr,0,0);
+  const r = cv.getBoundingClientRect();
+  ctx.fillStyle = '#050607'; ctx.fillRect(0,0,r.width,r.height);
+  if (!st.preview) return;
+  const {s, ox, oy} = st.view;
+  ctx.imageSmoothingEnabled = s < st.previewW/st.W;
+  ctx.drawImage(st.preview, -ox*s, -oy*s, st.W*s, st.H*s);
+  if (st.hi && st.hi.key === hiKeyNow()) {
+    const h = st.hi; ctx.imageSmoothingEnabled = false;
+    ctx.drawImage(h.img, (h.x-ox)*s, (h.y-oy)*s, h.w*s, h.h*s);
+  }
+  drawOverlays();
+  // request a full-res crop when zoomed past the preview resolution
+  clearTimeout(hiTimer);
+  if (s > (st.previewW/st.W)*1.15 && !(st.hi && st.hi.key === hiKeyNow())) hiTimer = setTimeout(fetchHi, 180);
+  $('#hud').textContent = `zoom ${(s*100).toFixed(s<0.1?1:0)}%`;
+}
+function visible(){
+  const r = cv.getBoundingClientRect(); const {s,ox,oy} = st.view;
+  const x = Math.max(0, Math.floor(ox)), y = Math.max(0, Math.floor(oy));
+  const x2 = Math.min(st.W, Math.ceil(ox + r.width/s)), y2 = Math.min(st.H, Math.ceil(oy + r.height/s));
+  return {x, y, w: x2-x, h: y2-y, outw: Math.min(Math.ceil((x2-x)*s*devicePixelRatio), 2600)};
+}
+const hiKeyNow = () => { const v = visible(); return [st.cur, v.x, v.y, v.w, v.h, v.outw, $('#stretch').value, $('#channel').value].join(','); };
+async function fetchHi(){
+  const v = visible(); if (v.w<=0||v.h<=0) return;
+  const key = hiKeyNow();
+  if (st.hiKey === key) return; st.hiKey = key;
+  const url = `/api/crop?image=${st.cur}&x=${v.x}&y=${v.y}&w=${v.w}&h=${v.h}&outw=${Math.max(64,v.outw)}&stretch=${$('#stretch').value}&channel=${$('#channel').value}`;
+  try { const img = await loadImg(url); if (hiKeyNow() === key){ st.hi = {img, key, ...v}; draw(); } } catch(e){}
+}
+function streakColor(t){ return t.accepted ? 'rgba(255,106,61,0.95)' : 'rgba(242,193,78,0.85)'; }
+function drawOverlays(){
+  if (!$('#ovl').checked) return;
+  const showCand = $('#ovlCand').checked;
+  // radiant back-projection
+  if ($('#ovlRad').checked && st.radiant){
+    const [rx, ry] = toScreen(st.radiant.x, st.radiant.y);
+    ctx.save(); ctx.setLineDash([3,6]); ctx.strokeStyle='rgba(79,209,255,0.45)'; ctx.lineWidth=1;
+    st.streaks.filter(t=>t.accepted).forEach(t => {
+      const d1 = Math.hypot(t.x1-st.radiant.x, t.y1-st.radiant.y), d2 = Math.hypot(t.x2-st.radiant.x, t.y2-st.radiant.y);
+      const [nx, ny] = d1 < d2 ? toScreen(t.x1,t.y1) : toScreen(t.x2,t.y2);
+      ctx.beginPath(); ctx.moveTo(nx,ny); ctx.lineTo(rx,ry); ctx.stroke();
+    });
+    ctx.restore();
+    ctx.strokeStyle='#4fd1ff'; ctx.lineWidth=2; ctx.beginPath(); ctx.arc(rx,ry,10,0,7); ctx.moveTo(rx-16,ry); ctx.lineTo(rx+16,ry); ctx.moveTo(rx,ry-16); ctx.lineTo(rx,ry+16); ctx.stroke();
+  }
+  st.streaks.forEach((t, i) => {
+    if (!t.accepted && !showCand) return;
+    const [a,b] = toScreen(t.x1,t.y1), [c,d] = toScreen(t.x2,t.y2);
+    const sel = i === st.sel;
+    ctx.save();
+    // offset outline so the streak itself stays visible
+    const len = Math.hypot(c-a, d-b) || 1, nx = -(d-b)/len, ny = (c-a)/len;
+    const off = Math.max(6, (t.width||6)*st.view.s*0.9 + 4);
+    ctx.strokeStyle = sel ? '#4fd1ff' : streakColor(t); ctx.lineWidth = sel ? 2 : 1.4;
+    if (!t.accepted) ctx.setLineDash([6,4]);
+    for (const k of [-1, 1]){ ctx.beginPath(); ctx.moveTo(a+nx*off*k, b+ny*off*k); ctx.lineTo(c+nx*off*k, d+ny*off*k); ctx.stroke(); }
+    ctx.setLineDash([]);
+    ctx.fillStyle = sel ? '#4fd1ff' : streakColor(t);
+    ctx.font = '600 12px -apple-system, sans-serif';
+    const lx = a + nx*(off+10), ly = b + ny*(off+10);
+    ctx.fillText(String(t.id), lx-4, ly+4);
+    ctx.restore();
+  });
+  if (drawing){ ctx.strokeStyle='#4fd1ff'; ctx.lineWidth=2; const [a,b]=toScreen(drawing.x1,drawing.y1),[c,d]=toScreen(drawing.x2,drawing.y2); ctx.beginPath(); ctx.moveTo(a,b); ctx.lineTo(c,d); ctx.stroke(); }
+}
+
+let drag = null, drawing = null, pixTimer = null;
+cv.addEventListener('wheel', e => {
+  e.preventDefault();
+  const r = cv.getBoundingClientRect(); const mx = e.clientX - r.left, my = e.clientY - r.top;
+  const [ix, iy] = toImage(mx, my);
+  const f = Math.exp(-e.deltaY * (e.ctrlKey ? 0.01 : 0.0022));
+  const s = Math.min(Math.max(st.view.s * f, 0.02), 16);
+  st.view = {s, ox: ix - mx/s, oy: iy - my/s}; fitted = false; draw();
+}, {passive:false});
+cv.addEventListener('mousedown', e => {
+  const r = cv.getBoundingClientRect(); const mx = e.clientX-r.left, my = e.clientY-r.top;
+  if (st.drawMode){ const [x,y] = toImage(mx,my); drawing = {x1:x,y1:y,x2:x,y2:y}; return; }
+  drag = {mx, my, ox: st.view.ox, oy: st.view.oy, moved:false}; cv.style.cursor='grabbing';
+});
+window.addEventListener('mousemove', e => {
+  const r = cv.getBoundingClientRect(); const mx = e.clientX-r.left, my = e.clientY-r.top;
+  if (drawing){ const [x,y] = toImage(mx,my); drawing.x2=x; drawing.y2=y; draw(); return; }
+  if (drag){ const dx = mx-drag.mx, dy = my-drag.my; if (Math.abs(dx)+Math.abs(dy)>3) drag.moved=true;
+    st.view.ox = drag.ox - dx/st.view.s; st.view.oy = drag.oy - dy/st.view.s; fitted = false; draw(); return; }
+  if (!st.preview || e.target !== cv) return;
+  const [x,y] = toImage(mx,my).map(Math.floor);
+  clearTimeout(pixTimer);
+  pixTimer = setTimeout(async () => {
+    try { const p = await api(`/api/pixel?image=${st.cur}&x=${x}&y=${y}`);
+      $('#hud').textContent = `zoom ${(st.view.s*100).toFixed(st.view.s<0.1?1:0)}%   x ${x}  y ${y}` + (p.values ? '   ' + p.values.map(v=>v.toFixed(5)).join(' ') : '');
+    } catch(e){}
+  }, 120);
+});
+window.addEventListener('mouseup', e => {
+  cv.style.cursor='';
+  if (drawing){
+    const L = Math.hypot(drawing.x2-drawing.x1, drawing.y2-drawing.y1);
+    if (L > 10){
+      const id = Math.max(0, ...st.streaks.map(t=>t.id)) + 1;
+      st.streaks.push({id, ...drawing, width:5, accepted:true, manual:true, source:'manual', line_snr:0, coverage:0, snr:0,
+        length:L, angle: Math.atan2(drawing.y2-drawing.y1, drawing.x2-drawing.x1)*180/Math.PI});
+      st.sel = st.streaks.length-1; updateRadiant(); renderList();
+    }
+    drawing = null; setDraw(false); draw(); return;
+  }
+  if (drag && !drag.moved){
+    const r = cv.getBoundingClientRect(); pick(e.clientX-r.left, e.clientY-r.top);
+  }
+  drag = null;
+});
+function pick(mx, my){
+  let best = -1, bd = 12;
+  st.streaks.forEach((t,i) => {
+    if (!t.accepted && !$('#ovlCand').checked) return;
+    const [a,b] = toScreen(t.x1,t.y1), [c,d] = toScreen(t.x2,t.y2);
+    const dx=c-a, dy=d-b, L2 = dx*dx+dy*dy||1; const u = Math.max(0, Math.min(1, ((mx-a)*dx+(my-b)*dy)/L2));
+    const dist = Math.hypot(mx-(a+u*dx), my-(b+u*dy)) - Math.max(6,(t.width||6)*st.view.s);
+    if (dist < bd){ bd = dist; best = i; }
+  });
+  st.sel = best; renderList(); draw();
+}
+function setDraw(on){ st.drawMode = on; cv.classList.toggle('draw', on); $('#btnDraw').classList.toggle('on', on); }
+
+// ---------------------------------------------------------------- streak list
+function curFrame(){ return st.batch && st.info ? (st.batch.frames||[]).find(f => f.path === st.info.path) : null; }
+function syncFrame(){
+  const f = curFrame(); if (!f) return;
+  f.streaks = st.streaks; f.accepted = st.streaks.filter(t=>t.accepted).length; f.candidates = st.streaks.length - f.accepted;
+  renderFrames();
+}
+function renderList(){
+  syncFrame();
+  const acc = st.streaks.filter(t=>t.accepted).length;
+  $('#nAcc').textContent = acc; $('#nCand').textContent = st.streaks.length - acc;
+  $('#list').innerHTML = st.streaks.map((t,i) => `
+    <div class="st ${i===st.sel?'sel':''} ${t.accepted?'':'rej'}" data-i="${i}">
+      <div class="id">#${t.id}</div>
+      <div><div class="main"><span class="dot" style="background:${t.accepted?'var(--accent)':'var(--cand)'}"></span>${Math.round(t.length)} px @ ${Math.round(((t.angle%180)+180)%180)}°${t.manual?' <span class="tag">manual</span>':''}</div>
+        <div class="m">(${Math.round(t.x1)}, ${Math.round(t.y1)}) → (${Math.round(t.x2)}, ${Math.round(t.y2)})${t.manual?'':` · SNR ${t.line_snr.toFixed(0)}`}</div>${t.note?`<div class="note">${t.note}</div>`:''}</div>
+      <button class="chk ${t.accepted?'yes':''}" data-a="${i}" title="Accept / reject">${t.accepted?'✓':''}</button>
+    </div>`).join('') || '<div class="sec hint">No streaks yet. Run detection, or press D and drag on the image to mark one by hand.</div>';
+  document.querySelectorAll('.st').forEach(e => e.onclick = ev => {
+    const i = +e.dataset.i;
+    if (ev.target.dataset.a !== undefined){ st.streaks[i].accepted = !st.streaks[i].accepted; updateRadiant(); renderList(); draw(); return; }
+    focusStreak(i);
+  });
+  const t = st.streaks[st.sel];
+  $('#fSel').textContent = t ? `#${t.id}: ${Math.round(t.length)} px, width ${t.width.toFixed(1)} px, angle ${t.angle.toFixed(1)}°${t.manual?'':`, trail SNR ${t.line_snr.toFixed(1)}, coverage ${(t.coverage*100).toFixed(0)}%`}` : '';
+  const sel = document.querySelector('.st.sel'); if (sel) sel.scrollIntoView({block:'nearest'});
+}
+function focusStreak(i){
+  st.sel = i; const t = st.streaks[i]; if (!t) return;
+  const r = cv.getBoundingClientRect();
+  const s = Math.min(r.width/(Math.abs(t.x2-t.x1)+300), r.height/(Math.abs(t.y2-t.y1)+300), 4);
+  zoomTo(s, (t.x1+t.x2)/2, (t.y1+t.y2)/2); renderList();
+}
+async function updateRadiant(){
+  try {
+    const r = await api('/api/radiant', {streaks: st.streaks});
+    st.radiant = r.radiant;
+    $('#radTxt').textContent = st.radiant ? `Convergence point of ${st.radiant.n} accepted trails: x ${st.radiant.x.toFixed(0)}, y ${st.radiant.y.toFixed(0)} (rms miss ${st.radiant.rms_px.toFixed(0)} px). For a shower this points at the radiant; it can lie outside the frame.` : '';
+    draw();
+  } catch(e){}
+}
+
+$('#btnDetect').onclick = async () => {
+  const params = {};
+  ['min_line_snr','accept_snr','min_length','threshold','bin','kernel_len','min_coverage'].forEach(k => params[k] = +$('#p_'+k).value);
+  busy(true, 'Searching for streaks… (about 10–30 s on a full frame)');
+  msg('#detMsg','');
+  try {
+    const r = await api('/api/detect', {image: +$('#detSrc').value, params, reference: $('#useRef').checked});
+    const manual = st.streaks.filter(t => t.manual);
+    st.streaks = r.streaks.concat(manual.map((t,k) => ({...t, id: r.streaks.length + k + 1})));
+    st.sel = -1; updateRadiant(); renderList(); draw();
+    const acc = r.streaks.filter(t=>t.accepted).length;
+    msg('#detMsg', `Found ${acc} streaks and ${r.streaks.length-acc} weaker candidates in ${r.info.seconds}s${r.info.reference?' (reference subtracted)':''}.`, 'ok');
+  } catch(e){ msg('#detMsg', e.message, 'err') } finally { busy(false) }
+};
+$('#btnAccAll').onclick = () => { st.streaks.forEach(t=>t.accepted=true); updateRadiant(); renderList(); draw(); };
+$('#btnRejCand').onclick = () => { st.streaks = st.streaks.filter(t=>t.accepted); st.sel=-1; renderList(); draw(); };
+$('#btnDraw').onclick = () => setDraw(!st.drawMode);
+
+window.addEventListener('keydown', e => {
+  if (['INPUT','SELECT','TEXTAREA'].includes(document.activeElement.tagName) || $('#fb').open) return;
+  const n = st.streaks.length;
+  if (e.key==='n'||e.key==='N'||e.key==='ArrowDown'){ if(n){ focusStreak((st.sel+1)%n); e.preventDefault(); } }
+  else if (e.key==='p'||e.key==='P'||e.key==='ArrowUp'){ if(n){ focusStreak((st.sel-1+n)%n); e.preventDefault(); } }
+  else if ((e.key==='a'||e.key==='A') && st.streaks[st.sel]){ st.streaks[st.sel].accepted = true; updateRadiant(); renderList(); draw(); }
+  else if ((e.key==='r'||e.key==='R') && st.streaks[st.sel]){ st.streaks[st.sel].accepted = false; updateRadiant(); renderList(); draw(); }
+  else if ((e.key==='Backspace'||e.key==='Delete') && st.streaks[st.sel]){ st.streaks.splice(st.sel,1); st.sel=-1; updateRadiant(); renderList(); draw(); }
+  else if (e.key==='d'||e.key==='D') setDraw(!st.drawMode);
+  else if (e.key==='f'||e.key==='F') fit();
+  else if (e.key==='1'){ const r=cv.getBoundingClientRect(); const [cx,cy]=toImage(r.width/2,r.height/2); zoomTo(1/devicePixelRatio,cx,cy); }
+  else if (e.key==='Escape'){ setDraw(false); st.sel=-1; renderList(); draw(); }
+});
+
+// ---------------------------------------------------------------- header tab
+function renderHeader(){
+  const im = st.info.images[st.cur];
+  $('#kwImg').textContent = im.id || ('image '+im.index);
+  $('#kwTable').innerHTML = '<tr><td class="hint">Name</td><td class="hint">Value</td><td class="hint">Comment</td><td></td></tr>' +
+    im.keywords.map(k => kwRow(k)).join('');
+  bindKwDel();
+  $('#props').innerHTML = Object.entries(im.properties).map(([k,v]) => `<div><span>${esc(k)}</span><br>${esc(v)}</div>`).join('') || '<div class="hint">none</div>';
+}
+const esc = s => String(s).replace(/[&<>"]/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
+const kwRow = k => `<tr><td style="width:22%"><input value="${esc(k.name)}" maxlength="8"></td><td style="width:33%"><input value="${esc(k.value)}"></td><td><input value="${esc(k.comment)}"></td><td><button class="chk kwdel" title="Delete">×</button></td></tr>`;
+function bindKwDel(){ document.querySelectorAll('.kwdel').forEach(b => b.onclick = () => b.closest('tr').remove()); }
+$('#btnKwAdd').onclick = () => { $('#kwTable').insertAdjacentHTML('beforeend', kwRow({name:'',value:'',comment:''})); bindKwDel(); };
+$('#btnKwApply').onclick = async () => {
+  const rows = [...document.querySelectorAll('#kwTable tr')].slice(1).map(tr => { const v = [...tr.querySelectorAll('input')].map(i=>i.value); return {name:v[0], value:v[1], comment:v[2]}; });
+  try { const r = await api('/api/keywords', {image: st.cur, keywords: rows}); msg('#kwMsg', `${r.count} keywords set. Save to write them to a file.`, 'ok');
+    st.info = await api('/api/info'); renderImages(); renderHeader(); } catch(e){ msg('#kwMsg', e.message, 'err') }
+};
+
+// ---------------------------------------------------------------- save / export
+$('#btnSave').onclick = async () => {
+  const images = [...document.querySelectorAll('.saveImg:checked')].map(c => +c.value);
+  if (!images.length) return msg('#saveMsg', 'Pick at least one image', 'err');
+  busy(true, 'Writing XISF…');
+  try { const r = await api('/api/save', {path: $('#savePath').value, images, streaks: st.streaks, overwrite: $('#saveOver').checked});
+    msg('#saveMsg', `Saved ${r.path} (${fmtBytes(r.bytes)}, ${r.seconds}s)`, 'ok'); }
+  catch(e){ msg('#saveMsg', e.message, 'err') } finally { busy(false) }
+};
+$('#btnRemove').onclick = async () => {
+  const acc = st.streaks.filter(t=>t.accepted); if (!acc.length) return msg('#remMsg','No accepted streaks','err');
+  const i = +$('#remImg').value;
+  busy(true, 'Removing streaks…');
+  try { const r = await api('/api/remove_streaks', {image:i, streaks: acc}); msg('#remMsg', `Removed ${r.removed} streak(s) from ${st.info.images[i].id}. Save to keep the result.`, 'ok');
+    st.info = await api('/api/info'); renderImages(); if (i === st.cur){ await loadPreview(); draw(); } }
+  catch(e){ msg('#remMsg', e.message, 'err') } finally { busy(false) }
+};
+$('#btnRevert').onclick = async () => {
+  const i = +$('#remImg').value; await api('/api/revert', {image:i});
+  st.info = await api('/api/info'); renderImages(); if (i === st.cur){ await loadPreview(); draw(); } msg('#remMsg','Reverted','ok');
+};
+function download(name, text, type){ const a = document.createElement('a'); a.href = URL.createObjectURL(new Blob([text], {type})); a.download = name; a.click(); }
+const baseName = () => st.info.path.split('/').pop().replace(/\.xisf$/i,'');
+$('#btnCsv').onclick = () => {
+  const cols = ['id','accepted','manual','x1','y1','x2','y2','length','angle','width','line_snr','coverage','source'];
+  download(baseName()+'_streaks.csv', [cols.join(',')].concat(st.streaks.map(t => cols.map(c => t[c] ?? '').join(','))).join('\n'), 'text/csv');
+};
+$('#btnJson').onclick = () => download(baseName()+'_streaks.json', JSON.stringify({file: st.info.path, radiant: st.radiant, streaks: st.streaks}, null, 2), 'application/json');
+async function mask(fmt){
+  try { const r = await api('/api/export_mask', {path: $('#maskPath').value, image: st.cur, streaks: st.streaks.filter(t=>t.accepted), fmt});
+    msg('#expMsg', `Mask written: ${r.path}`, 'ok'); } catch(e){ msg('#expMsg', e.message, 'err') }
+}
+$('#btnMaskPng').onclick = () => mask('png');
+$('#btnMaskXisf').onclick = () => mask('xisf');
+$('#btnSnap').onclick = () => { const a = document.createElement('a'); a.href = cv.toDataURL('image/png'); a.download = baseName()+'_view.png'; a.click(); };
+
+// ---------------------------------------------------------------- misc
+document.querySelectorAll('.tabs button').forEach(b => b.onclick = () => {
+  document.querySelectorAll('.tabs button').forEach(x => x.classList.toggle('on', x===b));
+  document.querySelectorAll('.tab').forEach(t => t.classList.toggle('on', t.id === b.dataset.tab));
+});
+['#stretch','#channel'].forEach(s => $(s).onchange = async () => { await loadPreview(); draw(); });
+['#ovl','#ovlCand','#ovlRad'].forEach(s => $(s).onchange = draw);
+$('#btnFit').onclick = fit;
+$('#btn100').onclick = () => { const r=cv.getBoundingClientRect(); const [cx,cy]=toImage(r.width/2,r.height/2); zoomTo(1/devicePixelRatio,cx,cy); };
+
+resize();
+api('/api/info').then(loadInfo).catch(() => {});
+pollBatch();
+</script>
+</body>
+</html>
