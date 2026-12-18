@@ -18,6 +18,8 @@ Status: **implemented** (see the status section below). Design recorded 2026-12-
 - Added: a "Neutral background / white balance" option (`neutralize_params()`). It is on by default and applies to stretched outputs only. Gains come from stars, for example `[1.55, 0.84, 0.99]` on the current master. It removes the green cast of the unbalanced master. Linear outputs stay raw. The CSV has both raw and balanced RGB.
 - Measured colours: meteors on this set are mostly G about 0.5, R about 0.25, B about 0.25 in raw camera RGB. That is the camera's green-heavy response, not a property of the meteors, so the balanced values are the ones to read.
 
+- UI: the per-meteor Colour panel sits in the Meteors tab and shows for any selected meteor. Its mode defaults to "Same as export". The sliders are active in Manual, and there is a Reset colour button; changes can be undone. A live before/after preview (`POST /api/colour_preview`) shows the brightest 140 px of the trail at 1:1 with the export's shared stretch. When the trail is faint, both images get the same display-only boost. List rows show the measured colour swatch and a badge for a per-meteor mode.
+
 **Remains**
 
 - Test the core tint on a set that has clipped cores.

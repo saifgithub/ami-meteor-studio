@@ -44,6 +44,20 @@ aside{background:var(--panel);overflow:auto;border-right:1px solid var(--line)}
 .chks{display:grid;grid-template-columns:1fr 1fr;gap:2px 8px;margin:6px 0}.chks label{color:var(--dim)}
 #expBar{height:100%;width:0;background:var(--accent)}
 .colp{border:1px solid var(--line);border-radius:6px;padding:6px 8px;margin:6px 0}.colp input[type=range]{flex:1}.swatch{display:inline-block;width:42px;height:18px;border-radius:3px;border:1px solid var(--line);vertical-align:middle}
+.keys{display:grid;grid-template-columns:auto 1fr;gap:4px 10px;align-items:center;font-size:12px;color:var(--dim)}
+.keys h4{grid-column:1/3;margin:8px 0 0;font-size:10px;text-transform:uppercase;letter-spacing:.7px;color:var(--dim);font-weight:600;opacity:.8}
+.keys h4:first-child{margin-top:0}
+.keys .k{display:flex;gap:3px;justify-content:flex-start;white-space:nowrap}
+.keys .a{color:var(--text)}
+.sw{display:inline-block;width:9px;height:9px;border-radius:2px;border:1px solid var(--line);vertical-align:-1px;margin-right:4px}
+.tag.col{color:#7ad0c0;border-color:#7ad0c0}
+#colDet{margin:0;border-bottom:1px solid var(--line);padding:8px 12px}
+#colDet>summary{margin:0;font-size:11px;text-transform:uppercase;letter-spacing:.8px;font-weight:600}
+#colDet[open]>summary{margin-bottom:6px}
+#colDet input:disabled,#colDet select:disabled{opacity:.45}
+#colPrev{display:grid;grid-template-columns:1fr 1fr;gap:6px;margin-top:6px}
+#colPrev figure{margin:0;text-align:center;color:var(--dim);font-size:10px}
+#colPrev img{display:block;width:100%;aspect-ratio:1;object-fit:contain;image-rendering:pixelated;background:#050607;border:1px solid var(--line);border-radius:4px;margin-bottom:2px}
 .row{display:flex;align-items:center;gap:6px;margin:5px 0}
 .row label{flex:1;color:var(--dim)}
 #viewer{position:relative;overflow:hidden;background:#050607}
@@ -131,14 +145,25 @@ kbd{font-family:var(--mono);font-size:10px;border:1px solid var(--line);border-r
       <div class="row"><button id="btnFit" style="flex:1">Fit <kbd>F</kbd></button><button id="btn100" style="flex:1">1:1 <kbd>1</kbd></button></div>
     </div>
     <div class="sec"><h3>Keys</h3>
-      <div class="hint" style="line-height:1.9">
-        <kbd>N</kbd>/<kbd>P</kbd> next / previous streak<br>
-        <kbd>A</kbd> accept · <kbd>R</kbd> reject · <kbd>⌫</kbd> delete<br>
-        <kbd>D</kbd> draw a streak (drag)<br>
-        <kbd>E</kbd> fit the selected streak's ends to the trail<br>
-        <kbd>⌘Z</kbd>/<kbd>Ctrl Z</kbd> undo · <kbd>⇧⌘Z</kbd>/<kbd>Ctrl Y</kbd> redo<br>
-        scroll = zoom · drag = pan
+      <div class="keys">
+        <h4>Streaks</h4>
+        <span class="k"><kbd>N</kbd><kbd>P</kbd></span><span class="a">next / previous (or ↓ ↑)</span>
+        <span class="k"><kbd>A</kbd></span><span class="a">accept</span>
+        <span class="k"><kbd>R</kbd></span><span class="a">reject</span>
+        <span class="k"><kbd>⌫</kbd></span><span class="a">delete</span>
+        <span class="k"><kbd>Esc</kbd></span><span class="a">deselect / stop drawing</span>
+        <h4>Editing</h4>
+        <span class="k"><kbd>D</kbd></span><span class="a">draw a streak (drag)</span>
+        <span class="k"><kbd>E</kbd></span><span class="a">fit ends to the trail</span>
+        <span class="k"><kbd>⌘Z</kbd></span><span class="a">undo</span>
+        <span class="k"><kbd>⇧⌘Z</kbd></span><span class="a">redo</span>
+        <h4>View</h4>
+        <span class="k"><kbd>F</kbd></span><span class="a">fit to window</span>
+        <span class="k"><kbd>1</kbd></span><span class="a">1:1 pixels</span>
+        <span class="k"><kbd>scroll</kbd></span><span class="a">zoom</span>
+        <span class="k"><kbd>drag</kbd></span><span class="a">pan</span>
       </div>
+      <div class="hint" style="margin-top:8px">On Windows/Linux use Ctrl in place of ⌘ (Ctrl+Y also redoes).</div>
     </div>
   </aside>
 
@@ -176,7 +201,7 @@ kbd{font-family:var(--mono);font-size:10px;border:1px solid var(--line);border-r
         </div>
         <div class="row" style="margin-top:6px"><button id="btnUndo" disabled title="Undo the last change to this frame's streaks (Cmd/Ctrl+Z)">Undo</button><button id="btnRedo" disabled title="Redo (Cmd/Ctrl+Shift+Z or Ctrl+Y)">Redo</button></div>
       </div>
-      <div id="colPanel"></div>
+      <details id="colDet"><summary>Colour</summary><div id="colBody"></div></details>
       <div id="epPanel" style="display:none">
         <div class="row"><span class="hint" id="epInfo">Drag an end handle to lengthen or shorten the streak.</span><span style="display:flex;gap:4px"><button id="btnFitEnds" title="Move both ends to where the trail fades into the noise (E)">Fit ends</button><button id="btnResetDet" disabled title="Restore the detected line">Reset to detected</button></span></div>
         <canvas id="profCv" title="Brightness along the line (core minus sides). Blue band: ±2 sigma. Dashed: current ends."></canvas>
@@ -227,6 +252,7 @@ kbd{font-family:var(--mono);font-size:10px;border:1px solid var(--line);border-r
         <div class="row"><label>Stretched format</label><select id="expStr"><option value="jpeg">JPEG</option><option value="png16">PNG 16-bit</option><option value="tiff16">TIFF 16-bit</option></select></div>
         <div class="row" title="Stretched pictures only: equalise the sky background and make the stars white before stretching. Linear files are never changed"><label>Neutral background/white balance</label><input type="checkbox" id="expNeutral" checked></div>
         <div class="row"><label>Colour</label><select id="expColour"><option value="none">None (raw)</option><option value="auto">Auto</option><option value="manual">Auto + manual</option></select></div>
+        <div class="hint" style="margin:-2px 0 6px">Per-meteor colour (mode, saturation, brightness) is set in the Meteors tab for the selected meteor.</div>
         <details open><summary>Shared stretch</summary>
           <div class="row"><label>Black</label><input type="text" id="expBlack" style="width:130px" placeholder="auto"><button id="btnStrAuto">Auto</button></div>
           <div class="row"><label>Stretch</label><input type="number" id="expStrength" style="width:90px" step="100" placeholder="auto"></div>
@@ -708,6 +734,7 @@ $('#btnExpOne').onclick = () => { const f = curFrame(); if (f) exportMeteors([f]
 $('#btnExpStop').onclick = () => api('/api/export/cancel', {});
 document.querySelectorAll('#expSec input, #expSec select').forEach(e => e.addEventListener('change', () => {
   if (e.id === 'expColour') updateColourPanel();
+  else if (['expNeutral','expBlack','expStrength','expPad','expExt','expFeather'].includes(e.id)) schedulePreview();
   if (e.id === 'expNeutral') loadHist();
   if (['expBase','expBlack','expStrength','oBase','oStretched'].includes(e.id)) loadHist();
   refreshEst();
@@ -1082,7 +1109,7 @@ function renderList(){
   $('#list').innerHTML = ord.map(i => { const t = st.streaks[i]; return `
     <div class="st ${i===st.sel?'sel':''} ${t.accepted?'':'rej'}" data-i="${i}">
       <div class="id">#${t.id}</div>
-      <div><div class="main"><span class="dot" style="background:${t.accepted?'var(--accent)':'var(--cand)'}"></span>${Math.round(t.length)} px @ ${Math.round(((t.angle%180)+180)%180)}°${t.manual?' <span class="tag">manual</span>':''}${t.edited?' <span class="tag ed" title="Endpoints dragged by hand: a rescan will not move this streak">edited</span>':''}${streakTags(t)}${t.score?` <span class="tag" title="Score: brightness, length and radiant fit">score ${Math.round(t.score)}</span>`:''}</div>
+      <div><div class="main"><span class="dot" style="background:${t.accepted?'var(--accent)':'var(--cand)'}"></span>${swatchHtml(t)}${Math.round(t.length)} px @ ${Math.round(((t.angle%180)+180)%180)}°${t.manual?' <span class="tag">manual</span>':''}${t.edited?' <span class="tag ed" title="Endpoints dragged by hand: a rescan will not move this streak">edited</span>':''}${streakTags(t)}${t.colour_mode?` <span class="tag col" title="Per-meteor colour mode: ${esc(t.colour_mode)}">colour: ${esc(t.colour_mode)}</span>`:''}${t.score?` <span class="tag" title="Score: brightness, length and radiant fit">score ${Math.round(t.score)}</span>`:''}</div>
         <div class="m">(${Math.round(t.x1)}, ${Math.round(t.y1)}) → (${Math.round(t.x2)}, ${Math.round(t.y2)})${t.manual?'':` · SNR ${t.line_snr.toFixed(0)}`}</div>${t.note?`<div class="note">${t.note}</div>`:''}</div>
       <button class="chk ${t.accepted?'yes':''}" data-a="${i}" title="Accept / reject">${t.accepted?'✓':''}</button>
     </div>`; }).join('') || '<div class="sec hint">No streaks yet. Run detection, or press D and drag on the image to mark one by hand.</div>';
@@ -1098,43 +1125,91 @@ function renderList(){
   updateEditPanel();
   updateUndoBtns();
 }
-// ---- per-meteor colour (manual mode)
+// ---- per-meteor colour
 let colUndoT = 0, colUndoId = null;
+const COL_KEYS = ['colour_mode','gain','saturation','smooth','core_tint'];
+const colDet = $('#colDet');
+colDet.open = localStorage.getItem('colOpen') !== '0';
+colDet.addEventListener('toggle', () => { localStorage.setItem('colOpen', colDet.open ? '1' : '0'); if (colDet.open) updateColourPanel(); });
+const framePath = () => { const f = curFrame(); return f ? f.path : (st.info ? st.info.path : null); };
+const measKeyOf = t => `${framePath()}|${t.x1},${t.y1},${t.x2},${t.y2},${t.width}`;
+const measCache = {};
+function measRgb(m){ const mx = Math.max(...m.rgb); return m.rgb.map(x => Math.round(255*Math.pow(x/mx, 0.6))); }
+function swatchHtml(t){ const m = measCache[measKeyOf(t)]; return m && m.rgb ? `<span class="sw" title="Measured colour" style="background:rgb(${measRgb(m).join(',')})"></span>` : ''; }
+const modeLabel = m => ({none:'None', auto:'Auto', manual:'Manual'}[m] || m);
 function updateColourPanel(){
-  const box = $('#colPanel'), manual = $('#expColour').value === 'manual', t = st.streaks[st.sel];
-  if (!manual || !t){ box.innerHTML = ''; return; }
+  const box = $('#colBody'), t = st.streaks && st.streaks[st.sel];
+  if (!t){ box.innerHTML = '<div class="hint">Select a meteor to adjust its colour.</div>'; return; }
+  if (!colDet.open) return;
+  const exp = $('#expColour').value, eff = t.colour_mode || exp, manual = eff === 'manual';
   const v = (k,d) => t[k] === undefined || t[k] === null ? d : t[k];
-  box.innerHTML = `<div class="colp"><div class="row"><b>Colour of #${t.id}</b><span style="flex:1"></span><span class="swatch" id="cSw" title="Measured colour of this meteor"></span></div>
-    <div class="row"><label>Mode</label><select id="cMode"><option value="">as export setting</option><option value="none">none</option><option value="auto">auto</option><option value="manual">manual</option></select></div>
-    <div class="row"><label>Brightness</label><input type="range" id="cGain" min="0.2" max="4" step="0.05"><span id="cGainV" class="hint" style="width:34px"></span></div>
-    <div class="row"><label>Saturation</label><input type="range" id="cSat" min="0" max="3" step="0.05"><span id="cSatV" class="hint" style="width:34px"></span></div>
-    <div class="row"><label>Chroma smoothing</label><input type="range" id="cSm" min="0" max="4" step="0.25"><span id="cSmV" class="hint" style="width:34px"></span></div>
-    <div class="row"><label>Core tint (clipped cores)</label><input type="checkbox" id="cCore"></div>
-    <div class="hint" id="cMeas"></div></div>`;
+  const dis = manual ? '' : ' disabled';
+  box.innerHTML = `<div class="row"><b>Meteor #${t.id}</b><span style="flex:1"></span><span class="swatch" id="cSw" title="Measured colour of this meteor"></span></div>
+    <div class="row"><label>Mode</label><select id="cMode"><option value="">Same as export (${modeLabel(exp)})</option><option value="none">None</option><option value="auto">Auto</option><option value="manual">Manual</option></select></div>
+    <div class="row"><label>Brightness</label><input type="range" id="cGain" min="0.2" max="4" step="0.05"${dis}><span id="cGainV" class="hint" style="width:34px"></span></div>
+    <div class="row"><label>Saturation</label><input type="range" id="cSat" min="0" max="3" step="0.05"${dis}><span id="cSatV" class="hint" style="width:34px"></span></div>
+    <div class="row"><label>Chroma smoothing</label><input type="range" id="cSm" min="0" max="4" step="0.25"${dis}><span id="cSmV" class="hint" style="width:34px"></span></div>
+    <div class="row" title="Estimates the colour of saturated trail pixels from the unclipped part of the trail"><label>Colour clipped core (estimate)</label><input type="checkbox" id="cCore"${dis}></div>
+    ${manual ? '' : '<div class="hint">Choose Manual to adjust this meteor.</div>'}
+    <div class="row"><button id="cReset" ${COL_KEYS.some(k => t[k] !== undefined && t[k] !== null) ? '' : 'disabled'} title="Clear this meteor's colour settings">Reset colour</button><span class="hint" id="cMeas" style="flex:1"></span></div>
+    <div id="colPrev"><figure><img id="cBefore" alt=""><figcaption>Before (brightest part, 1:1)</figcaption></figure><figure><img id="cAfter" alt=""><figcaption>After</figcaption></figure></div>
+    <div class="hint" id="cPrevMsg"></div>`;
   $('#cMode').value = t.colour_mode || ''; $('#cGain').value = v('gain',1); $('#cSat').value = v('saturation',1);
   $('#cSm').value = v('smooth',1); $('#cCore').checked = !!t.core_tint;
   const sync = () => { $('#cGainV').textContent = (+$('#cGain').value).toFixed(2); $('#cSatV').textContent = (+$('#cSat').value).toFixed(2); $('#cSmV').textContent = (+$('#cSm').value).toFixed(2); };
   sync();
-  const set = () => { const c = st.streaks[st.sel]; if (!c) return;
-    if (!colUndoT || performance.now() - colUndoT > 1000 || colUndoId !== c.id) pushUndo();   // one entry per burst of slider moves
-    colUndoT = performance.now(); colUndoId = c.id;
-    c.colour_mode = $('#cMode').value || undefined; c.gain = +$('#cGain').value; c.saturation = +$('#cSat').value;
-    c.smooth = +$('#cSm').value; c.core_tint = $('#cCore').checked; sync(); queueSave(); };
-  ['cMode','cGain','cSat','cSm','cCore'].forEach(id => $('#'+id).oninput = set);
+  const burst = c => { if (!colUndoT || performance.now() - colUndoT > 1000 || colUndoId !== c.id) pushUndo();   // one entry per burst of slider moves
+    colUndoT = performance.now(); colUndoId = c.id; };
+  $('#cMode').onchange = () => { const c = st.streaks[st.sel]; if (!c) return; pushUndo(); colUndoT = 0;
+    if ($('#cMode').value) c.colour_mode = $('#cMode').value; else delete c.colour_mode;
+    queueSave(); renderList(); };
+  const set = () => { const c = st.streaks[st.sel]; if (!c) return; burst(c);
+    c.gain = +$('#cGain').value; c.saturation = +$('#cSat').value; c.smooth = +$('#cSm').value; c.core_tint = $('#cCore').checked;
+    sync(); $('#cReset').disabled = false; queueSave(); schedulePreview(); };
+  ['cGain','cSat','cSm','cCore'].forEach(id => $('#'+id).oninput = set);
+  $('#cReset').onclick = () => { const c = st.streaks[st.sel]; if (!c) return; pushUndo(); colUndoT = 0;
+    COL_KEYS.forEach(k => delete c[k]); queueSave(); renderList(); };
   measureSel(t);
+  schedulePreview(true);
 }
-let measKey = '';
 async function measureSel(t){
-  const f = curFrame(); if (!f || !t) return;
-  const key = `${f.path}|${t.x1},${t.y1},${t.x2},${t.y2},${t.width}`; measKey = key;
-  try {
-    const m = await api('/api/measure_colour', {path: f.path, streak: t});
-    if (measKey !== key || !$('#cSw')) return;
+  if (!t || !framePath()) return;
+  const key = measKeyOf(t), show = m => {
+    if (st.streaks[st.sel] !== t || !$('#cSw')) return;
     if (!m.rgb){ $('#cMeas').textContent = 'No measurable signal'; return; }
-    const mx = Math.max(...m.rgb); const c = m.rgb.map(x => Math.round(255*Math.pow(x/mx, 0.6)));
-    $('#cSw').style.background = `rgb(${c.join(',')})`;
-    $('#cMeas').textContent = `Measured colour: R ${(m.rgb[0]*100).toFixed(0)}%  G ${(m.rgb[1]*100).toFixed(0)}%  B ${(m.rgb[2]*100).toFixed(0)}%` + (m.clipped_fraction > 0.05 ? `, ${(m.clipped_fraction*100).toFixed(0)}% of the trail clipped` : '');
+    $('#cSw').style.background = `rgb(${measRgb(m).join(',')})`;
+    $('#cMeas').textContent = `R ${(m.rgb[0]*100).toFixed(0)}% G ${(m.rgb[1]*100).toFixed(0)}% B ${(m.rgb[2]*100).toFixed(0)}%` + (m.clipped_fraction > 0.05 ? `, ${(m.clipped_fraction*100).toFixed(0)}% clipped` : '');
+  };
+  if (measCache[key]) return show(measCache[key]);
+  try {
+    const m = await api('/api/measure_colour', {path: framePath(), streak: t});
+    measCache[key] = m;
+    const row = document.querySelector(`.st[data-i="${st.streaks.indexOf(t)}"] .dot`);
+    if (row && m.rgb && !row.nextElementSibling?.classList.contains('sw')) row.insertAdjacentHTML('afterend', swatchHtml(t));
+    show(m);
   } catch(e){ if ($('#cMeas')) $('#cMeas').textContent = ''; }
+}
+// live before/after preview: debounced, one request in flight
+let prevTimer = 0, prevBusy = false, prevAgain = false;
+function schedulePreview(now){
+  if (!colDet.open || !$('#cBefore')) return;
+  clearTimeout(prevTimer); prevTimer = setTimeout(runPreview, now ? 30 : 300);
+}
+async function runPreview(){
+  if (prevBusy){ prevAgain = true; return; }
+  const t = st.streaks[st.sel], p = framePath(); if (!t || !p || !$('#cBefore')) return;
+  prevBusy = true;
+  const snapshot = JSON.stringify(t);
+  try {
+    const r = await api('/api/colour_preview', {path: p, streak: t, mode: $('#expColour').value, neutral: $('#expNeutral').checked,
+      black: parseBlack(), stretch: +$('#expStrength').value || null, pad: +$('#expPad').value, extend: +$('#expExt').value, feather: +$('#expFeather').value, max_px: 420});
+    if (st.streaks[st.sel] === t && $('#cBefore')){
+      $('#cBefore').src = 'data:image/png;base64,' + r.before; $('#cAfter').src = 'data:image/png;base64,' + r.after;
+      $('#cPrevMsg').textContent = [r.boost > 1.05 ? `Preview brightened x${r.boost.toFixed(1)} (same for both) to show a faint trail.` : '', r.effective_mode !== 'none' && !r.calibrated ? 'Not enough stars to calibrate colour: no star-colour correction in the preview.' : ''].filter(Boolean).join(' ');
+    }
+  } catch(e){ if ($('#cPrevMsg')) $('#cPrevMsg').textContent = 'No preview: ' + e.message; }
+  prevBusy = false;
+  if (prevAgain || (st.streaks[st.sel] === t && JSON.stringify(t) !== snapshot)){ prevAgain = false; schedulePreview(); }
 }
 function focusStreak(i){
   st.sel = i; const t = st.streaks[i]; if (!t) return;

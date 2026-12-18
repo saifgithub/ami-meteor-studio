@@ -1149,6 +1149,105 @@ def api_measure_colour(req: MeasureReq):
     m = colour_mod.measure_colour(layer, req.streak, data)
     return m
 
+PREV_CACHE: dict = {}      # per-reference stretch params and per-frame colour gains for the live colour preview
+
+
+class ColourPreviewReq(BaseModel):
+    path: str
+    streak: dict
+    mode: str = "none"               # export-wide colour mode (none | auto | manual)
+    neutral: bool = True
+    black: list[float] | None = None
+    stretch: float | None = None
+    pad: float = 8.0
+    extend: float = 15.0
+    feather: float = 3.0
+    max_px: int = 520                # longest side of the returned images
+    zoom_px: int = 140
+
+
+def _png_b64(arr: np.ndarray, max_px: int) -> str:
+    import base64
+    img = Image.fromarray((np.clip(arr, 0, 1).transpose(1, 2, 0) * 255 + 0.5).astype(np.uint8))
+    if max(img.size) > max_px:
+        k = max_px / max(img.size)
+        img = img.resize((max(1, round(img.width * k)), max(1, round(img.height * k))), Image.LANCZOS)
+    buf = io.BytesIO()
+    img.save(buf, "PNG")
+    return base64.b64encode(buf.getvalue()).decode()
+
+
+@app.post("/api/colour_preview")
+def api_colour_preview(req: ColourPreviewReq):
+    """Before/after crop of one meteor: {before, after} PNG base64, stretched like the export's
+    stretched composite.  'before' = no colour adjustments; 'after' = the streak's colour settings."""
+    if S.ref is None or S.ref.ndim != 3:
+        raise HTTPException(400, "No colour reference: scan the subs folder first (Batch tab)")
+    if req.mode not in ("none", "auto", "manual"):
+        raise HTTPException(400, f"Unknown colour mode {req.mode!r}")
+    from formats import open_image
+    data = open_image(req.path).images[0].normalized()
+    if data.shape != S.ref.shape:
+        raise HTTPException(400, "Frame size does not match the reference")
+    C, H, W = data.shape
+    st = dict(req.streak)
+    st["accepted"] = True                       # preview candidates too
+    line = colour_mod._line(st)
+    margin = req.pad + req.extend + req.feather + 100
+    box = colour_mod._crop_box(line, (H, W), margin, req.extend)
+    if box is None:
+        raise HTTPException(400, "Streak is outside the frame")
+    x0, y0 = box[1].start, box[0].start
+    sh = {k: st[k] - (x0 if k.startswith("x") else y0) for k in ("x1", "y1", "x2", "y2")}
+    st_c = {**st, **sh}
+    line_c = colour_mod._line(st_c)
+    dc, rc = data[:, box[0], box[1]], S.ref[:, box[0], box[1]]
+    layer = meteor_layer(dc, rc, [line_c], req.pad, req.extend, req.feather)
+    # stretch parameters from the reference (as the export does when no base file is given)
+    rid = id(S.ref)
+    pk = ("stretch", rid, req.neutral)
+    if pk not in PREV_CACHE:
+        neu = colour_mod.neutralize_params(S.ref) if (req.neutral and C == 3) else None
+        PREV_CACHE.clear()
+        PREV_CACHE[pk] = (neu, colour_mod.auto_stretch_params(S.ref, neutral=neu))
+    neu, auto = PREV_CACHE[pk]
+    black = req.black or auto["black"]
+    if len(black) == 1 and C > 1:
+        black = list(black) * C
+    strength = req.stretch or auto["stretch"]
+    gains = None
+    eff = req.mode if st.get("colour_mode") in (None, "") else st["colour_mode"]
+    if eff != "none" and C == 3:
+        gk = ("gains", rid, req.path)
+        if gk not in PREV_CACHE:
+            if len([k for k in PREV_CACHE if k[0] == "gains"]) > 8:
+                for k in [k for k in PREV_CACHE if k[0] == "gains"]:
+                    del PREV_CACHE[k]
+            g = colour_mod.colour_gains(data, S.ref)
+            PREV_CACHE[gk] = g["gains"] if g else None
+        gains = PREV_CACHE[gk]
+    after_l = colour_mod.apply_adjustments(layer, [st_c], frame=dc, gains=gains, global_mode=req.mode,
+                                           pad=req.pad, extend=req.extend, feather=req.feather)
+    ng = neu["gains"] if neu else None
+    show = lambda a: colour_mod.arcsinh_stretch(a, black, strength, gains=ng)
+    sb, sa = show(layer), show(after_l)
+    # faint meteors vanish under the shared stretch: brighten both images by the same factor (display only)
+    pk = float(np.percentile(sb.max(0), 99.9))
+    boost = float(np.clip(0.8 / pk, 1.0, 8.0)) if pk > 1e-6 else 8.0
+    if boost > 1.05:
+        sb, sa = np.minimum(sb * boost, 1.0), np.minimum(sa * boost, 1.0)
+    # show the brightest part of the trail at 1:1, so a thin trail's colour is visible
+    from scipy.ndimage import uniform_filter
+    lm = uniform_filter(np.nan_to_num(layer).mean(0), 9)
+    cy, cx = np.unravel_index(int(np.argmax(lm)), lm.shape)
+    hw = req.zoom_px // 2
+    ys = slice(max(0, min(cy - hw, lm.shape[0] - 2 * hw)), None)
+    xs = slice(max(0, min(cx - hw, lm.shape[1] - 2 * hw)), None)
+    ys, xs = slice(ys.start, ys.start + 2 * hw), slice(xs.start, xs.start + 2 * hw)
+    sb, sa = sb[:, ys, xs], sa[:, ys, xs]
+    return {"before": _png_b64(sb, req.max_px), "after": _png_b64(sa, req.max_px), "boost": round(boost, 2),
+            "effective_mode": eff, "calibrated": gains is not None, "size": [int(box[1].stop - x0), int(box[0].stop - y0)]}
+
 
 def main():
     port = int(os.environ.get("PORT", 8765))
