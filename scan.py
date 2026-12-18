@@ -59,7 +59,7 @@ import reference as _ref
 from paths import cache_dir, set_runtime_cache_dir
 from detect import (DetectParams, _block_mean, _robust_sigma, _star_mask, detect,
                     radiant as _radiant, reference_params)
-from session import Session, file_id, params_key
+from session import Session, file_id, misaligned_reason, params_key
 
 ENGINE_VERSION = "scan-2"   # 2: trail ends walked on a trail-preserving map, broken pieces joined
 
@@ -266,7 +266,7 @@ def _disk_dilate(seed: np.ndarray, r: float) -> np.ndarray:
     return ndi.distance_transform_edt(~seed, return_distances=True) <= r
 
 
-def prepare_master(master: np.ndarray, sigma_f: float, opts: ScanOpts):
+def prepare_master(master: np.ndarray, sigma_f: float, opts: ScanOpts, build_mask: bool = True):
     """Star mask (uint8 H,W) and star catalogue from the master (C,H,W).
 
     Returns mask, stars dict(y, x, flux (n,C), hfr)."""
@@ -276,7 +276,7 @@ def prepare_master(master: np.ndarray, sigma_f: float, opts: ScanOpts):
     ex = sm - _smooth_bg(sm)
     t0 = opts.mask_k * sigma_f
     mask = np.zeros((H, W), bool)
-    for i, g in enumerate(opts.mask_grow):
+    for i, g in enumerate(opts.mask_grow if build_mask else ()):
         lvl = t0 * 4.0 ** i
         mask |= _disk_dilate(ex > lvl, g)
     # stars for PSF + photometry: isolated, bright but unsaturated, spread over tiles
@@ -476,6 +476,33 @@ def streak_record(s, neg_snr: float, opts: ScanOpts, poor: bool, master: bool = 
     return d
 
 
+def median_alignment(data: np.ndarray, ref: np.ndarray, opts: ScanOpts, cache: dict) -> dict:
+    """Cheap alignment check for the median-reference mode (which has no master fit): photometry of
+    the frame at the reference's star positions. Aligned: the same flux as the reference (a scale
+    near 1, small residual). Misaligned: nothing there. Same field names as the master match."""
+    if "stars" not in cache:
+        r = np.asarray(ref)
+        cache["stars"] = prepare_master(r, hp_sigma(r.mean(0, dtype=np.float32)), opts, build_mask=False)[1]
+    st = cache["stars"]
+    F = data.mean(0, dtype=np.float32)
+    ok = ~(data == 0).all(0)[st["y"], st["x"]]
+    fr = st["flux"][ok].mean(1)
+    fm = measure_stars(F, st["y"][ok], st["x"][ok], st["cen"][ok])[0]
+    good = np.isfinite(fm) & (fr > 0)
+    if good.sum() < 5:
+        return {"n_stars": int(good.sum())}
+    fm, fr = fm[good], fr[good]
+    r = fm / fr
+    for _ in range(3):
+        med = np.median(r)
+        mad = 1.4826 * np.median(np.abs(r - med)) + 1e-9
+        r = r[np.abs(r - med) < 3 * mad]
+    sc = float(np.median(r)) if r.size >= 5 else float(np.median(fm / fr))
+    rel = np.abs(fm - sc * fr) / (max(abs(sc), 0.05) * fr)
+    return {"n_stars": int(good.sum()), "star_scale": round(sc, 4), "star_resid": round(float(np.median(rel)), 4),
+            "star_resid_bad": round(float((rel > 0.25).mean()), 3)}
+
+
 def judge_match(m: dict, opts: ScanOpts) -> bool:
     return bool(m["sky_ratio"] > opts.poor_sky_ratio or m["star_resid_bad"] > opts.poor_star_resid
                 or m["n_stars"] < opts.poor_min_stars)
@@ -538,12 +565,16 @@ def scan_frame(path: str, cfg: dict | None = None) -> dict:
             neg = []
             if opts.neg_check:
                 neg, _ = detect(np.asarray(ref), "image", dp, source=p.name, reference=data)
-            match = {"mode": "median"}
+            match = {"mode": "median", **median_alignment(data, ref, opts, _W)}
             poor = False
         neg_snr = max([s.line_snr for s in neg], default=0.0) if opts.neg_check else 0.0
         recs = [streak_record(s, neg_snr, opts, poor, master=(mode == "master")) for s in streaks]
         rec["streaks"] = recs
         rec["flags"] = {"neg_snr": round(float(neg_snr), 2), "poor_match": bool(poor)}
+        mis = misaligned_reason({"match": match})
+        if mis:
+            rec["flags"]["misaligned"] = True
+            rec["flags"]["misaligned_reason"] = mis
         if neg:
             rec["flags"]["neg"] = [{"length": round(s.length), "snr": round(s.line_snr, 1),
                                     "x1": round(s.x1), "y1": round(s.y1), "x2": round(s.x2), "y2": round(s.y2)}
@@ -632,8 +663,12 @@ def rescore(session: Session, radiant=None, opts: ScanOpts | None = None, names=
             s["score"] = 0.0
             s.pop("continues", None)
 
+    # Subs that do not line up carry star residues, not meteors: keep them out of the cross-frame
+    # evidence (they would vote streaks static and feed the radiant).
+    off = {n for n, r in new.items() if misaligned_reason(r)}
+
     # ---- recurrence
-    flat = [(n, i) for n, r in new.items() for i in range(len(r.get("streaks", [])))]
+    flat = [(n, i) for n, r in new.items() if n not in off for i in range(len(r.get("streaks", [])))]
     n_static = 0
     if flat:
         sts = [new[n]["streaks"][i] for n, i in flat]
@@ -649,7 +684,7 @@ def rescore(session: Session, radiant=None, opts: ScanOpts | None = None, names=
                 n_static += 1
 
     # ---- continuation into the time-adjacent frames
-    order = list(new)
+    order = [n for n in new if n not in off]
     n_plane = 0
     for a, b in zip(order[:-1], order[1:]):
         ra, rb = new[a], new[b]
@@ -681,7 +716,7 @@ def rescore(session: Session, radiant=None, opts: ScanOpts | None = None, names=
     if radiant is not None:
         rad = {"x": float(radiant[0]), "y": float(radiant[1]), "n": 0, "rms_px": 0.0, "given": True}
     else:
-        conf = [as_obj(s) for r in new.values() for s in r.get("streaks", [])
+        conf = [as_obj(s) for n, r in new.items() if n not in off for s in r.get("streaks", [])
                 if s.get("accepted") and not s.get("flag")]
         rad = _radiant(conf, 4)
         if rad:
@@ -753,7 +788,20 @@ def _ident(p: Path) -> str:
     return f"{Path(p).resolve()}|{st.st_size}|{int(st.st_mtime)}"
 
 
-def _prepare_reference(files: list[Path], master, opts: ScanOpts, progress):
+def _interruptible(fn, stop_check, *a):
+    """Run fn(*a) in a thread and wait for it, raising InterruptedError as soon as stop_check()
+    does. The abandoned computation finishes in the background and its result is dropped."""
+    ex = cf.ThreadPoolExecutor(1)
+    fu = ex.submit(fn, *a)
+    ex.shutdown(wait=False)
+    while True:
+        try:
+            return fu.result(timeout=0.2)
+        except cf.TimeoutError:
+            stop_check()
+
+
+def _prepare_reference(files: list[Path], master, opts: ScanOpts, progress, stop_check=lambda: None):
     """Decide the reference and write it where workers can mmap it.
 
     Returns (cfg_part, description, identity)."""
@@ -781,17 +829,22 @@ def _prepare_reference(files: list[Path], master, opts: ScanOpts, progress):
         mode = "master"
     # noise of a typical frame (sets the star-mask depth)
     probe = [files[i] for i in np.unique(np.linspace(0, len(files) - 1, 3).round().astype(int))]
-    sig = float(np.median([hp_sigma(read_frame(f)[0].mean(0)) for f in probe]))
+    sigs = []
+    for f in probe:
+        stop_check()
+        sigs.append(_interruptible(lambda f=f: hp_sigma(read_frame(f)[0].mean(0)), stop_check))
+    sig = float(np.median(sigs))
     okey = hashlib.sha1((ident + f"|{sig:.2e}|{opts.mask_k}|{opts.mask_grow}|{opts.psf_tiles}|{opts.psf_stars_per_tile}|{ENGINE_VERSION}").encode()).hexdigest()[:16]
     mpath, kpath, spath = CACHE / f"master_{okey}.npy", CACHE / f"mask_{okey}.npy", CACHE / f"stars_{okey}.npz"
     if not (mpath.exists() and kpath.exists() and spath.exists()):
         progress(0.1, "Preparing master: star mask and PSF stars")
-        m = np.ascontiguousarray(src(), dtype=np.float32)
-        mask, stars = prepare_master(m, sig, opts)
+        m = np.ascontiguousarray(_interruptible(src, stop_check), dtype=np.float32)
+        mask, stars = _interruptible(prepare_master, stop_check, m, sig, opts)
         for path, arr in ((mpath, m), (kpath, mask)):
             tmp = path.with_suffix(".tmp.npy")
             np.save(tmp, arr)
             tmp.replace(path)
+        stop_check()
         tmp = spath.with_name(spath.stem + ".tmp.npz")
         np.savez(tmp, **stars)
         tmp.replace(spath)
@@ -800,12 +853,16 @@ def _prepare_reference(files: list[Path], master, opts: ScanOpts, progress):
 
 
 def summarize(session: Session, files: list[Path]) -> dict:
-    out = {"accepted": 0, "candidates": 0, "check": 0, "static": 0, "plane_or_satellite": 0, "poor_match": 0}
+    out = {"accepted": 0, "candidates": 0, "check": 0, "static": 0, "plane_or_satellite": 0, "poor_match": 0,
+           "misaligned": 0}
     for f in files:
         r = session.scan.get(f.name)
         if not r:
             continue
         out["poor_match"] += bool(r.get("flags", {}).get("poor_match"))
+        if misaligned_reason(r):        # star residues, not meteors: they count for nothing
+            out["misaligned"] += 1
+            continue
         for s in r.get("streaks", []):
             if s.get("accepted"):
                 out["accepted"] += 1
@@ -814,6 +871,29 @@ def summarize(session: Session, files: list[Path]) -> dict:
                 if s.get("flag") in ("check", "static", "plane_or_satellite"):
                     out[s["flag"]] += 1
     return out
+
+
+def _kill_pool(pool, immediate: bool):
+    """Shut a ProcessPoolExecutor down. immediate: terminate the workers now (a frame can take a
+    minute) instead of waiting for them, so nothing is left running."""
+    procs = list((getattr(pool, "_processes", None) or {}).values())
+    if not immediate:
+        pool.shutdown(wait=True)
+        return
+    pool.shutdown(wait=False, cancel_futures=True)
+    for p in procs:
+        try:
+            p.terminate()
+        except Exception:
+            pass
+    for p in procs:
+        try:
+            p.join(2.0)
+            if p.is_alive():
+                p.kill()
+                p.join(1.0)
+        except Exception:
+            pass
 
 
 def run_scan(folder, files, session: Session, master=None, params: dict | None = None, workers: int | None = None,
@@ -831,15 +911,37 @@ def run_scan(folder, files, session: Session, master=None, params: dict | None =
     cancel = cancel or threading.Event()
     files = [Path(f) for f in files]
     dp, opts, dp_median = split_params(params)
+    def stop_check():
+        if cancel.is_set():
+            raise InterruptedError("cancelled")
+
+    _progress = progress
+
+    def progress(f, m):      # every progress report is a chance to stop (median build reports per strip)
+        stop_check()
+        _progress(f, m)
+
     progress(0.0, f"Reading headers of {len(files)} frames")
-    with cf.ThreadPoolExecutor(8) as ex:
-        infos = dict(zip(files, ex.map(header_info, files)))
+    ex = cf.ThreadPoolExecutor(8)
+    try:
+        futs = [ex.submit(header_info, f) for f in files]
+        for fu in futs:
+            while True:
+                try:
+                    fu.result(timeout=0.3)
+                    break
+                except cf.TimeoutError:
+                    stop_check()
+            stop_check()
+        infos = {f: fu.result() for f, fu in zip(files, futs)}
+    finally:
+        ex.shutdown(wait=False, cancel_futures=True)
     files = order_files(files, infos)
     summary = {"frames": len(files), "scanned": 0, "skipped": 0, "errors": 0, "cancelled": False}
     if not files:
         return {**summary, "seconds": 0.0, "workers": 0, "reference": None}
 
-    cfg_ref, desc, ident = _prepare_reference(files, master, opts, progress)
+    cfg_ref, desc, ident = _prepare_reference(files, master, opts, progress, stop_check)
     mode = cfg_ref["mode"]
     use_dp = dp if mode == "master" else dp_median
     scan_fields = {k: v for k, v in asdict(opts).items() if not k.startswith(("recur_", "cont_"))}
@@ -863,33 +965,21 @@ def run_scan(folder, files, session: Session, master=None, params: dict | None =
         progress(0.15, f"Scanning {len(todo)} frames with {nw} workers ({desc})")
         ctx = mp.get_context("spawn")
         done_n = 0
-        with cf.ProcessPoolExecutor(nw, mp_context=ctx, initializer=_init_worker, initargs=(cfg,)) as pool:
+        pool = cf.ProcessPoolExecutor(nw, mp_context=ctx, initializer=_init_worker, initargs=(cfg,))
+        try:
             it = iter(todo)
             pending: set = set()
             exhausted = False
-            while True:
-                while not exhausted and not cancel.is_set() and len(pending) < nw + 1:
-                    try:
-                        f = next(it)
-                    except StopIteration:
-                        exhausted = True
-                        break
-                    pending.add(pool.submit(scan_frame, str(f)))
-                if cancel.is_set():
-                    for fu in list(pending):
-                        if fu.cancel():
-                            pending.discard(fu)
-                    summary["cancelled"] = True
-                if not pending:
-                    break
-                done, pending = cf.wait(pending, timeout=0.5, return_when=cf.FIRST_COMPLETED)
+
+            def harvest(done):
+                nonlocal rss, done_n
                 for fu in done:
                     try:
                         rec = fu.result()
                     except Exception as e:  # worker crash
                         rec = None
                         summary["errors"] += 1
-                        progress(0.15 + 0.8 * done_n / len(todo), f"worker failed: {e}")
+                        _progress(0.15 + 0.8 * done_n / len(todo), f"worker failed: {e}")
                     if rec is None:
                         continue
                     rss = max(rss, rec.pop("rss_mb", 0.0))
@@ -899,10 +989,33 @@ def run_scan(folder, files, session: Session, master=None, params: dict | None =
                     done_n += 1
                     summary["scanned"] += 1
                     summary["errors"] += rec["status"] == "error"
-                    progress(0.15 + 0.8 * done_n / len(todo), f"Scanned {done_n}/{len(todo)}: {rec['name']}")
-    progress(0.96, "Cross-frame pass: recurrence, continuation, radiant")
-    cross = rescore(session, radiant=radiant, opts=opts, names={f.name for f in files})
-    progress(1.0, "Done" if not summary["cancelled"] else "Cancelled")
+                    _progress(0.15 + 0.8 * done_n / len(todo), f"Scanned {done_n}/{len(todo)}: {rec['name']}")
+
+            while True:
+                while not exhausted and not cancel.is_set() and len(pending) < nw + 1:
+                    try:
+                        f = next(it)
+                    except StopIteration:
+                        exhausted = True
+                        break
+                    pending.add(pool.submit(scan_frame, str(f)))
+                if cancel.is_set():
+                    # keep what already finished, drop the rest at once (frames in flight are lost)
+                    harvest([fu for fu in pending if fu.done() and not fu.cancelled()])
+                    summary["cancelled"] = True
+                    break
+                if not pending:
+                    break
+                done, pending = cf.wait(pending, timeout=0.3, return_when=cf.FIRST_COMPLETED)
+                harvest(done)
+        finally:
+            _kill_pool(pool, immediate=summary["cancelled"])
+    if summary["cancelled"]:
+        cross = None          # skip the cross-frame pass; the next scan or Re-score does it
+    else:
+        _progress(0.96, "Cross-frame pass: recurrence, continuation, radiant")
+        cross = rescore(session, radiant=radiant, opts=opts, names={f.name for f in files})
+        _progress(1.0, "Done")
     summary.update(summarize(session, files))
     summary.update({"seconds": round(time.time() - t_start, 1), "workers": nw, "reference": desc, "mode": mode,
                     "sec_per_frame": round(float(np.mean(sec)), 2) if sec else None,

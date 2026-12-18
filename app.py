@@ -30,7 +30,7 @@ from detect import DetectParams, Streak, detect, radiant, reference_params, stre
 from formats import IMAGE_EXTS, check_orientation, open_image
 from reference import _key as ref_key, build_reference
 import scan as scan_mod
-from session import DIRNAME, Session, file_id, params_key, rebuild_from_exports
+from session import DIRNAME, Session, file_id, misaligned_reason, params_key, rebuild_from_exports
 from meteor_layer import meteor_layer
 from xisf import FITSKeyword, XISFFile, open_xisf
 import colour as colour_mod
@@ -639,6 +639,7 @@ class BatchReq(BaseModel):
     pattern: str = ""   # empty = every image file in the folder
     use_cache: bool = True
     force: bool = False  # rescan every frame, even those already scanned with the same settings
+    reset_decisions: bool = False   # forget the per-frame edits of the earlier scan before scanning
     reference: str = "median"   # median (of these frames) | master (a file)
     master: str = ""            # path of the master when reference == "master"
     workers: int | None = None  # None = automatic
@@ -796,6 +797,10 @@ def _batch_run(folder: Path, req: BatchReq):
         def prog(f, m):
             B.update(progress=round(float(f), 4), message=m)
 
+        if req.reset_decisions:
+            n, keep = sess.reset_decisions()
+            B.update(reset=n, reset_backup=keep)
+
         rad = (req.radiant_x, req.radiant_y) if req.radiant_x is not None and req.radiant_y is not None else None
         res = scan_mod.run_scan(folder, files, sess, master=master, workers=req.workers, progress=prog,
                                 cancel=BATCH_CANCEL, force=force, radiant=rad, flip=flip)
@@ -806,15 +811,17 @@ def _batch_run(folder: Path, req: BatchReq):
         B.update(scan=_json_safe(res), note=note, skipped=res.get("skipped", 0), to_scan=res.get("scanned", 0),
                  workers=res.get("workers"))
         if res.get("cancelled"):
-            B.update(state="cancelled", message=f"Cancelled after {res['scanned']} frames")
+            B.update(state="cancelled", message=f"Stopped after {res['scanned']} frame{'s' if res['scanned'] != 1 else ''}"
+                     + (f" ({res['frames'] - res['scanned'] - res['skipped']} not scanned)" if res.get("frames") else ""))
         else:
             B.update(state="done", progress=1.0,
                      message=f"Done: {len(files)} frames ({note}); {res['accepted']} accepted"
+                     + (f"; {res['misaligned']} subs do not line up with the reference" if res.get("misaligned") else "")
                      + ("" if loaded else "; reference not loaded"))
     except _NeedFlip as e:
         B.update(state="orientation", message=str(e), orientation={**e.check, "can_flip": e.can_flip})
     except InterruptedError:
-        B.update(state="cancelled", message="Cancelled")
+        B.update(state="cancelled", message="Stopped before any frame was scanned")
     except Exception as e:
         import traceback
         traceback.print_exc()
@@ -863,6 +870,26 @@ def batch_status():
     if S.batch.get("folder"):
         out["session"] = get_session(S.batch["folder"]).summary()
     return JSONResponse(out)
+
+
+@app.post("/api/batch/precheck")
+def batch_precheck(req: BatchReq):
+    """Before a scan: how many frames you edited in this folder's session, and whether the
+    reference is a different one from the last scan's (then the edits may not fit)."""
+    folder = _folder_of(req.folder)
+    sess = get_session(folder)
+    setup = sess.data.get("setup", {})
+    changed = False
+    if sess.scan and setup.get("reference_ident"):
+        if req.reference == "master" and req.master:
+            try:
+                new = "master:" + scan_mod._ident(Path(req.master).expanduser())
+            except OSError:
+                new = None
+            changed = new is not None and new != setup["reference_ident"]
+        else:
+            changed = not str(setup["reference_ident"]).startswith("median")
+    return {"edited": len(sess.data["decisions"]), "reference_changed": changed}
 
 
 @app.post("/api/batch/cancel")
@@ -1007,8 +1034,20 @@ def _export_options(req: ExportReq) -> dict:
 
 
 def _export_frames(req: ExportReq) -> list[dict]:
-    return [{"path": f.path, "name": f.name or Path(f.path).name, "streaks": f.streaks, "time": f.time}
-            for f in req.frames]
+    """Frames to export. A sub that does not line up with the reference has star residues, not
+    meteors: whatever the client sends, only streaks drawn by hand survive for such a frame."""
+    try:
+        sess = get_session(req.folder or str(Path(req.frames[0].path).parent)) if req.frames else None
+    except Exception:
+        sess = None
+    out = []
+    for f in req.frames:
+        name = f.name or Path(f.path).name
+        st = f.streaks
+        if sess is not None and misaligned_reason(sess.scan.get(name)):
+            st = [s for s in st if s.get("manual")]
+        out.append({"path": f.path, "name": name, "streaks": st, "time": f.time})
+    return out
 
 
 def _export_fits(req: ExportReq) -> dict | None:

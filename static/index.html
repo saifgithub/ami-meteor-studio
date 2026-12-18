@@ -17,6 +17,12 @@ button{background:var(--panel2);border:1px solid var(--line);border-radius:6px;p
 button:hover{border-color:#3d4450}
 button.primary{background:var(--accent);border-color:var(--accent);color:#120804;font-weight:600}
 button.primary:disabled{opacity:.5;cursor:default}
+button.danger{background:#3a1519;border-color:var(--bad);color:#ffd7db;font-weight:600}
+button.danger:hover:not(:disabled){background:var(--bad);color:#190508}
+button.danger:disabled{opacity:.35;cursor:default;background:transparent;border-color:var(--line);color:var(--dim);font-weight:400}
+#hdrStop{display:none;animation:pulse 1.6s ease-in-out infinite}
+#hdrStop.on{display:inline-block}
+@keyframes pulse{50%{box-shadow:0 0 0 3px #ff5a6a55}}
 button.on{border-color:var(--sel);color:var(--sel)}
 input[type=text],input[type=number],select{background:#0f1216;border:1px solid var(--line);border-radius:5px;padding:4px 6px}
 input[type=number]{width:72px}
@@ -91,6 +97,10 @@ aside{background:var(--panel);overflow:auto;border-right:1px solid var(--line)}
 .fr .nm{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .tag{font-family:var(--mono);font-size:10px;border:1px solid var(--line);border-radius:3px;padding:0 4px;margin-left:5px;color:var(--dim)}
 .tag.stale{color:#f2a33e;border-color:#f2a33e}
+.tag.mis{color:#f2a33e;border-color:#f2a33e;background:rgba(242,163,62,.13)}
+.misbox{margin:8px 12px;padding:8px 10px;border:1px solid #f2a33e;border-left-width:4px;border-radius:4px;background:rgba(242,163,62,.1);color:#f6c177;font-size:12px;line-height:1.45}
+.misbox button{margin-top:6px}
+.st.locked .chk{opacity:.35;cursor:not-allowed}
 .tag.ed{color:var(--sel);border-color:var(--sel)}
 .tag.err{color:var(--bad);border-color:var(--bad)}
 .tag.flag{color:#f2a33e;border-color:#f2a33e}
@@ -146,6 +156,7 @@ kbd{font-family:var(--mono);font-size:10px;border:1px solid var(--line);border-r
     <div class="brand">AMI <span>Meteor</span> Studio</div>
     <button id="btnOpen" title="Open a single image (XISF, FITS or TIFF) to look at it or hunt for streaks in it">Open…</button>
     <div id="path" title="The file currently shown in the viewer">No file open</div>
+    <span id="hdrScan" class="hint" style="display:none"></span><button class="danger" id="hdrStop" title="Stop the running scan right now. Frames already finished are kept.">Stop scan</button>
     <button id="btnSettings" title="Settings: where the cache of references and star masks is kept">Settings</button>
     <button id="btnHelp" title="Getting started guide and what the exported files are (shortcut: ?)">Help</button>
   </header>
@@ -196,6 +207,7 @@ kbd{font-family:var(--mono);font-size:10px;border:1px solid var(--line);border-r
     <div class="tabs"><button data-tab="t-batch" class="on" title="Scan a whole folder of subs for meteors, or reload a saved scan">Batch</button><button data-tab="t-met" title="Review the streaks of the open frame: accept, reject, adjust ends, colour">Meteors</button><button data-tab="t-exp" title="Write the meteor layers, composites and pictures to a folder">Export</button><button data-tab="t-hdr" title="View and edit the FITS keywords and properties of the open image">Header</button><button data-tab="t-save" title="Save a copy with the streaks recorded, or write masks and lists">Save</button></div>
 
     <div class="tab" id="t-met">
+      <div class="misbox" id="misBanner" style="display:none"></div>
       <div class="sec">
         <div class="row"><label>Detect on</label><select id="detSrc" style="width:170px" title="Which image in the file to search. In a stacked master the rejection_high map shows meteors best."></select></div>
         <div class="row" title="Subtract the median of the frame set (built in the Batch tab) so stars cancel and only moving things remain"><label>Subtract set reference</label><input type="checkbox" id="useRef" disabled title="Available once the Batch tab has built a reference for this frame size"></div>
@@ -248,8 +260,8 @@ kbd{font-family:var(--mono);font-size:10px;border:1px solid var(--line);border-r
         <div id="orient"><span id="orientTxt"></span> <button id="btnFlipScan" style="display:none" title="Flip the frames vertically and start the scan again">Flip and scan</button></div>
         <div class="row" title="Leave empty for automatic"><label>Workers</label><input type="number" id="batchWorkers" min="1" max="64" style="width:90px" placeholder="auto" title="Number of frames processed at once. Empty = automatic; lower it if the computer runs out of memory."><span class="hint" id="workersHint"></span></div>
         <div class="row" title="Leave empty to use every image file in the folder; otherwise a pattern such as *.xisf"><label>Files</label><input type="text" id="batchPat" style="width:170px" title="Optional file pattern, for example *.fits or light_*.xisf" placeholder="all images, or e.g. *.fits"></div>
-        <div class="row" title="Scan every frame again, even those already scanned with the same settings"><label>Rescan all</label><input type="checkbox" id="batchForce" title="Scan every frame again, even those already scanned with the same settings. Your accept/reject decisions are kept."></div>
-        <div class="row"><button class="primary" id="btnBatch" style="flex:1" title="Scan every frame in the folder for meteor streaks, using the chosen reference">Scan folder</button><button id="btnRescore" title="Re-rank and re-flag the saved scan with a radiant, without scanning again">Re-score</button><button id="btnBatchOpen" title="Load the saved session of this folder without scanning">Open folder</button><button id="btnBatchStop" disabled title="Stop the running scan; finished frames are kept">Cancel</button></div>
+        <div class="row" title="Scan every frame again, even those already scanned with the same settings"><label>Rescan all</label><input type="checkbox" id="batchForce" title="Scan every frame again, even those already scanned with the same settings. If you edited frames, you are asked whether to keep those edits or start fresh."></div>
+        <div class="row"><button class="primary" id="btnBatch" style="flex:1" title="Scan every frame in the folder for meteor streaks, using the chosen reference">Scan folder</button><button id="btnRescore" title="Re-rank and re-flag the saved scan with a radiant, without scanning again">Re-score</button><button id="btnBatchOpen" title="Load the saved session of this folder without scanning">Open folder</button><button class="danger" id="btnBatchStop" disabled title="Stop the running scan right now. Frames already finished are kept; frames being scanned are dropped.">Stop scan</button></div>
         <div class="bar"><div id="batchBar"></div></div>
         <div class="msg" id="batchMsg"></div>
         <div class="hint" id="sessInfo" style="margin-top:6px;word-break:break-all"></div>
@@ -259,6 +271,7 @@ kbd{font-family:var(--mono);font-size:10px;border:1px solid var(--line);border-r
       </div>
       <div class="sec"><div class="stats" title="Frames scanned, frames containing accepted meteors, and total accepted meteors"><div><b id="bFrames">0</b> frames</div><div><b id="bWith">0</b> with meteors</div><div><b id="bAcc">0</b> meteors</div></div>
         <div class="hint" style="margin-top:6px">Click a frame to open it with its streaks. Yellow counts are candidates to review.</div></div>
+      <div class="misbox" id="misBox" style="display:none"></div>
       <div class="sortrow"><label>Sort</label><select class="sortSel" title="Order the list by time of capture or by score (brightness, length and fit to the radiant)"><option value="time">time</option><option value="score">score</option></select></div>
       <div id="frames" title="One row per frame: accepted count and candidates still to review. Click to open it."></div>
     </div>
@@ -353,8 +366,8 @@ kbd{font-family:var(--mono);font-size:10px;border:1px solid var(--line);border-r
 </dialog>
 
 <dialog id="ask" style="width:520px">
-  <div class="sec"><h3 id="askTitle"></h3><div class="row" style="margin-top:6px"><input type="text" id="askVal" style="flex:1"><button id="askBrowse" title="Choose a folder">Browse</button></div></div>
-  <div class="sec" style="display:flex;justify-content:flex-end;gap:6px;border:0"><button class="primary" id="askOk">OK</button><button id="askCancel">Cancel</button></div>
+  <div class="sec"><h3 id="askTitle"></h3><div id="askText" class="hint" style="display:none;margin-top:6px;font-size:13px;line-height:1.45"></div><div class="row" id="askRow" style="margin-top:6px"><input type="text" id="askVal" style="flex:1"><button id="askBrowse" title="Choose a folder">Browse</button></div></div>
+  <div class="sec" style="display:flex;justify-content:flex-end;gap:6px;border:0"><button class="primary" id="askOk">OK</button><button id="askAlt" style="display:none">Alt</button><button id="askCancel">Cancel</button></div>
 </dialog>
 
 <dialog id="settings">
@@ -397,6 +410,8 @@ kbd{font-family:var(--mono);font-size:10px;border:1px solid var(--line);border-r
       <li><b>Stretched pictures</b>: ready-to-view JPEG/PNG/TIFF made with the Shared stretch.</li>
       <li><b>Mask</b>: black and white mask of the accepted trails. <b>Recipe</b>: PixelMath instructions. <b>Sheet</b>: picture of all meteors. <b>CSV</b>: list of meteors.</li>
     </ul>
+    <h4>Subs that don't line up</h4>
+    <p style="margin:4px 0">If some subs don't line up with the reference (stars don't cancel), the Batch tab shows a warning and marks them <i>misaligned</i>. Their detections are only star residues, so they are hidden, counted as zero meteors and never exported (you can still reveal them with <i>Show anyway</i>, or draw a streak by hand). This usually means the subs were registered in separate runs to different reference frames, or the master doesn't belong to them. Register all subs in one run, use that run's master, then <b>Rescan all</b>.</p>
     <h4>Your decisions are saved</h4>
     <p style="margin:4px 0">Accept/reject choices and end positions are saved automatically in a <code>meteor_session</code> folder inside the subs folder, and come back when you open the folder again. Undo with <kbd>⌘Z</kbd> (<kbd>Ctrl+Z</kbd>). Your images are never modified.</p>
     <h4>Cache</h4>
@@ -458,6 +473,7 @@ function loadInfo(info){
   if (st.pendingStreaks){ st.streaks = st.pendingStreaks; st.pendingStreaks = null; st.pendingUsed = true; updateRadiant();
     const a = st.streaks.filter(t=>t.accepted).length;
     msg('#detMsg', `${a} streaks and ${st.streaks.length-a} candidates from the saved session.`, 'ok'); }
+  if (st.sess && misMode()) msg('#detMsg', '');
   const usedPending = st.pendingUsed; st.pendingUsed = false;
   renderImages(); selectImage(0); renderList(); renderFrames();
   showTab('t-met');   // a file or frame was opened: go to its streaks
@@ -484,7 +500,7 @@ function sessFolder(){   // the session folder the open file belongs to, if one 
   return (d === st.sess.folder || d === st.sess.req) ? st.sess.folder : null;
 }
 st.sortBy = 'time';
-const frScore = f => Math.max(0, ...(f.streaks||[]).filter(t=>t.accepted).map(t=>t.score||0), ...(f.streaks||[]).map(t=>(t.score||0)/1000));
+const frScore = f => f.misaligned ? -1 : Math.max(0, ...(f.streaks||[]).filter(t=>t.accepted).map(t=>t.score||0), ...(f.streaks||[]).map(t=>(t.score||0)/1000));
 function streakTags(t){
   let h = '';
   if (t.flag === 'static') h += '<span class="tag stat" title="Same position and angle in several frames: hot pixel, star leftover or fixed feature">static</span>';
@@ -493,8 +509,51 @@ function streakTags(t){
   else if (t.flag) h += `<span class="tag flag">${esc(t.flag)}</span>`;
   return h;
 }
+// ---- subs that do not line up with the reference: their detections are star residues, not meteors
+function curMisFrame(){ const f = curFrame(); return f && f.misaligned ? f : null; }
+// 0: normal frame; 1: detections hidden; 2: detections shown anyway (still never accepted or exported)
+function misMode(){ const f = curMisFrame(); return f ? (st.showMisFor === f.name ? 2 : 1) : 0; }
+const isHid = (t, m) => m === 1 && !t.manual;
+const isLocked = (t, m) => m > 0 && !t.manual;
+function accStreaks(){ const m = misMode(); return st.streaks.filter(t => t.accepted && !isLocked(t, m)); }
+function digitsOf(name){   // [label up to and including the frame number, number] from a file name
+  const stem = name.replace(/\.[A-Za-z]+$/, ''); let best = null;
+  for (const m of stem.matchAll(/\d+/g)) if (!best || m[0].length >= best[0].length) best = m;
+  return best ? {label: stem.slice(0, best.index + best[0].length), prefix: stem.slice(0, best.index), num: +best[0], digits: best[0]} : null;
+}
+function misRanges(fr){   // "10X08741–08766, 10X08800–08899" when the bad frames form a few runs of file names
+  const d = fr.map(f => ({f, d: digitsOf(f.name)}));
+  if (d.some(x => !x.d)) return '';
+  d.sort((a, b) => a.d.prefix < b.d.prefix ? -1 : a.d.prefix > b.d.prefix ? 1 : a.d.num - b.d.num);
+  const runs = []; let cur = null;
+  for (const x of d){
+    if (x.f.misaligned){ if (cur && cur.prefix === x.d.prefix) cur.end = x.d; else { cur = {prefix: x.d.prefix, start: x.d, end: x.d}; runs.push(cur); } }
+    else cur = null;
+  }
+  if (!runs.length || runs.length > 4) return '';
+  return ' (' + runs.map(r => r.start === r.end ? r.start.label : r.start.label + '–' + r.end.digits).join(', ') + ')';
+}
+function renderMisBox(fr){
+  const box = $('#misBox'), mis = fr.filter(f => f.misaligned), n = fr.filter(f => f.status === 'done').length;
+  if (!mis.length){ box.style.display = 'none'; return; }
+  const all = mis.length >= n && n > 0;
+  box.innerHTML = all
+    ? `⚠ None of the subs line up with the master — is it the right master? Their detections are hidden. If the master is right, the subs were probably registered to a different reference frame: register all subs in one run and use that run's master, then Rescan all.`
+    : `⚠ ${mis.length} of ${n} subs don't line up with the master${esc(misRanges(fr))}. Their detections are hidden. This usually means the subs were registered in separate runs to different reference frames. Register all subs in one run and use that run's master, then Rescan all.`;
+  box.style.display = '';
+}
+function renderMisBanner(){
+  const b = $('#misBanner'), f = curMisFrame(), m = misMode();
+  if (!f){ b.style.display = 'none'; return; }
+  const n = st.streaks.filter(t => !t.manual).length;
+  b.title = f.misaligned_reason || '';
+  b.innerHTML = `<b>⚠ This sub doesn't line up with the reference</b> (stars don't cancel), so its ${n} detection${n===1?'':'s'} ${m===2?'are shown below but never accepted or exported':'are hidden'}. Usually it was registered to a different reference frame than the master: register all subs in one run and use that run's master. <br><button id="btnShowMis">${m===2?'Hide detections':'Show anyway'}</button>`;
+  b.style.display = '';
+  $('#btnShowMis').onclick = () => { st.showMisFor = m === 2 ? null : f.name; st.sel = -1; renderList(); draw(); };
+}
 function frameTags(f){
   const fl = f.flags || {}; let h = '';
+  if (f.misaligned) return `<span class="tag mis" title="This sub doesn't line up with the reference (${esc(f.misaligned_reason||'')}). Its detections are star residues, so they are hidden and not exported. It was probably registered to a different reference frame than the master.">misaligned</span>`;
   if (fl.poor_match) h += '<span class="tag warn" title="This frame matches the reference poorly: check it by eye">poor_match</span>';
   const fs = (f.streaks||[]).filter(t=>t.flag==='static').length, pl = (f.streaks||[]).filter(t=>t.flag==='plane_or_satellite').length, ck = (f.streaks||[]).filter(t=>t.flag==='check').length;
   if (fs) h += `<span class="tag stat" title="static streaks">static ${fs}</span>`;
@@ -520,8 +579,9 @@ function renderFrames(){
   $('#frames').innerHTML = order.map(i => { const f = fr[i]; return `<div class="fr ${f.name===cur?'cur':''}" data-i="${i}">
       <div class="nm">${esc(f.name.replace(/\.xisf$/i,''))}</div>
       <div>${f.stale?'<span class="tag stale" title="File changed since it was scanned: a scan will redo it, your decisions are kept">changed</span>':''}${f.edited?'<span class="tag ed" title="You edited this frame">edited</span>':''}${f.status==='error'?`<span class="tag err" title="${esc(f.error||'')}">error</span>`:''}${f.status==='pending'?'<span class="tag">not scanned</span>':''}${frameTags(f)}</div>
-      <div class="${f.accepted?'':'n0'}" style="${f.accepted?'color:var(--accent)':''}">${f.accepted} ✓</div>
-      <div class="${f.candidates?'':'n0'}" style="${f.candidates?'color:var(--cand)':''}">${f.candidates} ?</div></div>`; }).join('');
+      <div class="${f.accepted?'':'n0'}" style="${f.accepted?'color:var(--accent)':''}">${f.misaligned && !f.accepted ? '–' : f.accepted+' ✓'}</div>
+      <div class="${f.candidates?'':'n0'}" style="${f.candidates?'color:var(--cand)':''}">${f.misaligned && !f.candidates ? '–' : f.candidates+' ?'}</div></div>`; }).join('');
+  renderMisBox(fr);
   document.querySelectorAll('.fr').forEach(e => e.onclick = async () => {
     await flushSave();
     const f = st.batch.frames[+e.dataset.i];
@@ -592,7 +652,8 @@ async function autoSession(usedPending){
     const f = curFrame();
     if (f && !usedPending && (f.edited || f.streaks.length)){
       st.streaks = f.streaks.map(t => ({...t})); st.sel = -1; updateRadiant(); renderList(); draw();
-      msg('#detMsg', `${st.streaks.filter(t=>t.accepted).length} streaks and ${st.streaks.filter(t=>!t.accepted).length} candidates from the saved session.`, 'ok');
+      if (misMode()) msg('#detMsg', '');
+      else msg('#detMsg', `${st.streaks.filter(t=>t.accepted).length} streaks and ${st.streaks.filter(t=>!t.accepted).length} candidates from the saved session.`, 'ok');
     }
   } catch(e){} finally { autoBusy = false }
 }
@@ -674,9 +735,26 @@ $('#btnSessRebuild').onclick = async () => {
   } catch(e){ msg('#sessMsg', e.message, 'err') }
 };
 // in-page replacement for prompt() (WKWebView/desktop windows may not show it)
+function askShow(choice){
+  $('#askRow').style.display = choice ? 'none' : ''; $('#askText').style.display = choice ? '' : 'none';
+  $('#askAlt').style.display = choice ? '' : 'none';
+}
+// "Start fresh" / "Keep" style question: resolves to 'ok', 'alt' or null (Cancel, Esc)
+function askChoice(title, text, okLabel, altLabel){
+  return new Promise(res => {
+    const dlg = $('#ask'); $('#askTitle').textContent = title; $('#askText').textContent = text;
+    $('#askOk').textContent = okLabel; $('#askAlt').textContent = altLabel; askShow(true);
+    let out = null;
+    $('#askOk').onclick = () => { out = 'ok'; dlg.close(); };
+    $('#askAlt').onclick = () => { out = 'alt'; dlg.close(); };
+    $('#askCancel').onclick = () => dlg.close();
+    dlg.onclose = () => { askShow(false); $('#askOk').textContent = 'OK'; res(out); };
+    dlg.showModal();
+  });
+}
 function askFolder(title, def){
   return new Promise(res => {
-    const dlg = $('#ask'); $('#askTitle').textContent = title; $('#askVal').value = def || '';
+    const dlg = $('#ask'); $('#askTitle').textContent = title; $('#askVal').value = def || ''; askShow(false);
     let out = null;
     $('#askOk').onclick = () => { out = $('#askVal').value.trim(); dlg.close(); };
     $('#askCancel').onclick = () => dlg.close();
@@ -696,6 +774,8 @@ async function pollBatch(){
     $('#batchBar').style.width = ((B.progress||0)*100).toFixed(1)+'%';
     const running = B.state === 'running';
     $('#btnBatch').disabled = running; $('#btnBatchStop').disabled = !running;
+    $('#hdrStop').classList.toggle('on', running); $('#hdrScan').style.display = running ? '' : 'none';
+    if (running) $('#hdrScan').textContent = `Scanning ${Math.round((B.progress||0)*100)}%`;
     const el = B.started && running ? ` · ${Math.round(Date.now()/1000 - B.started)} s` : '';
     msg('#batchMsg', (B.message||'') + el + (B.using ? ` · ${B.using}` : ''), B.state==='error'?'err':(B.state==='done'?'ok':''));
     if (B.session) applySessionInfo(B.session);
@@ -718,13 +798,29 @@ function batchBody(extra){
     reference: refMode(), master: refMode()==='master' ? $('#batchMaster').value.trim() : '', workers: w > 0 ? w : null,
     flip: $('#batchFlip').checked, ...(extra||{})};
 }
+// A rescan keeps your per-frame edits. If there are some and the scan would redo the frames
+// (Rescan all) or uses another reference, ask whether to start fresh.
+async function askAboutEdits(){
+  let pre;
+  try { pre = await api('/api/batch/precheck', batchBody()); } catch(e){ return {}; }
+  const n = pre.edited || 0;
+  if (!n || !($('#batchForce').checked || pre.reference_changed)) return {};
+  const what = n === 1 ? '1 frame' : `${n} frames`;
+  const why = pre.reference_changed && !$('#batchForce').checked ? ' The reference is now a different one from that scan\'s, so those edits may not fit the new detections.' : '';
+  const r = await askChoice('Start fresh?', `You edited ${what} in the earlier scan.${why} Start fresh (forget those edits) or keep them? Frames you edited only show new detections that you have not already deleted. The old edits are saved in session.json.before-reset.`, 'Start fresh', 'Keep my edits');
+  if (!r) return null;
+  return r === 'ok' ? {reset_decisions: true} : {};
+}
 async function startBatch(extra){
   if (refMode() === 'master' && !$('#batchMaster').value.trim()){
     msg('#batchMsg', 'Choose a master file, or select Median', 'err');
     $('#batchMaster').classList.add('bad'); $('#batchMaster').focus();
     return;
   }
-  try { $('#orient').classList.remove('on'); await flushSave().then(()=>api('/api/batch/start', batchBody(extra))); clearTimeout(batchTimer); pollBatch(); }
+  try {
+    $('#orient').classList.remove('on'); await flushSave();
+    const ch = await askAboutEdits(); if (ch === null) return;     // closed the question: no scan
+    await api('/api/batch/start', batchBody({...ch, ...(extra||{})})); clearTimeout(batchTimer); pollBatch(); }
   catch(e){ msg('#batchMsg', e.message, 'err') }
 }
 $('#btnBatch').onclick = () => startBatch();
@@ -801,7 +897,7 @@ function preset(name){
   refreshEst(); loadHist();
 }
 $('#preLC').onclick = () => preset('lc'); $('#preAll').onclick = () => preset('all');
-function expFrames(frames){ return frames.map(f => ({path:f.path, name:f.name, time:f.time || '', streaks:f.streaks})); }
+function expFrames(frames){ return frames.map(f => ({path:f.path, name:f.name, time:f.time || '', streaks:f.misaligned ? f.streaks.filter(t => t.manual) : f.streaks})); }
 function gb(n){ return n >= 1e9 ? (n/1e9).toFixed(2)+' GB' : (n/1e6).toFixed(1)+' MB'; }
 let estTimer = null, lastEst = null;
 function refreshEst(){ clearTimeout(estTimer); estTimer = setTimeout(doEst, 300); }
@@ -943,7 +1039,10 @@ async function doPick(ix, iy){
     loadHist();
   } catch(e){ msg('#pickMsg', e.message, 'err'); }
 }
-$('#btnBatchStop').onclick = () => api('/api/batch/cancel', {});
+const stopScan = async () => { $('#btnBatchStop').disabled = true; $('#hdrStop').disabled = true; msg('#batchMsg', 'Stopping…', '');
+  try { await api('/api/batch/cancel', {}); } catch(e){}
+  clearTimeout(batchTimer); pollBatch(); $('#hdrStop').disabled = false; };
+$('#btnBatchStop').onclick = stopScan; $('#hdrStop').onclick = stopScan;
 function renderImages(){
   $('#images').innerHTML = st.info.images.map(i => `
     <div class="imgitem ${i.index===st.cur?'active':''}" data-i="${i.index}">
@@ -1004,13 +1103,13 @@ async function expRun(){
 const loadImg = url => new Promise((res, rej) => { const im = new Image(); im.onload = () => res(im); im.onerror = () => rej(new Error('image load failed')); im.src = url; });
 
 // ---------------------------------------------------------------- file browser
-async function browse(p){
+async function browse(p, missing){
   try {
     let r;
     try { r = await api('/api/browse?path='+encodeURIComponent(p||'')); }
-    catch(e){   // a folder that does not exist yet (e.g. an output folder to be created): start at its nearest existing parent
-      const up = p ? dirOf(p) : ''; if (!fbDir || !p || up === p || !up) throw e;
-      return browse(up);
+    catch(e){   // a path that no longer exists (moved folder, output folder to be created): show its nearest existing parent
+      const up = p ? dirOf(p) : ''; if (!p || up === p || !up) throw e;
+      return browse(up, missing || p);
     }
     fbCur = r.path;
     $('#fbPath').value = r.path;
@@ -1019,6 +1118,7 @@ async function browse(p){
       r.files.map(f => fbDir ? `<div class="off">${f.name} <span class="hint">${fmtBytes(f.size)}</span></div>` : `<div data-f="${joinPath(r.path, f.name)}">${f.name} <span class="hint">${fmtBytes(f.size)}</span></div>`).join('') ||
       '<div class="hint">empty</div>';
     $('#fbMsg').textContent = fbDir ? `${r.files.length} image file(s) here. Open subfolders, then press Choose this folder.` : `${r.files.length} image file(s)`;
+    if (missing) $('#fbMsg').textContent = `${missing} no longer exists; showing ${r.path}`;
     document.querySelectorAll('#fb-list div').forEach(e => e.onclick = () => {
       if (e.dataset.d) browse(e.dataset.d);
       else if (e.dataset.f){ $('#fb').close(); if (fbTarget){ $('#'+fbTarget).value = e.dataset.f; $('#'+fbTarget).dispatchEvent(new Event('change')); fbTarget = null; } else openPath(e.dataset.f); }
@@ -1080,7 +1180,7 @@ async function fetchHi(){
   const url = `/api/crop?image=${st.cur}&x=${v.x}&y=${v.y}&w=${v.w}&h=${v.h}&outw=${Math.max(64,v.outw)}&stretch=${$('#stretch').value}&channel=${$('#channel').value}${expQuery()}`;
   try { const img = await loadImg(url); if (hiKeyNow() === key){ st.hi = {img, key, ...v}; draw(); } } catch(e){}
 }
-function streakColor(t){ return t.accepted ? 'rgba(255,106,61,0.95)' : 'rgba(242,193,78,0.85)'; }
+function streakColor(t){ return isLocked(t, misMode()) ? 'rgba(160,160,160,0.8)' : t.accepted ? 'rgba(255,106,61,0.95)' : 'rgba(242,193,78,0.85)'; }
 function drawOverlays(){
   if (st.pickPatch){   // the patch just sampled for the black point
     const q = st.pickPatch, [a,b] = toScreen(q.x - q.r, q.y - q.r), w = Math.max((2*q.r+1)*st.view.s, 6);
@@ -1093,7 +1193,7 @@ function drawOverlays(){
   if ($('#ovlRad').checked && st.radiant){
     const [rx, ry] = toScreen(st.radiant.x, st.radiant.y);
     ctx.save(); ctx.setLineDash([3,6]); ctx.strokeStyle='rgba(79,209,255,0.45)'; ctx.lineWidth=1;
-    st.streaks.filter(t=>t.accepted).forEach(t => {
+    accStreaks().forEach(t => {
       const d1 = Math.hypot(t.x1-st.radiant.x, t.y1-st.radiant.y), d2 = Math.hypot(t.x2-st.radiant.x, t.y2-st.radiant.y);
       const [nx, ny] = d1 < d2 ? toScreen(t.x1,t.y1) : toScreen(t.x2,t.y2);
       ctx.beginPath(); ctx.moveTo(nx,ny); ctx.lineTo(rx,ry); ctx.stroke();
@@ -1101,8 +1201,9 @@ function drawOverlays(){
     ctx.restore();
     ctx.strokeStyle='#4fd1ff'; ctx.lineWidth=2; ctx.beginPath(); ctx.arc(rx,ry,10,0,7); ctx.moveTo(rx-16,ry); ctx.lineTo(rx+16,ry); ctx.moveTo(rx,ry-16); ctx.lineTo(rx,ry+16); ctx.stroke();
   }
+  const mm = misMode();
   st.streaks.forEach((t, i) => {
-    if (!t.accepted && !showCand) return;
+    if (isHid(t, mm) || (!t.accepted && !showCand)) return;
     const [a,b] = toScreen(t.x1,t.y1), [c,d] = toScreen(t.x2,t.y2);
     const sel = i === st.sel;
     ctx.save();
@@ -1120,7 +1221,7 @@ function drawOverlays(){
     ctx.restore();
   });
   const se = st.streaks[st.sel];
-  if (se && (se.accepted || showCand)){
+  if (se && !isHid(se, mm) && (se.accepted || showCand)){
     ctx.save(); ctx.fillStyle = 'rgba(13,15,18,0.85)'; ctx.strokeStyle = '#4fd1ff'; ctx.lineWidth = 2;
     for (const k of [1, 2]){
       const [hx, hy] = toScreen(se['x'+k], se['y'+k]);
@@ -1212,8 +1313,9 @@ window.addEventListener('mouseup', e => {
   drag = null;
 });
 function pick(mx, my){
-  let best = -1, bd = 12;
+  let best = -1, bd = 12; const mm = misMode();
   st.streaks.forEach((t,i) => {
+    if (isHid(t, mm)) return;
     if (!t.accepted && !$('#ovlCand').checked) return;
     const [a,b] = toScreen(t.x1,t.y1), [c,d] = toScreen(t.x2,t.y2);
     const dx=c-a, dy=d-b, L2 = dx*dx+dy*dy||1; const u = Math.max(0, Math.min(1, ((mx-a)*dx+(my-b)*dy)/L2));
@@ -1317,25 +1419,28 @@ window.addEventListener('resize', () => drawProfile());
 function curFrame(){ return st.batch && st.info && sessFolder() ? (st.batch.frames||[]).find(f => f.name === curName()) : null; }
 function syncFrame(){
   const f = curFrame(); if (!f) return;
-  f.streaks = st.streaks; f.accepted = st.streaks.filter(t=>t.accepted).length; f.candidates = st.streaks.length - f.accepted;
+  f.streaks = st.streaks;
+  const vis = f.misaligned ? st.streaks.filter(t => t.manual) : st.streaks;
+  f.accepted = vis.filter(t=>t.accepted).length; f.candidates = vis.length - f.accepted;
   renderFrames();
 }
 function renderList(){
   syncFrame();
-  const acc = st.streaks.filter(t=>t.accepted).length;
-  $('#nAcc').textContent = acc; $('#nCand').textContent = st.streaks.length - acc;
-  const ord = st.streaks.map((t,i)=>i);
+  const mm = misMode(); renderMisBanner();
+  const vs = st.streaks.filter(t => !isHid(t, mm)), acc = vs.filter(t => t.accepted && !isLocked(t, mm)).length;
+  $('#nAcc').textContent = acc; $('#nCand').textContent = vs.length - acc;
+  const ord = st.streaks.map((t,i)=>i).filter(i => !isHid(st.streaks[i], mm));
   if (st.sortBy === 'score') ord.sort((a,b) => (st.streaks[b].score||0) - (st.streaks[a].score||0));
-  $('#list').innerHTML = ord.map(i => { const t = st.streaks[i]; return `
-    <div class="st ${i===st.sel?'sel':''} ${t.accepted?'':'rej'}" data-i="${i}">
+  $('#list').innerHTML = ord.map(i => { const t = st.streaks[i], lk = isLocked(t, mm); return `
+    <div class="st ${i===st.sel?'sel':''} ${t.accepted&&!lk?'':'rej'} ${lk?'locked':''}" data-i="${i}">
       <div class="id">#${t.id}</div>
-      <div><div class="main"><span class="dot" style="background:${t.accepted?'var(--accent)':'var(--cand)'}"></span>${swatchHtml(t)}${Math.round(t.length)} px @ ${Math.round(((t.angle%180)+180)%180)}°${t.manual?' <span class="tag">manual</span>':''}${t.edited?' <span class="tag ed" title="Endpoints dragged by hand: a rescan will not move this streak">edited</span>':''}${streakTags(t)}${t.colour_mode?` <span class="tag col" title="Per-meteor colour mode: ${esc(t.colour_mode)}">colour: ${esc(t.colour_mode)}</span>`:''}${t.score?` <span class="tag" title="Score: brightness, length and radiant fit">score ${Math.round(t.score)}</span>`:''}</div>
+      <div><div class="main"><span class="dot" style="background:${t.accepted?'var(--accent)':'var(--cand)'}"></span>${swatchHtml(t)}${Math.round(t.length)} px @ ${Math.round(((t.angle%180)+180)%180)}°${t.manual?' <span class="tag">manual</span>':''}${lk?' <span class="tag mis" title="This sub does not line up with the reference: not accepted, not exported">misaligned</span>':''}${t.edited?' <span class="tag ed" title="Endpoints dragged by hand: a rescan will not move this streak">edited</span>':''}${streakTags(t)}${t.colour_mode?` <span class="tag col" title="Per-meteor colour mode: ${esc(t.colour_mode)}">colour: ${esc(t.colour_mode)}</span>`:''}${t.score?` <span class="tag" title="Score: brightness, length and radiant fit">score ${Math.round(t.score)}</span>`:''}</div>
         <div class="m">(${Math.round(t.x1)}, ${Math.round(t.y1)}) → (${Math.round(t.x2)}, ${Math.round(t.y2)})${t.manual?'':` · SNR ${t.line_snr.toFixed(0)}`}</div>${t.note?`<div class="note">${t.note}</div>`:''}</div>
-      <button class="chk ${t.accepted?'yes':''}" data-a="${i}" title="Accept or reject this streak (A / R)">${t.accepted?'✓':''}</button>
-    </div>`; }).join('') || '<div class="sec hint">No streaks yet. Run detection, or press D and drag on the image to mark one by hand.</div>';
+      <button class="chk ${t.accepted&&!lk?'yes':''}" data-a="${i}" title="${lk?'Cannot be accepted: this sub does not line up with the reference':'Accept or reject this streak (A / R)'}">${t.accepted&&!lk?'✓':''}</button>
+    </div>`; }).join('') || `<div class="sec hint">${mm ? 'No streaks shown. Press D and drag on the image to mark one by hand.' : 'No streaks yet. Run detection, or press D and drag on the image to mark one by hand.'}</div>`;
   document.querySelectorAll('.st').forEach(e => e.onclick = ev => {
     const i = +e.dataset.i;
-    if (ev.target.dataset.a !== undefined){ pushUndo(); st.streaks[i].accepted = !st.streaks[i].accepted; updateRadiant(); renderList(); draw(); queueSave(); return; }
+    if (ev.target.dataset.a !== undefined){ if (isLocked(st.streaks[i], mm)){ toast("This sub doesn't line up with the reference: its detections can't be accepted"); return; } pushUndo(); st.streaks[i].accepted = !st.streaks[i].accepted; updateRadiant(); renderList(); draw(); queueSave(); return; }
     focusStreak(i);
   });
   const t = st.streaks[st.sel];
@@ -1439,7 +1544,7 @@ function focusStreak(i){
 }
 async function updateRadiant(){
   try {
-    const r = await api('/api/radiant', {streaks: st.streaks});
+    const r = await api('/api/radiant', {streaks: accStreaks()});
     st.radiant = r.radiant;
     $('#radTxt').textContent = st.radiant ? `Convergence point of ${st.radiant.n} accepted trails: x ${st.radiant.x.toFixed(0)}, y ${st.radiant.y.toFixed(0)} (rms miss ${st.radiant.rms_px.toFixed(0)} px). For a shower this points at the radiant; it can lie outside the frame.` : '';
     draw();
@@ -1461,8 +1566,8 @@ $('#btnDetect').onclick = async () => {
     msg('#detMsg', `Found ${acc} streaks and ${r.streaks.length-acc} weaker candidates in ${r.info.seconds}s${r.info.reference?' (reference subtracted)':''}.`, 'ok');
   } catch(e){ msg('#detMsg', e.message, 'err') } finally { busy(false) }
 };
-$('#btnAccAll').onclick = () => { pushUndo(); st.streaks.forEach(t=>t.accepted=true); updateRadiant(); renderList(); draw(); queueSave(); };
-$('#btnRejCand').onclick = () => { pushUndo(); st.streaks = st.streaks.filter(t=>t.accepted); st.sel=-1; renderList(); draw(); queueSave(); };
+$('#btnAccAll').onclick = () => { pushUndo(); const mm = misMode(); st.streaks.forEach(t=>{ if (!isLocked(t, mm)) t.accepted=true; }); updateRadiant(); renderList(); draw(); queueSave(); };
+$('#btnRejCand').onclick = () => { pushUndo(); { const mm = misMode(); st.streaks = st.streaks.filter(t=>t.accepted || isLocked(t, mm)); } st.sel=-1; renderList(); draw(); queueSave(); };
 $('#btnDraw').onclick = () => setDraw(!st.drawMode);
 
 window.addEventListener('keydown', e => {
@@ -1475,9 +1580,11 @@ window.addEventListener('keydown', e => {
     if (k === 'y' && e.ctrlKey){ e.preventDefault(); redo(); return; }
     return;
   }
-  const n = st.streaks.length;
-  if (e.key==='n'||e.key==='N'||e.key==='ArrowDown'){ if(n){ focusStreak((st.sel+1)%n); e.preventDefault(); } }
-  else if (e.key==='p'||e.key==='P'||e.key==='ArrowUp'){ if(n){ focusStreak((st.sel-1+n)%n); e.preventDefault(); } }
+  const mm = misMode(), vi = st.streaks.map((t,i)=>i).filter(i => !isHid(st.streaks[i], mm)), n = vi.length;
+  const at = vi.indexOf(st.sel);
+  if (e.key==='n'||e.key==='N'||e.key==='ArrowDown'){ if(n){ focusStreak(vi[(at+1)%n]); e.preventDefault(); } }
+  else if (e.key==='p'||e.key==='P'||e.key==='ArrowUp'){ if(n){ focusStreak(vi[(at-1+n)%n]); e.preventDefault(); } }
+  else if ((e.key==='a'||e.key==='A') && st.streaks[st.sel] && isLocked(st.streaks[st.sel], mm)){ toast("This sub doesn't line up with the reference: its detections can't be accepted"); }
   else if ((e.key==='a'||e.key==='A') && st.streaks[st.sel]){ pushUndo(); st.streaks[st.sel].accepted = true; updateRadiant(); renderList(); draw(); queueSave(); }
   else if ((e.key==='r'||e.key==='R') && st.streaks[st.sel]){ pushUndo(); st.streaks[st.sel].accepted = false; updateRadiant(); renderList(); draw(); queueSave(); }
   else if ((e.key==='Backspace'||e.key==='Delete') && st.streaks[st.sel]){ pushUndo(); st.streaks.splice(st.sel,1); st.sel=-1; updateRadiant(); renderList(); draw(); queueSave(); }
@@ -1517,7 +1624,7 @@ $('#btnSave').onclick = async () => {
   catch(e){ msg('#saveMsg', e.message, 'err') } finally { busy(false) }
 };
 $('#btnRemove').onclick = async () => {
-  const acc = st.streaks.filter(t=>t.accepted); if (!acc.length) return msg('#remMsg','No accepted streaks','err');
+  const acc = accStreaks(); if (!acc.length) return msg('#remMsg','No accepted streaks','err');
   const i = +$('#remImg').value;
   busy(true, 'Removing streaks…');
   try { const r = await api('/api/remove_streaks', {image:i, streaks: acc}); msg('#remMsg', `Removed ${r.removed} streak(s) from ${st.info.images[i].id}. Save to keep the result.`, 'ok');
@@ -1553,7 +1660,7 @@ $('#btnCsv').onclick = () => {
 };
 $('#btnJson').onclick = () => download(baseName()+'_streaks.json', JSON.stringify({file: st.info.path, radiant: st.radiant, streaks: st.streaks}, null, 2), 'application/json');
 async function mask(fmt){
-  try { const r = await api('/api/export_mask', {path: $('#maskPath').value, image: st.cur, streaks: st.streaks.filter(t=>t.accepted), fmt});
+  try { const r = await api('/api/export_mask', {path: $('#maskPath').value, image: st.cur, streaks: accStreaks(), fmt});
     msg('#maskMsg', `Mask written: ${r.path}`, 'ok'); } catch(e){ msg('#maskMsg', e.message, 'err') }
 }
 $('#btnMaskPng').onclick = () => mask('png');

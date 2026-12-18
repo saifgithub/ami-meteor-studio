@@ -34,6 +34,31 @@ DIRNAME = "meteor_session"
 VERSION = 1
 
 
+# ---- sub that does not line up with the reference ------------------------------------------
+# Measured on a real set of 150+ subs. Aligned subs: star_resid 0.04-0.11 (median relative residual
+# at the master's stars), star_resid_bad 0-0.10 (share of stars off by more than 25%), scale 0.80-0.94.
+# Subs registered to a different frame: star_resid 1.9-13, star_resid_bad 0.92-0.97, scale <= 0.014.
+# Partly matching ones (an older/other master): star_resid 0.5-0.75, star_resid_bad 0.76-0.89, scale ~0.35,
+# 90-120 false streaks each. The limits sit 4-5 times above the aligned cluster and below all of those.
+MIS_RESID = 0.4        # median relative star residual at or above this: stars do not cancel
+MIS_BAD_FRAC = 0.5     # share of stars with more than 25% residual at or above this
+MIS_SCALE = 0.1        # fitted master scale below this (with a residual over 0.25): nothing of the master is there
+MIS_MIN_STARS = 15     # fewer measured stars: not enough to judge (poor_match covers it)
+
+
+def misaligned_reason(rec: dict | None) -> str | None:
+    """Why this scan record's frame does not line up with the reference, or None if it does (or
+    cannot be judged). Computed from the stored match statistics, so it works on old sessions."""
+    m = (rec or {}).get("match") or {}
+    n, rs, rb = m.get("n_stars"), m.get("star_resid"), m.get("star_resid_bad")
+    if n is None or rs is None or n < MIS_MIN_STARS:
+        return None
+    sc = m.get("scale") or ([m["star_scale"]] if m.get("star_scale") is not None else [])
+    if rs >= MIS_RESID or (rb is not None and rb >= MIS_BAD_FRAC) or (sc and max(sc) < MIS_SCALE and rs >= 0.25):
+        return f"stars don't cancel (median star residual {rs:.2f}" + (f", {rb * 100:.0f}% of stars off" if rb is not None else "") + ")"
+    return None
+
+
 def _atomic_write(path: Path, text: str, backup: bool = False):
     tmp = path.with_name(path.name + ".tmp")
     path.parent.mkdir(parents=True, exist_ok=True)   # the folder may have been deleted and recreated
@@ -200,6 +225,20 @@ class Session:
             self.data["decisions"][name] = d
             self.save()
 
+    def reset_decisions(self) -> tuple[int, str | None]:
+        """Forget every per-frame decision (a fresh start). The scan results are untouched.
+        A copy of session.json as it is now (decisions included) goes to
+        session.json.before-reset, because the rolling .bak is overwritten by the next save."""
+        with self.lock:
+            n = len(self.data["decisions"])
+            keep = None
+            if n and self.session_file.exists():
+                keep = self.session_file.with_name("session.json.before-reset")
+                shutil.copy2(self.session_file, keep)
+            self.data["decisions"] = {}
+            self.save()            # .bak = the file as it was, decisions included
+            return n, str(keep) if keep else None
+
     def frame_streaks(self, name: str) -> tuple[list[dict], bool]:
         """Streaks to show for a frame: your decisions merged with the latest scan."""
         r = self.scan.get(name)
@@ -253,7 +292,10 @@ class Session:
         out = []
         for name in names:
             r = self.scan.get(name, {})
-            path = Path(r.get("path") or self.folder / name)
+            # the folder may have been moved or renamed since the scan: prefer the file beside the session
+            path = self.folder / name
+            if not path.exists() and r.get("path"):
+                path = Path(r["path"])
             streaks, edited = self.frame_streaks(name)
             stale = False
             try:
@@ -261,11 +303,18 @@ class Session:
                 stale = bool(r) and (r.get("size"), r.get("mtime")) != (fid["size"], fid["mtime"])
             except OSError:
                 stale = True
-            acc = sum(1 for s in streaks if s.get("accepted"))
+            mis = misaligned_reason(r)
+            hidden = 0
+            if mis:       # detections on a sub that does not line up are not meteors: only hand-drawn streaks count
+                hidden = sum(1 for s in streaks if not s.get("manual"))
+            vis = [s for s in streaks if s.get("manual")] if mis else streaks
+            acc = sum(1 for s in vis if s.get("accepted"))
+            fl = {**r.get("flags", {}), **({"misaligned": True, "misaligned_reason": mis} if mis else {})}
             out.append({"path": str(path), "name": name, "status": r.get("status", "pending"),
                         "seconds": r.get("seconds"), "streaks": streaks, "edited": edited,
-                        "stale": stale, "accepted": acc, "candidates": len(streaks) - acc,
-                        "flags": r.get("flags", {}), "time": r.get("time"),
+                        "stale": stale, "accepted": acc, "candidates": len(vis) - acc,
+                        "misaligned": bool(mis), "misaligned_reason": mis, "hidden": hidden,
+                        "flags": fl, "time": r.get("time"),
                         "match": r.get("match"), "error": r.get("error")})
         return out
 

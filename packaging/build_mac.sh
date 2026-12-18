@@ -90,6 +90,7 @@ PYEOF
   fi
   codesign --verify --deep --strict "$APP" && echo "signature OK ($ARCH)"
 
+  if [ -n "${NO_DMG:-}" ]; then du -sh "$APP"; return; fi
   local STAGE
   STAGE=$(mktemp -d)
   cp -R "$APP" "$STAGE/"
