@@ -1346,9 +1346,18 @@ def api_colour_preview(req: ColourPreviewReq):
 
 def main():
     port = int(os.environ.get("PORT", 8765))
+    url = f"http://127.0.0.1:{port}"
+    import socket
+    with socket.socket() as sk:
+        busy = sk.connect_ex(("127.0.0.1", port)) == 0
+    if busy:
+        print(f"AMI Meteor Studio is already running at {url} - opening it in your browser.\n"
+              f"(To run a second copy, use another port, e.g.  PORT=8766 python3 {sys.argv[0]})")
+        if os.environ.get("NO_BROWSER") is None:
+            webbrowser.open(url)
+        return
     if len(sys.argv) > 1:
         S.doc = open_xisf(sys.argv[1])
-    url = f"http://127.0.0.1:{port}"
     print(f"AMI Meteor Studio → {url}")
     if os.environ.get("NO_BROWSER") is None:
         threading.Timer(1.0, lambda: webbrowser.open(url)).start()
