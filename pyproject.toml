@@ -7,7 +7,13 @@ name = "ami-meteor-studio"
 version = "0.1.0"
 description = "AMI Meteor Studio: find, review and remove meteor/satellite trails in astro subs (XISF, FITS, TIFF)"
 requires-python = ">=3.10"
+readme = "README.md"
+license = "MIT"
+license-files = ["LICENSE"]
 dependencies = ["numpy", "scipy", "fastapi", "uvicorn", "pillow"]
+
+[project.urls]
+Homepage = "https://github.com/saifgithub/ami-meteor-studio"
 
 [project.optional-dependencies]
 compression = ["lz4", "zstandard"]

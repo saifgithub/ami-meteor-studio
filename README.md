@@ -23,7 +23,7 @@ The Mac apps need macOS 14 (Sonoma) or later. On a Mac, open the `.dmg` and drag
 With Python 3.10 or later and [pipx](https://pipx.pypa.io):
 
 ```bash
-pipx install "ami-meteor-studio[compression] @ git+https://github.com/OWNER/REPO.git"
+pipx install "ami-meteor-studio[compression] @ git+https://github.com/saifgithub/ami-meteor-studio.git"
 ami-meteor
 ```
 
@@ -46,4 +46,4 @@ See [packaging/README.md](packaging/README.md) for building the Mac and Windows 
 
 ## Licence
 
-<!-- TODO: choose a licence (e.g. MIT or GPL-3.0) and add a LICENSE file -->
+MIT. See [LICENSE](LICENSE).
