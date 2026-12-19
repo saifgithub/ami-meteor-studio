@@ -28,7 +28,7 @@ from scipy import ndimage as ndi
 
 from detect import DetectParams, Streak, detect, radiant, reference_params, streak_mask
 from formats import IMAGE_EXTS, check_orientation, open_image
-from reference import _key as ref_key, build_reference
+from reference import _key as ref_key, build_reference, build_rolling_reference, neighbour_indices
 import scan as scan_mod
 from session import DIRNAME, Session, file_id, misaligned_reason, params_key, rebuild_from_exports
 from meteor_layer import meteor_layer
@@ -53,6 +53,7 @@ class State:
     dirty: set[int] = set()
     ref: np.ndarray | None = None          # median luminance of a frame set
     ref_info: dict | None = None
+    roll: dict | None = None               # rolling median: {"files": ordered paths, "flip", "index", "shape"}
     batch: dict = {"state": "idle"}
     export: dict = {"state": "idle"}
 
@@ -179,7 +180,7 @@ def _info():
             "out_dir": str(doc.path.parent / "meteor_layers"), "size": doc.path.stat().st_size, "images": images,
             "properties": {k: (v if isinstance(v, str) else json.dumps(v)) for k, v in doc.properties.items()},
             "savedStreaks": saved,
-            "refMatch": any(_ref_for(im) is not None for im in doc.images),
+            "refMatch": any(_ref_for(im, build=False) is not None for im in doc.images),
             "reference": S.ref_info}
 
 
@@ -307,8 +308,76 @@ class DetectReq(BaseModel):
     reference: bool = False
 
 
-def _ref_for(im) -> np.ndarray | None:
-    if S.ref is None or S.ref.shape[-2:] != (im.height, im.width) or _is_rejection(im):
+ROLL_CACHE: list = []          # [(key, array)], most recent last: each entry is one sub's reference (~240 MB at full size)
+ROLL_LOCK = threading.Lock()
+ROLL_KEEP = 2
+
+
+def _roll_index(roll: dict, path) -> int | None:
+    ix = roll["index"]
+    p = Path(path)
+    for k in (str(p), str(p.expanduser().resolve()), p.name):
+        if k in ix:
+            return ix[k]
+    return None
+
+
+def _roll_ref(roll: dict, path) -> np.ndarray:
+    """The rolling-median reference of one sub: the median of its neighbours in the scan's file order,
+    built strip by strip (see reference.build_rolling_reference). A small cache keeps the last few."""
+    i = _roll_index(roll, path)
+    if i is None:
+        raise HTTPException(400, f"{Path(path).name} is not one of the subs of the rolling scan")
+    key = (id(roll), i)
+    with ROLL_LOCK:
+        for k, a in ROLL_CACHE:
+            if k == key:
+                ROLL_CACHE.remove((k, a))
+                ROLL_CACHE.append((k, a))
+                return a
+        files = roll["files"]
+        nb = neighbour_indices(i, len(files), scan_mod.ScanOpts().rolling_neighbours)
+        a = build_rolling_reference([Path(files[j]) for j in nb], flip=roll["flip"], shape=tuple(roll["shape"]))
+        ROLL_CACHE.append((key, a))
+        del ROLL_CACHE[:-ROLL_KEEP]
+        return a
+
+
+def _have_ref() -> bool:
+    return S.roll is not None or (S.ref is not None and S.ref.ndim == 3)
+
+
+def _ref_shape() -> tuple:
+    return tuple(S.roll["shape"]) if S.roll is not None else tuple(S.ref.shape)
+
+
+def _ref_for_frame(path) -> np.ndarray:
+    """The reference for one sub: the set's shared reference (median or master), or in a rolling
+    median scan the median of that sub's neighbours."""
+    if S.roll is not None:
+        return _roll_ref(S.roll, path)
+    if S.ref is None or S.ref.ndim != 3:
+        raise HTTPException(400, "No colour reference: scan the subs folder first (Batch tab)")
+    return S.ref
+
+
+def _stretch_ref(roll: dict | None = None) -> np.ndarray:
+    """What the shared stretch / white balance is judged on when there is no base file: the shared
+    reference, or in a rolling scan the reference of the middle sub of the set."""
+    roll = roll or S.roll
+    if roll is None:
+        return S.ref
+    return _roll_ref(roll, roll["files"][len(roll["files"]) // 2])
+
+
+def _ref_for(im, build: bool = True) -> np.ndarray | bool | None:
+    if _is_rejection(im):
+        return None
+    if S.roll is not None:
+        if tuple(S.roll["shape"][-2:]) != (im.height, im.width) or _roll_index(S.roll, _doc().path) is None:
+            return None
+        return _roll_ref(S.roll, _doc().path) if build else True
+    if S.ref is None or S.ref.shape[-2:] != (im.height, im.width):
         return None
     if (S.ref_info or {}).get("kind") == "master":     # a master needs the scan's per-frame fit
         return None
@@ -728,8 +797,28 @@ def _load_reference(folder: Path, files: list[Path], sess: Session) -> bool:
     setup = sess.data.get("setup", {})
     ui = setup.get("ui") or {}
     flip = bool(ui.get("flip"))
-    if setup.get("mode") == "rolling":      # one reference per sub, none kept: nothing shared to load
-        return False
+    S.roll = None
+    ROLL_CACHE.clear()
+    if setup.get("mode") == "rolling":      # one reference per sub, none kept: remember the scan's file order
+        fl = [folder / n for n in (setup.get("order") or [])]
+        fl = [f for f in fl if f.is_file()]
+        if len(fl) < scan_mod.ScanOpts().rolling_min + 1:
+            return False
+        try:
+            im = open_image(fl[0], True if flip else None).images[0]
+        except Exception:
+            return False
+        shape = [im.channels, im.height, im.width]
+        index = {}
+        for i, f in enumerate(fl):
+            index[str(f)] = i
+            index[str(f.resolve())] = i
+            index.setdefault(f.name, i)
+        S.ref = None
+        S.roll = {"files": [str(f) for f in fl], "flip": flip, "shape": shape, "index": index}
+        S.ref_info = {"folder": str(folder), "frames": len(fl), "shape": shape, "kind": "rolling", "master": None,
+                      "description": setup.get("reference")}
+        return True
     cands = []
     if setup.get("reference_file"):
         cands.append(Path(setup["reference_file"]))
@@ -808,7 +897,7 @@ def _batch_run(folder: Path, req: BatchReq):
         res = scan_mod.run_scan(folder, files, sess, master=master, workers=req.workers, progress=prog,
                                 cancel=BATCH_CANCEL, force=force, radiant=rad, flip=flip,
                                 rolling=rolling_mode)
-        S.ref = S.ref_info = None
+        S.ref = S.ref_info = S.roll = None
         loaded = _load_reference(folder, files, sess)
         note = (f"{res['scanned']} scanned, {res['skipped']} already done" if res.get("skipped") or force
                 else f"{res['scanned']} scanned")
@@ -924,7 +1013,7 @@ def session_open(folder: str, pattern: str = "", only_existing: bool = False):
     if len(files) >= 1:
         ref_loaded = _load_reference(f, files, sess)
     if not ref_loaded and S.ref_info and S.ref_info.get("folder") != str(f):
-        S.ref, S.ref_info = None, None
+        S.ref, S.ref_info, S.roll = None, None, None
     S.batch = {"state": "loaded", "folder": str(f), "progress": 1.0, "total": len(files),
                "files": [str(x) for x in files], "pattern": pattern,
                "message": f"Opened session: {sum(1 for x in files if x.name in sess.scan)} of {len(files)} frames scanned"}
@@ -1069,7 +1158,7 @@ def _export_fits(req: ExportReq) -> dict | None:
     return out or None
 
 
-def _export_run(req: ExportReq, opts: dict, ref: np.ndarray, fits: dict | None = None):
+def _export_run(req: ExportReq, opts: dict, ref: np.ndarray | None, fits: dict | None = None, roll: dict | None = None):
     folder = req.folder or str(Path(req.frames[0].path).parent)
     try:
         sess = get_session(folder)
@@ -1080,8 +1169,12 @@ def _export_run(req: ExportReq, opts: dict, ref: np.ndarray, fits: dict | None =
         S.export.update(progress=round(f, 3), message=msg)
 
     try:
+        extra = {}
+        if roll is not None:      # a reference per sub, built one at a time
+            extra = {"ref_for": lambda fr: _roll_ref(roll, fr["path"]), "stretch_ref": lambda: _stretch_ref(roll),
+                     "shape": tuple(roll["shape"])}
         res = export_mod.run_export(_export_frames(req), ref, req.out_dir, opts, session=sess,
-                                    progress=prog, cancel=EXPORT_CANCEL, fits=fits)
+                                    progress=prog, cancel=EXPORT_CANCEL, fits=fits, **extra)
         S.export.update(state="cancelled" if res["cancelled"] else "done", result=res,
                         message="Cancelled" if res["cancelled"] else
                         f"Wrote {res['n_files']} files, {res['bytes'] / 1e6:.1f} MB in {res['seconds']} s")
@@ -1105,7 +1198,7 @@ def _export_run(req: ExportReq, opts: dict, ref: np.ndarray, fits: dict | None =
 @app.post("/api/export_meteors")
 def export_start(req: ExportReq):
     """Start the export as a background job; poll GET /api/export."""
-    if S.ref is None or S.ref.ndim != 3:
+    if not _have_ref():
         raise HTTPException(400, "No colour reference: scan the subs folder first (Batch tab)")
     if S.export.get("state") == "running":
         raise HTTPException(409, "An export is already running")
@@ -1128,7 +1221,7 @@ def export_start(req: ExportReq):
         clash = [p for _, p in plan if p.exists()]
         if clash and not o.overwrite:
             raise export_mod.ExportError(f"{clash[0].name} already exists in {out_dir} (tick 'Replace existing')", "exists")
-        est = export_mod.estimate_export(fr, o, out_dir, tuple(S.ref.shape))
+        est = export_mod.estimate_export(fr, o, out_dir, _ref_shape())
         if o.check_space and not est["ok"]:
             raise export_mod.ExportError(
                 f"Not enough free space: about {est['bytes_estimate'] / 1e9:.2f} GB needed, {est['free_bytes'] / 1e9:.2f} GB free "
@@ -1138,7 +1231,7 @@ def export_start(req: ExportReq):
     EXPORT_CANCEL.clear()
     S.export = {"state": "running", "progress": 0.0, "message": "Starting", "out_dir": str(out_dir),
                 "started": time.time(), "estimate": est}
-    threading.Thread(target=_export_run, args=(req, opts, S.ref, _export_fits(req)), daemon=True).start()
+    threading.Thread(target=_export_run, args=(req, opts, S.ref, _export_fits(req), S.roll), daemon=True).start()
     return export_status()
 
 
@@ -1158,12 +1251,12 @@ def export_cancel():
 
 @app.post("/api/export_estimate")
 def export_estimate(req: ExportReq):
-    if S.ref is None or S.ref.ndim != 3:
+    if not _have_ref():
         raise HTTPException(400, "No colour reference: scan the subs folder first (Batch tab)")
     try:
         o = export_mod.ExportOptions.from_dict(_export_options(req))
         out = Path(req.out_dir).expanduser() if req.out_dir else Path(req.frames[0].path).parent
-        est = export_mod.estimate_export(_export_frames(req), o, out, tuple(S.ref.shape))
+        est = export_mod.estimate_export(_export_frames(req), o, out, _ref_shape())
         est["plan"] = [{"kind": k, "name": str(p.relative_to(out)) if out in p.parents else str(p), "exists": p.exists()}
                        for k, p in export_mod.plan_outputs(_export_frames(req), o, out)]
         est["clashes"] = sum(1 for x in est["plan"] if x["exists"])
@@ -1191,6 +1284,9 @@ def _hist_source(path: str, image: int):
             HIST_CACHE.clear()
             HIST_CACHE[key] = data
         return key, data, full, p
+    if S.roll is not None:
+        r = _stretch_ref()
+        return ("ref", "roll", id(S.roll)), np.ascontiguousarray(r[:, ::4, ::4]), r, None
     if S.ref is not None:
         return ("ref", id(S.ref)), np.ascontiguousarray(S.ref[:, ::4, ::4]), S.ref, None
     raise HTTPException(400, "No image: scan a folder or give a base file")
@@ -1311,14 +1407,15 @@ class MeasureReq(BaseModel):
 @app.post("/api/measure_colour")
 def api_measure_colour(req: MeasureReq):
     """Colour of one meteor (frame minus reference inside its capsule): {rgb, flux, clipped_fraction, profile}."""
-    if S.ref is None or S.ref.ndim != 3:
+    if not _have_ref():
         raise HTTPException(400, "No colour reference: scan the subs folder first (Batch tab)")
     from formats import open_image
     data = open_image(req.path).images[0].normalized()
-    if data.shape != S.ref.shape:
+    ref = _ref_for_frame(req.path)
+    if data.shape != ref.shape:
         raise HTTPException(400, "Frame size does not match the reference")
     line = colour_mod._line(req.streak)
-    layer = meteor_layer(data, S.ref, [line], req.pad, req.extend, req.feather)
+    layer = meteor_layer(data, ref, [line], req.pad, req.extend, req.feather)
     m = colour_mod.measure_colour(layer, req.streak, data)
     return m
 
@@ -1354,13 +1451,14 @@ def _png_b64(arr: np.ndarray, max_px: int) -> str:
 def api_colour_preview(req: ColourPreviewReq):
     """Before/after crop of one meteor: {before, after} PNG base64, stretched like the export's
     stretched composite.  'before' = no colour adjustments; 'after' = the streak's colour settings."""
-    if S.ref is None or S.ref.ndim != 3:
+    if not _have_ref():
         raise HTTPException(400, "No colour reference: scan the subs folder first (Batch tab)")
     if req.mode not in ("none", "auto", "manual"):
         raise HTTPException(400, f"Unknown colour mode {req.mode!r}")
     from formats import open_image
     data = open_image(req.path).images[0].normalized()
-    if data.shape != S.ref.shape:
+    ref = _ref_for_frame(req.path)
+    if data.shape != ref.shape:
         raise HTTPException(400, "Frame size does not match the reference")
     C, H, W = data.shape
     st = dict(req.streak)
@@ -1374,15 +1472,17 @@ def api_colour_preview(req: ColourPreviewReq):
     sh = {k: st[k] - (x0 if k.startswith("x") else y0) for k in ("x1", "y1", "x2", "y2")}
     st_c = {**st, **sh}
     line_c = colour_mod._line(st_c)
-    dc, rc = data[:, box[0], box[1]], S.ref[:, box[0], box[1]]
+    dc, rc = data[:, box[0], box[1]], ref[:, box[0], box[1]]
     layer = meteor_layer(dc, rc, [line_c], req.pad, req.extend, req.feather)
     # stretch parameters from the reference (as the export does when no base file is given)
-    rid = id(S.ref)
+    rid = id(S.roll) if S.roll is not None else id(S.ref)    # rolling: judged on the middle sub's reference, as the export does
     pk = ("stretch", rid, req.neutral)
     if pk not in PREV_CACHE:
-        neu = colour_mod.neutralize_params(S.ref) if (req.neutral and C == 3) else None
+        sref = _stretch_ref()
+        neu = colour_mod.neutralize_params(sref) if (req.neutral and C == 3) else None
         PREV_CACHE.clear()
-        PREV_CACHE[pk] = (neu, colour_mod.auto_stretch_params(S.ref, neutral=neu))
+        PREV_CACHE[pk] = (neu, colour_mod.auto_stretch_params(sref, neutral=neu))
+        del sref
     neu, auto = PREV_CACHE[pk]
     black = req.black or auto["black"]
     if len(black) == 1 and C > 1:
@@ -1396,7 +1496,7 @@ def api_colour_preview(req: ColourPreviewReq):
             if len([k for k in PREV_CACHE if k[0] == "gains"]) > 8:
                 for k in [k for k in PREV_CACHE if k[0] == "gains"]:
                     del PREV_CACHE[k]
-            g = colour_mod.colour_gains(data, S.ref)
+            g = colour_mod.colour_gains(data, ref)
             PREV_CACHE[gk] = g["gains"] if g else None
         gains = PREV_CACHE[gk]
     after_l = colour_mod.apply_adjustments(layer, [st_c], frame=dc, gains=gains, global_mode=req.mode,

@@ -453,18 +453,27 @@ def _frame_time(frame: dict, kws: list[FITSKeyword]) -> str:
 
 def run_export(frames: list[dict], reference: np.ndarray | tuple | None, out_dir: str | Path,
                options: Any, session=None, progress: Callable[[float, str], None] | None = None,
-               cancel=None, fits: dict | None = None) -> dict:
+               cancel=None, fits: dict | None = None, ref_for: Callable[[dict], np.ndarray] | None = None,
+               stretch_ref: Callable[[], np.ndarray] | None = None, shape: tuple | None = None) -> dict:
     """Write the selected outputs. frames = [{path, name, streaks, time}]; only accepted streaks
     are exported.  `reference` is the (C,H,W) array used for differencing (median or master);
     a tuple (array, info) is accepted too.  `fits` ({frame name: scan 'match' dict}) is for a
     master reference: each frame is differenced against a_c * master_c + b_c with the
-    per-channel scale/offset the scan fitted.  Returns the summary dict."""
+    per-channel scale/offset the scan fitted.  Rolling median: `reference` is None and `ref_for(frame)`
+    gives each frame's own reference (built one at a time), `stretch_ref()` the array the shared stretch
+    is judged on when there is no base file, `shape` the (C, H, W) of the frames.  Returns the summary dict."""
     t0 = time.time()
     opts = ExportOptions.from_dict(options)
     if isinstance(reference, tuple):
         reference = reference[0]
-    if reference is None or np.ndim(reference) != 3:
+    if ref_for is not None:
+        if shape is None or len(shape) != 3:
+            raise ExportError("No reference: scan the subs folder first (Batch tab)")
+        shape = tuple(shape)
+    elif reference is None or np.ndim(reference) != 3:
         raise ExportError("No reference: scan the subs folder first (Batch tab)")
+    else:
+        shape = tuple(reference.shape)
     out_dir = Path(out_dir).expanduser()
     if not out_dir.is_absolute():
         raise ExportError(f"Give the output folder as a full path, e.g. {paths.EXAMPLE_ABS_DIR}")
@@ -476,7 +485,7 @@ def run_export(frames: list[dict], reference: np.ndarray | tuple | None, out_dir
         raise ExportError("Nothing selected to export")
     if (opts.meteors_composite or opts.base_composite) and not (opts.linear or opts.stretched):
         raise ExportError("Choose linear, stretched or both for the composites")
-    C, H, W = reference.shape
+    C, H, W = shape
 
     # --- protect sources, honour overwrite -------------------------------------------------
     sources = {Path(f["path"]).resolve() for f in frames}
@@ -506,21 +515,25 @@ def run_export(frames: list[dict], reference: np.ndarray | tuple | None, out_dir
             progress(min(max(f, 0.0), 1.0), msg)
 
     # --- base, stretch ------------------------------------------------------------------------
-    base_arr = reference
+    base_arr = reference            # rolling median without a base file: None, each frame uses its own reference
     base_kws: list[FITSKeyword] | None = None
     if base_path is not None:
         prog(0.0, f"Reading base {base_path.name}")
         bim = open_image(base_path).images[opts.base_image]
         base_arr = bim.normalized()
         base_kws = list(bim.keywords)
-        if base_arr.shape != reference.shape:
-            raise ExportError(f"Base image size {tuple(base_arr.shape)} does not match the frames {tuple(reference.shape)}")
+        if tuple(base_arr.shape) != shape:
+            raise ExportError(f"Base image size {tuple(base_arr.shape)} does not match the frames {shape}")
+    elif ref_for is not None and opts.base_composite:
+        raise ExportError("Base + meteors in a rolling median scan needs a base file (your master, or a chosen sub)")
     base_label = str(base_path) if base_path is not None else ""
     need_stretch = (opts.stretched and (opts.meteors_composite or opts.base_composite)) or opts.sheet or opts.recipe
     stretch: dict = {}
     if need_stretch:
-        neu = neutralize_params(base_arr) if opts.neutral else None
-        auto = auto_stretch_params(base_arr, neutral=neu)
+        sb = base_arr if base_arr is not None else stretch_ref()
+        neu = neutralize_params(sb) if opts.neutral else None
+        auto = auto_stretch_params(sb, neutral=neu)
+        del sb
         black = opts.black
         if black is None:
             black = auto["black"]
@@ -548,7 +561,7 @@ def run_export(frames: list[dict], reference: np.ndarray | tuple | None, out_dir
     colour_all: list[dict] = []
     rows: list[dict] = []
     thumbs: list[dict] = []
-    combo = np.zeros(reference.shape, np.float32) if (opts.meteors_composite or opts.base_composite) else None
+    combo = np.zeros(shape, np.float32) if (opts.meteors_composite or opts.base_composite) else None
     mask_all = np.zeros((H, W), np.float32) if opts.mask else None
     template_kws: list[FITSKeyword] | None = None
     n_ok = 0
@@ -575,18 +588,26 @@ def run_export(frames: list[dict], reference: np.ndarray | tuple | None, out_dir
             except Exception as e:
                 skipped.append({"frame": name, "reason": f"cannot read: {type(e).__name__}: {e}"})
                 continue
-            if data.shape != reference.shape:
-                skipped.append({"frame": name, "reason": f"size {tuple(data.shape)} does not match the reference {tuple(reference.shape)}"})
+            if tuple(data.shape) != shape:
+                skipped.append({"frame": name, "reason": f"size {tuple(data.shape)} does not match the reference {shape}"})
                 continue
+            reference_f = reference
+            if ref_for is not None:
+                try:
+                    reference_f = ref_for(fr)
+                except Exception as e:
+                    skipped.append({"frame": name, "reason": f"no reference: {getattr(e, 'detail', e)}"})
+                    continue
+            colour_ref = base_arr if base_arr is not None else reference_f
             kws = list(im.keywords)
             template_kws = template_kws or kws
             lines = [_line(s) for s in streaks]
-            ref_f = reference
+            ref_f = reference_f
             m = (fits or {}).get(name) or (fits or {}).get(str(fr["path"]))
             if m and m.get("scale") and len(m["scale"]) == C:
                 a = np.asarray(m["scale"], np.float32)[:, None, None]
                 b = np.asarray(m.get("offset") or [0.0] * C, np.float32)[:, None, None]
-                ref_f = np.where(reference != 0, a * reference + b, 0).astype(np.float32)
+                ref_f = np.where(reference_f != 0, a * reference_f + b, 0).astype(np.float32)
             layer = meteor_layer(data, ref_f, lines, opts.pad, opts.extend, opts.feather)
             ref_f = None
             gains = None
@@ -635,20 +656,20 @@ def run_export(frames: list[dict], reference: np.ndarray | tuple | None, out_dir
                 row["colour_mode"] = s.get("colour_mode") or opts.colour_mode
                 rows.append(row)
                 if opts.sheet:
-                    thumbs.append({"img": _thumb(base_arr, layer, s, stretch["black"], stretch["stretch"], 360, stretch.get("gains")),
+                    thumbs.append({"img": _thumb(base_arr if base_arr is not None else reference_f, layer, s, stretch["black"], stretch["stretch"], 360, stretch.get("gains")),
                                    "name": name, "time": tstr, "id": s.get("id", "?")})
             all_streaks += [{**s, "frame": name} for s in streaks]
             n_ok += 1
             if opts.layers:
                 p = out_dir / "linear" / (_stem(fr) + "_meteor" + lext)
-                desc = (f"{name} minus the reference ({'master' if base_path else 'per-pixel median'}), inside the accepted "
+                desc = (f"{name} minus the reference ({'master' if base_path else 'median of its neighbours' if ref_for is not None else 'per-pixel median'}), inside the accepted "
                         f"trails only (zero elsewhere). Add onto a registered linear master (PixelMath $T + layer).")
                 _write_linear(p, layer, opts.linear_format, opts.compress_layers, kws,
                               {"frame": name, "time": tstr, "streaks": streaks, "colour": cmeta,
                                "pad": opts.pad, "extend": opts.extend, "feather": opts.feather},
                               desc, len(streaks))
                 note("layer", p)
-            del data, layer
+            del data, layer, reference_f, colour_ref
         if n_ok == 0:
             raise ExportError("No frame could be exported: " + "; ".join(f"{s['frame']}: {s['reason']}" for s in skipped[:3]))
 

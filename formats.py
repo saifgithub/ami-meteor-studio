@@ -912,6 +912,10 @@ def write_jpeg(path: str | Path, data: np.ndarray, quality: int = 92) -> None:
         im = Image.fromarray(np.ascontiguousarray(u.transpose(1, 2, 0)), "RGB")
     else:
         raise ValueError("write_jpeg needs 1 or 3 channels")
+    from PIL import ImageFile
+    # optimize=True encodes in one block; a noisy full-size image at subsampling=0 can exceed Pillow's
+    # default block (width*height bytes) and fail with "Suspension not allowed here". Allow up to raw size.
+    ImageFile.MAXBLOCK = max(ImageFile.MAXBLOCK, u.size + (1 << 20))
     im.save(path, "JPEG", quality=int(quality), subsampling=0, optimize=True)
 
 

@@ -984,7 +984,8 @@ def run_scan(folder, files, session: Session, master=None, params: dict | None =
     cfg = {**cfg_ref, "dp": asdict(use_dp), "opts": asdict(opts), "key": key, "flip": bool(flip), "cache_dir": str(cache_dir())}
     session.set_setup(reference=desc, reference_ident=ident, mode=mode, engine=ENGINE_VERSION, key=key,
                       master=str(master) if master else None, files=len(files), flip=bool(flip),
-                      reference_file=cfg_ref.get("master"))
+                      reference_file=cfg_ref.get("master"),
+                      **({"order": [f.name for f in files]} if mode == "rolling" else {}))   # neighbours for export and previews
     rss = 0.0
     sec = []
     if todo:
