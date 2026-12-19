@@ -1585,6 +1585,33 @@ def _cache_state() -> dict:
             "busy": _busy_reason(), **{k: v for k, v in paths.cache_usage(cur).items() if k != "path"}}
 
 
+class PrefsReq(BaseModel):
+    values: dict = {}
+
+
+@app.get("/api/prefs")
+def get_prefs():
+    """The page's settings (folders, master, output folder, options) kept across restarts."""
+    return {"values": paths.load_settings().get("prefs", {})}
+
+
+@app.post("/api/prefs")
+def set_prefs(req: PrefsReq):
+    d = paths.load_settings()
+    d["prefs"] = {str(k): v for k, v in req.values.items() if isinstance(v, (str, bool, int, float))}
+    paths.save_settings(d)
+    return {"ok": True}
+
+
+@app.post("/api/prefs/reset")
+def reset_prefs():
+    """Factory reset: forget the page settings. The cache folder setting is kept."""
+    d = paths.load_settings()
+    d.pop("prefs", None)
+    paths.save_settings(d)
+    return {"ok": True}
+
+
 @app.get("/api/settings")
 def get_settings():
     return _cache_state()

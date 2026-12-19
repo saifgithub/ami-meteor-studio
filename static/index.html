@@ -297,7 +297,7 @@ kbd{font-family:var(--mono);font-size:10px;border:1px solid var(--line);border-r
         <div class="chks">
           <label><input type="checkbox" id="oLayers" checked title="One linear image per frame holding only that frame's meteors (black elsewhere)"> Layers</label>
           <label><input type="checkbox" id="oMeteors" checked title="One linear image with the meteors of all frames combined (meteors_combined). Add it to your master in PixelMath: $T + meteors_combined"> Meteors composite</label>
-          <label><input type="checkbox" id="oBase" title="Your master (or chosen sub) with all the meteors added in, as a ready linear picture"> Base + meteors</label>
+          <label id="oBaseLbl"><input type="checkbox" id="oBase" title="Your master (or chosen sub) with all the meteors added in, as a ready linear picture"> Base + meteors</label>
           <label><input type="checkbox" id="oLinear" checked title="Write the linear (unstretched) files. They are never stretched, so they can be added to a master"> Linear</label>
           <label><input type="checkbox" id="oStretched" title="Also write ready-to-view stretched pictures (JPEG or PNG/TIFF 16-bit) using the Shared stretch below"> Stretched</label>
         </div>
@@ -306,7 +306,7 @@ kbd{font-family:var(--mono);font-size:10px;border:1px solid var(--line);border-r
         <div class="row" title="Lossless compression: smaller files, a little slower to write"><label>Compress layers</label><input type="checkbox" id="expCompL" checked title="Compress the per-frame layer files (they are mostly black, so they shrink a lot)"><label style="flex:none">composites</label><input type="checkbox" id="expCompC" title="Also compress the combined and base images (smaller, slower to open)"></div>
         <div class="row"><label>Stretched format</label><select id="expStr" title="File type for stretched pictures: JPEG is small and easy to share; 16-bit PNG or TIFF keep more tonal detail for further editing"><option value="jpeg">JPEG</option><option value="png16">PNG 16-bit</option><option value="tiff16">TIFF 16-bit</option></select></div>
         <div class="row" title="Stretched pictures only: equalise the sky background and make the stars white before stretching. Linear files are never changed"><label>Neutral background/white balance</label><input type="checkbox" id="expNeutral" checked></div>
-        <div class="row"><label>Colour</label><select id="expColour" title="Meteor colour in the exports. None keeps the raw data; Auto balances the colour using the sky; Auto + manual also applies the per-meteor settings from the Colour panel in the Meteors tab."><option value="none">None (raw)</option><option value="auto">Auto</option><option value="manual">Auto + manual</option></select></div>
+        <div class="row"><label>Colour</label><select id="expColour" title="Meteor colour in the exports. None keeps the raw data; Auto balances the colour using the sky; Auto + manual also applies the per-meteor settings from the Colour panel in the Meteors tab."><option value="none">None (raw)</option><option value="auto">Auto</option><option value="manual" selected>Auto + manual</option></select></div>
         <div class="hint" style="margin:-2px 0 6px">Per-meteor colour (mode, saturation, brightness) is set in the Meteors tab for the selected meteor.</div>
         <details open><summary title="How the stretched pictures are brightened. The viewer can preview it live (Display > Stretch > Export stretch).">Shared stretch</summary>
           <div class="row" title="Black point on a 16-bit scale, whole numbers 0 to 65535 (0 to 255 would be far too coarse: in linear astro data the sky sits around 1% of full scale, a few hundred on this scale). One number is used for all channels; three separated by commas are R, G, B. Empty = automatic."><label>Black (0-65535)</label><input type="text" id="expBlack" style="width:130px" placeholder="auto"><button id="btnBlackPick" title="Click an empty patch of sky in the image to set the black point from it (Esc cancels)">Pick</button><button id="btnStrAuto" title="Automatic black point, sky brightness 20%">Auto</button></div>
@@ -392,6 +392,9 @@ kbd{font-family:var(--mono);font-size:10px;border:1px solid var(--line);border-r
     <div class="row" style="display:flex;gap:6px;margin-top:8px"><button class="primary" id="cacheSave" title="Use the folder above">Save</button><button id="cacheClear" title="Delete the references, masters, masks and star files the app made. Other files in the folder are not touched.">Clear cache</button></div>
     <p id="cacheUsage" style="margin:10px 0 0"></p>
     <p class="hint" style="margin:6px 0 0">References and star masks built during scans are kept here so later scans of the same folder are quick. Safe to delete; they are rebuilt when needed. Choose a folder on a drive with a few GB free, e.g. your external data drive. Saved decisions for folders that are read-only are also kept here, and are moved with the cache but never cleared.</p>
+    <h4 style="margin-top:14px">Factory reset</h4>
+    <div class="row"><button id="btnFactory" title="Put every setting back to how the app first came. Scans, decisions, foreground masks and the cache are kept.">Factory reset</button></div>
+    <p class="hint" style="margin:6px 0 0">The app remembers your folders, master, output folder and every other choice between runs. This puts them all back to the defaults. Your scans, decisions, foreground masks and cache are not touched.</p>
     <div class="msg" id="setMsg" style="margin-top:6px"></div>
   </div>
 </dialog>
@@ -831,6 +834,7 @@ $('#batchMaster').addEventListener('change', () => $('#batchMaster').classList.r
 syncRefUi();
 function batchBody(extra){
   const w = parseInt($('#batchWorkers').value, 10);
+  savePrefs();
   return {folder: $('#batchDir').value, pattern: $('#batchPat').value.trim(), force: $('#batchForce').checked,
     reference: refMode(), master: refMode()==='master' ? $('#batchMaster').value.trim() : '', workers: w > 0 ? w : null,
     flip: $('#batchFlip').checked, ...(extra||{})};
@@ -937,7 +941,14 @@ $('#preLC').onclick = () => preset('lc'); $('#preAll').onclick = () => preset('a
 function expFrames(frames){ return frames.map(f => ({path:f.path, name:f.name, time:f.time || '', streaks:f.misaligned ? f.streaks.filter(t => t.manual) : f.streaks.filter(t => !isMsk(t))})); }
 function gb(n){ return n >= 1e9 ? (n/1e9).toFixed(2)+' GB' : (n/1e6).toFixed(1)+' MB'; }
 let estTimer = null, lastEst = null;
-function refreshEst(){ clearTimeout(estTimer); estTimer = setTimeout(doEst, 300); }
+// Rolling median: the subs share no frame and there is no master, so Base + meteors is off unless you give a base file.
+function syncBaseOpt(){
+  const R = st.batch && st.batch.reference, off = !!(R && R.kind === 'rolling') && !$('#expBase').value.trim();
+  const b = $('#oBase'); b.disabled = off; if (off) b.checked = false;
+  $('#oBaseLbl').title = off ? 'Off for a rolling-median scan: the subs are not registered and there is no master, so there is no common picture to add the meteors to. Export the layers and the meteors composite, or give a base file below to turn it on.' : '';
+  $('#oBaseLbl').style.opacity = off ? 0.45 : '';
+}
+function refreshEst(){ syncBaseOpt(); clearTimeout(estTimer); estTimer = setTimeout(doEst, 300); }
 async function doEst(){
   const fr = st.batch && st.batch.frames ? st.batch.frames.filter(f => f.accepted) : [];
   if (!fr.length){ $('#expEst').textContent = ''; return; }
@@ -958,6 +969,7 @@ async function exportMeteors(frames, single){
   const opts = expOptions();
   if (single){ opts.meteors_composite = false; opts.base_composite = false; opts.layers = true; }
   const body = {frames: expFrames(frames), folder, out_dir: $('#expDir').value, options: opts};
+  savePrefs();
   msg('#expMsg', ''); $('#expRes').innerHTML = '';
   try {
     const est = await api('/api/export_estimate', body);
@@ -1893,6 +1905,37 @@ function showSettings(d){
     : (d.custom ? 'A folder you chose.' : 'The standard location for this computer.') + (d.busy ? ` ${d.busy}: changes wait until it finishes.` : '');
   $('#cacheUsage').textContent = `${gb(d.bytes)} used (${d.files} files)` + (d.free_bytes != null ? ` · ${gb(d.free_bytes)} free on this drive` : '');
 }
+// ---- remembered settings: every box, tick and choice on the page is kept across restarts.
+// Kept on the server (the desktop window keeps no browser storage). A folder's own saved export settings still win when it is opened.
+const PREF_SKIP = new Set(['fbPath','askVal','savePath','saveOver','maskPath','cacheDir','cacheMove','expOver','batchForce','remImg',
+  'expBlack','expStrength','fgOn','fgMargin','cMode','cGain','cSat','cSm','cCore']);   // dialogs, one-off ticks, per-data and per-meteor values
+const prefEls = () => [...document.querySelectorAll('input[id], select[id]')].filter(e => !PREF_SKIP.has(e.id) && !e.closest('#settings'));
+let prefTimer = null, prefReady = false;
+function savePrefs(){
+  if (!prefReady) return;
+  clearTimeout(prefTimer);
+  prefTimer = setTimeout(() => {
+    const v = {}; prefEls().forEach(e => v[e.id] = (e.type === 'checkbox' || e.type === 'radio') ? e.checked : e.value);
+    api('/api/prefs', {values: v}).catch(() => {});
+  }, 400);
+}
+async function restorePrefs(){
+  try {
+    const v = (await api('/api/prefs')).values || {};
+    prefEls().forEach(e => { if (!(e.id in v)) return;
+      if (e.type === 'checkbox' || e.type === 'radio') e.checked = !!v[e.id]; else e.value = v[e.id]; });
+    if ($('#expSkyR') && $('#expSky')) $('#expSkyR').value = $('#expSky').value;
+    syncRefUi(); refreshEst();
+  } catch(e){}
+  prefReady = true;
+}
+document.addEventListener('change', e => { if (e.target && e.target.id && prefEls().includes(e.target)) savePrefs(); });
+restorePrefs();
+$('#btnFactory').onclick = async () => {
+  if (!confirm('Put every setting back to how the app first came? Your scans, decisions, foreground masks and cache are not touched.')) return;
+  prefReady = false; clearTimeout(prefTimer);
+  try { await api('/api/prefs/reset', {}); location.reload(); } catch(e){ msg('#setMsg', e.message, 'err'); prefReady = true; }
+};
 async function loadSettings(){ try { showSettings(await api('/api/settings')); } catch(e){ msg('#setMsg', e.message, 'err'); } }
 $('#btnSettings').onclick = () => { msg('#setMsg', ''); $('#settings').showModal(); loadSettings(); };
 $('#setClose').onclick = () => $('#settings').close();
