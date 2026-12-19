@@ -30,7 +30,8 @@ from detect import DetectParams, Streak, detect, radiant, reference_params, stre
 from formats import IMAGE_EXTS, check_orientation, open_image
 from reference import _key as ref_key, build_reference, build_rolling_reference, neighbour_indices
 import scan as scan_mod
-from session import DIRNAME, Session, file_id, misaligned_reason, params_key, rebuild_from_exports
+from session import (DIRNAME, Session, file_id, misaligned_reason, params_key, rebuild_from_exports,
+                     streak_masked)
 from meteor_layer import meteor_layer
 from xisf import FITSKeyword, XISFFile, open_xisf
 import colour as colour_mod
@@ -1068,6 +1069,45 @@ class FolderReq(BaseModel):
     folder: str
 
 
+class FgMaskReq(BaseModel):
+    folder: str
+    mask: dict | None = None
+
+
+def _fg_reply(sess: Session) -> dict:
+    files = [Path(x) for x in S.batch.get("files", [])] if S.batch.get("folder") == str(sess.folder) else []
+    frames = _frames_for(S.batch) if files else []
+    return {"fg_mask": sess.fg_mask(), "frames": frames, "masked": sum(f.get("masked", 0) for f in frames),
+            "summary": sess.summary()}
+
+
+@app.get("/api/fgmask")
+def fgmask_get(folder: str):
+    """The folder's moving foreground mask (or null) with the frame list recomputed against it."""
+    return _fg_reply(get_session(_folder_of(folder)))
+
+
+@app.post("/api/fgmask")
+def fgmask_set(req: FgMaskReq):
+    """Store the mask (keys with equal vertex counts, margin, enabled). Detections inside it are hidden
+    at load time; nothing is rescanned."""
+    sess = get_session(_folder_of(req.folder))
+    try:
+        sess.set_fg_mask(req.mask)
+    except (ValueError, KeyError, TypeError, IndexError) as e:
+        raise HTTPException(400, f"Bad mask: {e}")
+    if S.batch.get("folder") == str(sess.folder):
+        S.batch["frames_rev"] = S.batch.get("frames_rev", 0) + 1
+    return _fg_reply(sess)
+
+
+@app.post("/api/fgmask/clear")
+def fgmask_clear(req: FolderReq):
+    sess = get_session(_folder_of(req.folder))
+    sess.set_fg_mask(None)
+    return _fg_reply(sess)
+
+
 @app.post("/api/session/clear")
 def session_clear(req: FolderReq):
     if S.batch.get("state") == "running":
@@ -1135,12 +1175,16 @@ def _export_frames(req: ExportReq) -> list[dict]:
         sess = get_session(req.folder or str(Path(req.frames[0].path).parent)) if req.frames else None
     except Exception:
         sess = None
+    order = {Path(x).name: i for i, x in enumerate(S.batch.get("files", []))} if sess is not None and S.batch.get("folder") == str(sess.folder) else {}
     out = []
-    for f in req.frames:
+    for i, f in enumerate(req.frames):
         name = f.name or Path(f.path).name
         st = f.streaks
         if sess is not None and misaligned_reason(sess.scan.get(name)):
             st = [s for s in st if s.get("manual")]
+        elif sess is not None and sess.fg_mask():      # detections inside the foreground mask: never exported
+            poly, mg = sess.fg_poly(name, order.get(name, i))
+            st = [s for s in st if not streak_masked(s, poly, mg)]
         out.append({"path": f.path, "name": name, "streaks": st, "time": f.time})
     return out
 

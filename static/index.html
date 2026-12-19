@@ -208,6 +208,7 @@ kbd{font-family:var(--mono);font-size:10px;border:1px solid var(--line);border-r
 
     <div class="tab" id="t-met">
       <div class="misbox" id="misBanner" style="display:none"></div>
+      <div class="misbox" id="fgBanner" style="display:none"></div>
       <div class="sec">
         <div class="row"><label>Detect on</label><select id="detSrc" style="width:170px" title="Which image in the file to search. In a stacked master the rejection_high map shows meteors best."></select></div>
         <div class="row" title="Subtract the median of the frame set (built in the Batch tab) so stars cancel and only moving things remain"><label>Subtract set reference</label><input type="checkbox" id="useRef" disabled title="Available once the Batch tab has built a reference for this frame size"></div>
@@ -232,6 +233,15 @@ kbd{font-family:var(--mono);font-size:10px;border:1px solid var(--line);border-r
         </div>
         <div class="row" style="margin-top:6px"><button id="btnUndo" disabled title="Undo the last change to this frame's streaks (Cmd/Ctrl+Z)">Undo</button><button id="btnRedo" disabled title="Redo (Cmd/Ctrl+Shift+Z or Ctrl+Y)">Redo</button></div>
       </div>
+      <details id="fgDet"><summary title="Hide detections on things that rise through the frame during the night (hill, building, telescope): draw their outline on one sub, then move it to fit a later sub">Foreground mask</summary>
+        <div class="sec" id="fgBody">
+          <div class="row"><label>Show on subs</label><input type="checkbox" id="fgShow" checked title="Draw the mask over every sub, so you can scrub through them and check it fits"><label style="margin-left:12px">Apply</label><input type="checkbox" id="fgOn" checked title="Hide detections inside the mask (no rescan needed)"></div>
+          <div class="row"><label>Margin (px)</label><input type="number" id="fgMargin" value="30" min="0" step="1" style="width:70px" title="Grows the mask by this many pixels all round"></div>
+          <div class="row" style="margin-top:6px"><button id="fgDrawBtn" title="Click points around the foreground on this sub. Double-click, Enter or click the first point closes it; Esc cancels.">Draw mask</button><button id="fgKeyBtn" title="Make this sub a key: a copy of the mask as it is here, to be moved to fit">Add key here</button></div>
+          <div class="row" style="margin-top:6px"><button id="fgMoveBtn" title="Drag the whole mask on a key sub. Without it, drag single corner points.">Move mask</button><button id="fgDelBtn" title="Remove the key of this sub">Delete key</button><button id="fgClearBtn" title="Remove the whole mask">Clear mask</button></div>
+          <div class="hint" id="fgInfo" style="margin-top:6px"></div>
+        </div>
+      </details>
       <details id="colDet"><summary title="Adjust the colour of the selected meteor in the export, with a before/after preview">Colour</summary><div id="colBody"></div></details>
       <div id="epPanel" style="display:none">
         <div class="row"><span class="hint" id="epInfo" title="Drag the round handles at the ends of the selected streak on the image">Drag an end handle to lengthen or shorten the streak.</span><span style="display:flex;gap:4px"><button id="btnFitEnds" title="Move both ends to where the trail fades into the noise (E)">Fit ends</button><button id="btnResetDet" disabled title="Put the ends back where automatic detection placed them">Reset to detected</button></span></div>
@@ -273,6 +283,7 @@ kbd{font-family:var(--mono);font-size:10px;border:1px solid var(--line);border-r
       <div class="sec"><div class="stats" title="Frames scanned, frames containing accepted meteors, and total accepted meteors"><div><b id="bFrames">0</b> frames</div><div><b id="bWith">0</b> with meteors</div><div><b id="bAcc">0</b> meteors</div></div>
         <div class="hint" style="margin-top:6px">Click a frame to open it with its streaks. Yellow counts are candidates to review.</div></div>
       <div class="misbox" id="misBox" style="display:none"></div>
+      <div class="misbox" id="fgBox" style="display:none"></div>
       <div class="sortrow"><label>Sort</label><select class="sortSel" title="Order the list by time of capture or by score (brightness, length and fit to the radiant)"><option value="time">time</option><option value="score">score</option></select></div>
       <div id="frames" title="One row per frame: accepted count and candidates still to review. Click to open it."></div>
     </div>
@@ -514,8 +525,12 @@ function streakTags(t){
 function curMisFrame(){ const f = curFrame(); return f && f.misaligned ? f : null; }
 // 0: normal frame; 1: detections hidden; 2: detections shown anyway (still never accepted or exported)
 function misMode(){ const f = curMisFrame(); return f ? (st.showMisFor === f.name ? 2 : 1) : 0; }
-const isHid = (t, m) => m === 1 && !t.manual;
-const isLocked = (t, m) => m > 0 && !t.manual;
+// detections inside the foreground mask (t.masked, set by the server at load time) work the same way, per streak
+const isMsk = t => !!t.masked && !t.manual;
+function maskMode(){ const f = curFrame(); return f && f.masked ? (st.showMaskFor === f.name ? 2 : 1) : 0; }
+const isHid = (t, m) => !t.manual && (m === 1 || (isMsk(t) && maskMode() === 1));
+const isLocked = (t, m) => !t.manual && (m > 0 || isMsk(t));
+const lockMsg = t => isMsk(t) ? "This detection is inside the foreground mask: it can't be accepted" : "This sub doesn't line up with the reference: its detections can't be accepted";
 function accStreaks(){ const m = misMode(); return st.streaks.filter(t => t.accepted && !isLocked(t, m)); }
 function digitsOf(name){   // [label up to and including the frame number, number] from a file name
   const stem = name.replace(/\.[A-Za-z]+$/, ''); let best = null;
@@ -552,8 +567,26 @@ function renderMisBanner(){
   b.style.display = '';
   $('#btnShowMis').onclick = () => { st.showMisFor = m === 2 ? null : f.name; st.sel = -1; renderList(); draw(); };
 }
+function renderFgBanner(){
+  const b = $('#fgBanner'), f = curFrame();
+  const n = f && st.streaks ? st.streaks.filter(isMsk).length : 0;
+  if (!f || !n || curMisFrame()){ b.style.display = 'none'; return; }
+  const m = maskMode();
+  b.innerHTML = `<b>${n} detection${n===1?'':'s'} inside the foreground mask</b> ${m===2?'shown below, never accepted or exported':'hidden'}. <br><button id="btnShowMask">${m===2?'Hide detections':'Show anyway'}</button>`;
+  b.style.display = '';
+  $('#btnShowMask').onclick = () => { st.showMaskFor = m === 2 ? null : f.name; st.sel = -1; renderList(); draw(); };
+}
+function renderFgBox(fr){
+  const box = $('#fgBox'), n = fr.reduce((a, f) => a + (f.masked || 0), 0), subs = fr.filter(f => f.masked).length;
+  if (!n){ box.style.display = 'none'; return; }
+  box.innerHTML = `${n} detection${n===1?'':'s'} in ${subs} sub${subs===1?'':'s'} hidden by the foreground mask (not accepted, not exported).`;
+  box.style.display = '';
+}
 function frameTags(f){
   const fl = f.flags || {}; let h = '';
+  const fg = fgOf();
+  if (fg && fg.keys.some(k => k.name === f.name)) h += '<span class="tag" style="border-color:#e85aa0;color:#e85aa0" title="This sub holds a key of the foreground mask">mask key</span>';
+  if (f.masked && !f.misaligned) h += `<span class="tag mis" title="Detections inside the foreground mask are hidden">masked ${f.masked}</span>`;
   if (f.misaligned) return `<span class="tag mis" title="This sub doesn't line up with the reference (${esc(f.misaligned_reason||'')}). Its detections are star residues, so they are hidden and not exported. It was probably registered to a different reference frame than the master.">misaligned</span>`;
   if (fl.poor_match) h += '<span class="tag warn" title="This frame matches the reference poorly: check it by eye">poor_match</span>';
   const fs = (f.streaks||[]).filter(t=>t.flag==='static').length, pl = (f.streaks||[]).filter(t=>t.flag==='plane_or_satellite').length, ck = (f.streaks||[]).filter(t=>t.flag==='check').length;
@@ -582,7 +615,7 @@ function renderFrames(){
       <div>${f.stale?'<span class="tag stale" title="File changed since it was scanned: a scan will redo it, your decisions are kept">changed</span>':''}${f.edited?'<span class="tag ed" title="You edited this frame">edited</span>':''}${f.status==='error'?`<span class="tag err" title="${esc(f.error||'')}">error</span>`:''}${f.status==='pending'?'<span class="tag">not scanned</span>':''}${frameTags(f)}</div>
       <div class="${f.accepted?'':'n0'}" style="${f.accepted?'color:var(--accent)':''}">${f.misaligned && !f.accepted ? '–' : f.accepted+' ✓'}</div>
       <div class="${f.candidates?'':'n0'}" style="${f.candidates?'color:var(--cand)':''}">${f.misaligned && !f.candidates ? '–' : f.candidates+' ?'}</div></div>`; }).join('');
-  renderMisBox(fr);
+  renderMisBox(fr); renderFgBox(fr);
   document.querySelectorAll('.fr').forEach(e => e.onclick = async () => {
     await flushSave();
     const f = st.batch.frames[+e.dataset.i];
@@ -901,7 +934,7 @@ function preset(name){
   refreshEst(); loadHist();
 }
 $('#preLC').onclick = () => preset('lc'); $('#preAll').onclick = () => preset('all');
-function expFrames(frames){ return frames.map(f => ({path:f.path, name:f.name, time:f.time || '', streaks:f.misaligned ? f.streaks.filter(t => t.manual) : f.streaks})); }
+function expFrames(frames){ return frames.map(f => ({path:f.path, name:f.name, time:f.time || '', streaks:f.misaligned ? f.streaks.filter(t => t.manual) : f.streaks.filter(t => !isMsk(t))})); }
 function gb(n){ return n >= 1e9 ? (n/1e9).toFixed(2)+' GB' : (n/1e6).toFixed(1)+' MB'; }
 let estTimer = null, lastEst = null;
 function refreshEst(){ clearTimeout(estTimer); estTimer = setTimeout(doEst, 300); }
@@ -1191,6 +1224,7 @@ function drawOverlays(){
     ctx.save(); ctx.lineWidth = 3; ctx.strokeStyle = 'rgba(0,0,0,.7)'; ctx.strokeRect(a, b, w, w);
     ctx.lineWidth = 1.5; ctx.strokeStyle = '#4fd1ff'; ctx.strokeRect(a, b, w, w); ctx.restore();
   }
+  drawFg();
   if (!$('#ovl').checked) return;
   const showCand = $('#ovlCand').checked;
   // radiant back-projection
@@ -1260,6 +1294,7 @@ cv.addEventListener('wheel', e => {
 cv.addEventListener('mousedown', e => {
   const r = cv.getBoundingClientRect(); const mx = e.clientX-r.left, my = e.clientY-r.top;
   if (st.drawMode && !st.pickMode){ const [x,y] = toImage(mx,my); drawing = {x1:x,y1:y,x2:x,y2:y}; return; }
+  if (!st.pickMode && !st.fgDraw){ const h = fgHit(mx, my); if (h){ fgDrag = h; e.preventDefault(); return; } }
   const hk = st.pickMode ? 0 : handleAt(mx, my);
   if (hk){ epDrag = {end: hk, moved: false}; cv.style.cursor = 'move'; e.preventDefault(); return; }
   drag = {mx, my, ox: st.view.ox, oy: st.view.oy, moved:false}; cv.style.cursor='grabbing';
@@ -1267,6 +1302,8 @@ cv.addEventListener('mousedown', e => {
 window.addEventListener('mousemove', e => {
   const r = cv.getBoundingClientRect(); const mx = e.clientX-r.left, my = e.clientY-r.top;
   if (drawing){ const [x,y] = toImage(mx,my); drawing.x2=x; drawing.y2=y; draw(); return; }
+  if (fgDrag){ fgDragTo(...toImage(mx,my)); return; }
+  if (st.fgDraw && e.target === cv){ st.fgDraw.cur = toImage(mx,my); if (!drag) draw(); }
   if (epDrag){
     const t = st.streaks[st.sel]; if (!t){ epDrag = null; return; }
     const [x, y] = toImage(mx, my);
@@ -1295,6 +1332,7 @@ window.addEventListener('mousemove', e => {
 });
 window.addEventListener('mouseup', e => {
   cv.style.cursor='';
+  if (fgDrag){ fgDragEnd(); return; }
   if (epDrag){
     const moved = epDrag.moved; epDrag = null;
     if (moved){ updateRadiant(); renderList(); queueSave(); }
@@ -1312,7 +1350,8 @@ window.addEventListener('mouseup', e => {
   }
   if (drag && !drag.moved){
     const r = cv.getBoundingClientRect();
-    if (st.pickMode) doPick(...toImage(e.clientX-r.left, e.clientY-r.top)); else pick(e.clientX-r.left, e.clientY-r.top);
+    if (st.fgDraw) fgClick(e.clientX-r.left, e.clientY-r.top);
+    else if (st.pickMode) doPick(...toImage(e.clientX-r.left, e.clientY-r.top)); else pick(e.clientX-r.left, e.clientY-r.top);
   }
   drag = null;
 });
@@ -1329,6 +1368,157 @@ function pick(mx, my){
   st.sel = best; renderList(); draw();
 }
 function setDraw(on){ if (on && st.pickMode) setPick(false); st.drawMode = on; cv.classList.toggle('draw', on); $('#btnDraw').classList.toggle('on', on); }
+
+// ---------------------------------------------------------------- foreground mask
+// st.sess.fg_mask = {keys:[{name, t (scan epoch or null), idx (file order), points:[[x,y]..]}], margin, enabled}.
+// A sub between two keys gets every vertex interpolated linearly in time (epoch if all keys have one, else file order).
+let fgDrag = null;
+const fgOf = () => (st.sess && st.sess.fg_mask) || null;
+function fgPoly(m, f){
+  if (!m || !m.keys || !m.keys.length || !f) return null;
+  const K = m.keys, cp = k => k.points.map(p => [p[0], p[1]]);
+  if (K.length === 1) return cp(K[0]);
+  const useT = f.epoch != null && K.every(k => k.t != null);
+  if (!useT && (f.idx == null || K.some(k => k.idx == null))) return cp(K[0]);
+  const X = useT ? f.epoch : f.idx, tk = k => useT ? k.t : k.idx, ks = [...K].sort((a, b) => tk(a) - tk(b));
+  if (X <= tk(ks[0])) return cp(ks[0]);
+  if (X >= tk(ks[ks.length-1])) return cp(ks[ks.length-1]);
+  for (let i = 0; i < ks.length-1; i++){
+    const a = tk(ks[i]), b = tk(ks[i+1]);
+    if (a <= X && X <= b){ const u = b > a ? (X-a)/(b-a) : 0;
+      return ks[i].points.map((p, j) => [p[0] + u*(ks[i+1].points[j][0]-p[0]), p[1] + u*(ks[i+1].points[j][1]-p[1])]); }
+  }
+  return cp(ks[ks.length-1]);
+}
+const fgKeyOf = (m, f) => m && f ? m.keys.find(k => k.name === f.name) : null;
+const fgCurPoly = () => st.fgEdit || fgPoly(fgOf(), curFrame());
+function drawFg(){
+  const ctxp = (pts, close) => { ctx.beginPath(); pts.forEach((p, i) => { const [x, y] = toScreen(p[0], p[1]); i ? ctx.lineTo(x, y) : ctx.moveTo(x, y); }); if (close) ctx.closePath(); };
+  if (st.fgDraw && st.fgDraw.pts.length){
+    const P = st.fgDraw.pts; ctx.save(); ctx.strokeStyle = '#ff6fb5'; ctx.lineWidth = 2; ctxp(P.concat(st.fgDraw.cur ? [st.fgDraw.cur] : []), false); ctx.stroke();
+    ctx.fillStyle = '#ff6fb5'; P.forEach((p, i) => { const [x, y] = toScreen(p[0], p[1]); ctx.beginPath(); ctx.arc(x, y, i ? 4 : 6, 0, 7); ctx.fill(); }); ctx.restore();
+  }
+  const m = fgOf(); if (!m || !$('#fgShow').checked) return;
+  const f = curFrame(), poly = fgCurPoly(); if (!f || !poly) return;
+  const key = fgKeyOf(m, f), on = m.enabled !== false;
+  ctx.save(); ctx.lineJoin = 'round';
+  if (m.margin > 0){ ctx.strokeStyle = on ? 'rgba(232,90,160,0.13)' : 'rgba(150,150,150,0.1)'; ctx.lineWidth = 2*m.margin*st.view.s; ctxp(poly, true); ctx.stroke(); }
+  ctxp(poly, true); ctx.fillStyle = on ? 'rgba(232,90,160,0.28)' : 'rgba(150,150,150,0.18)'; ctx.fill();
+  ctx.strokeStyle = key ? '#ff6fb5' : 'rgba(255,111,181,0.8)'; ctx.lineWidth = key ? 2 : 1.2; if (!key) ctx.setLineDash([6, 4]); ctx.stroke(); ctx.setLineDash([]);
+  if (key){ ctx.fillStyle = 'rgba(13,15,18,0.85)'; ctx.strokeStyle = '#ff6fb5'; poly.forEach(p => { const [x, y] = toScreen(p[0], p[1]); ctx.beginPath(); ctx.arc(x, y, 5, 0, 7); ctx.fill(); ctx.stroke(); }); }
+  ctx.font = '600 12px -apple-system, sans-serif'; ctx.fillStyle = '#ff6fb5';
+  ctx.fillText(key ? 'Foreground mask: KEY sub (drag corners, or Move mask)' : 'Foreground mask (interpolated)', 12, cv.getBoundingClientRect().height - 34);   // above the zoom readout
+  ctx.restore();
+}
+function fgHit(mx, my){
+  const m = fgOf(), f = curFrame(); if (!m || !f || !$('#fgShow').checked || !fgKeyOf(m, f)) return null;
+  const poly = fgCurPoly(); if (!poly) return null;
+  const [x, y] = toImage(mx, my);
+  if (st.fgMove) return {all: true, x0: x, y0: y, orig: poly.map(p => [p[0], p[1]]), moved: false};
+  let best = -1, bd = 9;
+  poly.forEach((p, i) => { const [sx, sy] = toScreen(p[0], p[1]), d = Math.hypot(mx-sx, my-sy); if (d <= bd){ bd = d; best = i; } });
+  return best >= 0 ? {i: best, orig: poly.map(p => [p[0], p[1]]), moved: false} : null;
+}
+function fgDragTo(x, y){
+  const h = fgDrag; h.moved = true;
+  if (h.all){ const dx = x - h.x0, dy = y - h.y0; st.fgEdit = h.orig.map(p => [p[0]+dx, p[1]+dy]); }
+  else { st.fgEdit = h.orig.map(p => [p[0], p[1]]); st.fgEdit[h.i] = [x, y]; }
+  draw();
+}
+async function fgDragEnd(){
+  const h = fgDrag; fgDrag = null; const pts = st.fgEdit;
+  if (!h.moved || !pts){ st.fgEdit = null; draw(); return; }
+  const m = JSON.parse(JSON.stringify(fgOf())), k = fgKeyOf(m, curFrame());
+  k.points = pts.map(p => [Math.round(p[0]*10)/10, Math.round(p[1]*10)/10]);
+  await fgSave(m); st.fgEdit = null; draw();
+}
+function fgNewKey(points){ const f = curFrame(); return {name: f.name, t: f.epoch == null ? null : f.epoch, idx: f.idx, points}; }
+async function fgSave(m){
+  await flushSave();
+  try {
+    const r = m ? await api('/api/fgmask', {folder: sessFolder(), mask: m}) : await api('/api/fgmask/clear', {folder: sessFolder()});
+    st.sess = {...st.sess, ...r.summary, fg_mask: r.fg_mask};
+    fgRefresh(r.frames);
+    return true;
+  } catch(e){ toast('Foreground mask: ' + e.message); return false; }
+}
+function fgRefresh(frames){
+  if (frames && frames.length){
+    st.batch.frames = frames;
+    const nf = curFrame();
+    if (nf){   // keep the streaks being edited; take the new masked flags from the server's list
+      const mk = new Set(nf.streaks.filter(t => t.masked).map(t => t.id));
+      st.streaks.forEach(t => { t.masked = mk.has(t.id) && !t.manual; });
+      nf.streaks = st.streaks;
+      const vis = nf.misaligned ? st.streaks.filter(t => t.manual) : st.streaks.filter(t => !isMsk(t));
+      nf.accepted = vis.filter(t => t.accepted).length; nf.candidates = vis.length - nf.accepted;
+    }
+    renderFrames(); st.sel = Math.min(st.sel, st.streaks.length-1); if (st.sel >= 0 && isHid(st.streaks[st.sel], misMode())) st.sel = -1;
+    updateRadiant();
+  }
+  renderList(); draw();
+}
+function fgUi(){
+  const m = fgOf(), f = curFrame(), key = fgKeyOf(m, f), ok = !!f && !!sessFolder();
+  $('#fgDrawBtn').disabled = !ok; $('#fgDrawBtn').classList.toggle('on', !!st.fgDraw);
+  $('#fgKeyBtn').disabled = !ok || !m || !!key;
+  $('#fgMoveBtn').disabled = !ok || !m; $('#fgMoveBtn').classList.toggle('on', !!st.fgMove);
+  $('#fgDelBtn').disabled = !ok || !key; $('#fgClearBtn').disabled = !m;
+  $('#fgOn').checked = !m || m.enabled !== false; $('#fgOn').disabled = !m; $('#fgMargin').disabled = !m;
+  if (m && document.activeElement !== $('#fgMargin')) $('#fgMargin').value = m.margin;
+  let t = '';
+  if (!ok) t = 'Open a scanned folder in the Batch tab and a sub from it.';
+  else if (st.fgDraw) t = 'Click points around the foreground. Double-click, Enter or click the first point to close; Esc cancels.';
+  else if (!m) t = 'No mask. Draw the outline of what moves through the frame (hill, building) on a sub near the start of the night.';
+  else {
+    const names = m.keys.slice().sort((a, b) => (a.idx ?? 0) - (b.idx ?? 0)).map(k => k.name.replace(/\.[A-Za-z]+$/, '')).join(', ');
+    t = `${m.keys.length} key${m.keys.length===1?'':'s'}: ${names}. ` + (key ? 'This sub is a key: drag a corner point, or use Move mask to drag the whole shape.'
+      : m.keys.length === 1 ? 'One key = the same mask on every sub. To follow a moving foreground, go to a later sub and press Add key here, then move it.'
+      : 'This sub gets the mask interpolated between its neighbouring keys. Add key here to correct it.');
+  }
+  $('#fgInfo').textContent = t;
+}
+function fgDrawToggle(){
+  if (st.fgDraw) return fgCancel();
+  if (!curFrame()) return;
+  st.fgDraw = {pts: [], cur: null}; st.fgMove = false; setDraw(false); cv.classList.add('draw'); fgUi(); draw();
+}
+function fgCancel(){ st.fgDraw = null; cv.classList.remove('draw'); fgUi(); draw(); }
+function fgClick(mx, my){
+  const [x, y] = toImage(mx, my), P = st.fgDraw.pts;
+  if (P.length >= 3){ const [fx, fy] = toScreen(P[0][0], P[0][1]); if (Math.hypot(mx-fx, my-fy) < 9){ fgClose(); return; } }
+  if (P.length){ const [lx, ly] = toScreen(P[P.length-1][0], P[P.length-1][1]); if (Math.hypot(mx-lx, my-ly) < 3) return; }   // 2nd click of a double-click
+  P.push([x, y]); draw();
+}
+async function fgClose(){
+  const P = st.fgDraw && st.fgDraw.pts; if (!P) return;
+  if (P.length < 3){ toast('A mask needs at least 3 points'); return; }
+  const old = fgOf();
+  if (old && !confirm('Replace the existing foreground mask (all its keys) with this outline?')){ fgCancel(); return; }
+  const pts = P.map(p => [Math.round(p[0]*10)/10, Math.round(p[1]*10)/10]);
+  fgCancel();
+  await fgSave({keys: [fgNewKey(pts)], margin: old ? old.margin : (+$("#fgMargin").value || 30), enabled: true});
+}
+$('#fgDrawBtn').onclick = fgDrawToggle;
+$('#fgKeyBtn').onclick = async () => {
+  const m = JSON.parse(JSON.stringify(fgOf())), f = curFrame(), poly = fgCurPoly(); if (!m || !f || !poly) return;
+  m.keys.push(fgNewKey(poly.map(p => [Math.round(p[0]*10)/10, Math.round(p[1]*10)/10])));
+  await fgSave(m);
+};
+$('#fgMoveBtn').onclick = async () => {
+  const f = curFrame(), m = fgOf(); if (!f || !m) return;
+  if (!st.fgMove && !fgKeyOf(m, f)) $('#fgKeyBtn').click();      // moving needs a key on this sub: make one first
+  st.fgMove = !st.fgMove; setTimeout(() => { fgUi(); }, 0);
+};
+$('#fgDelBtn').onclick = async () => {
+  const m = JSON.parse(JSON.stringify(fgOf())), f = curFrame(); if (!m || !f) return;
+  m.keys = m.keys.filter(k => k.name !== f.name);
+  await fgSave(m.keys.length ? m : null);
+};
+$('#fgClearBtn').onclick = async () => { if (confirm('Remove the foreground mask?')) await fgSave(null); };
+$('#fgShow').onchange = draw;
+$('#fgOn').onchange = async () => { const m = JSON.parse(JSON.stringify(fgOf())); if (!m) return; m.enabled = $('#fgOn').checked; await fgSave(m); };
+$('#fgMargin').onchange = async () => { const m = JSON.parse(JSON.stringify(fgOf())); if (!m) return; m.margin = Math.max(0, +$('#fgMargin').value || 0); await fgSave(m); };
 
 // ---------------------------------------------------------------- endpoint edit panel + brightness profile
 let profKey = '', profBusy = false, profPending = false, profData = null;
@@ -1424,13 +1614,13 @@ function curFrame(){ return st.batch && st.info && sessFolder() ? (st.batch.fram
 function syncFrame(){
   const f = curFrame(); if (!f) return;
   f.streaks = st.streaks;
-  const vis = f.misaligned ? st.streaks.filter(t => t.manual) : st.streaks;
+  const vis = f.misaligned ? st.streaks.filter(t => t.manual) : st.streaks.filter(t => !isMsk(t));
   f.accepted = vis.filter(t=>t.accepted).length; f.candidates = vis.length - f.accepted;
   renderFrames();
 }
 function renderList(){
   syncFrame();
-  const mm = misMode(); renderMisBanner();
+  const mm = misMode(); renderMisBanner(); renderFgBanner(); fgUi();
   const vs = st.streaks.filter(t => !isHid(t, mm)), acc = vs.filter(t => t.accepted && !isLocked(t, mm)).length;
   $('#nAcc').textContent = acc; $('#nCand').textContent = vs.length - acc;
   const ord = st.streaks.map((t,i)=>i).filter(i => !isHid(st.streaks[i], mm));
@@ -1438,13 +1628,13 @@ function renderList(){
   $('#list').innerHTML = ord.map(i => { const t = st.streaks[i], lk = isLocked(t, mm); return `
     <div class="st ${i===st.sel?'sel':''} ${t.accepted&&!lk?'':'rej'} ${lk?'locked':''}" data-i="${i}">
       <div class="id">#${t.id}</div>
-      <div><div class="main"><span class="dot" style="background:${t.accepted?'var(--accent)':'var(--cand)'}"></span>${swatchHtml(t)}${Math.round(t.length)} px @ ${Math.round(((t.angle%180)+180)%180)}°${t.manual?' <span class="tag">manual</span>':''}${lk?' <span class="tag mis" title="This sub does not line up with the reference: not accepted, not exported">misaligned</span>':''}${t.edited?' <span class="tag ed" title="Endpoints dragged by hand: a rescan will not move this streak">edited</span>':''}${streakTags(t)}${t.colour_mode?` <span class="tag col" title="Per-meteor colour mode: ${esc(t.colour_mode)}">colour: ${esc(t.colour_mode)}</span>`:''}${t.score?` <span class="tag" title="Score: brightness, length and radiant fit">score ${Math.round(t.score)}</span>`:''}</div>
+      <div><div class="main"><span class="dot" style="background:${t.accepted?'var(--accent)':'var(--cand)'}"></span>${swatchHtml(t)}${Math.round(t.length)} px @ ${Math.round(((t.angle%180)+180)%180)}°${t.manual?' <span class="tag">manual</span>':''}${lk?(isMsk(t)?' <span class="tag mis" title="Inside the foreground mask: not accepted, not exported">masked</span>':' <span class="tag mis" title="This sub does not line up with the reference: not accepted, not exported">misaligned</span>'):''}${t.edited?' <span class="tag ed" title="Endpoints dragged by hand: a rescan will not move this streak">edited</span>':''}${streakTags(t)}${t.colour_mode?` <span class="tag col" title="Per-meteor colour mode: ${esc(t.colour_mode)}">colour: ${esc(t.colour_mode)}</span>`:''}${t.score?` <span class="tag" title="Score: brightness, length and radiant fit">score ${Math.round(t.score)}</span>`:''}</div>
         <div class="m">(${Math.round(t.x1)}, ${Math.round(t.y1)}) → (${Math.round(t.x2)}, ${Math.round(t.y2)})${t.manual?'':` · SNR ${t.line_snr.toFixed(0)}`}</div>${t.note?`<div class="note">${t.note}</div>`:''}</div>
-      <button class="chk ${t.accepted&&!lk?'yes':''}" data-a="${i}" title="${lk?'Cannot be accepted: this sub does not line up with the reference':'Accept or reject this streak (A / R)'}">${t.accepted&&!lk?'✓':''}</button>
+      <button class="chk ${t.accepted&&!lk?'yes':''}" data-a="${i}" title="${lk?'Cannot be accepted: '+(isMsk(t)?'inside the foreground mask':'this sub does not line up with the reference'):'Accept or reject this streak (A / R)'}">${t.accepted&&!lk?'✓':''}</button>
     </div>`; }).join('') || `<div class="sec hint">${mm ? 'No streaks shown. Press D and drag on the image to mark one by hand.' : 'No streaks yet. Run detection, or press D and drag on the image to mark one by hand.'}</div>`;
   document.querySelectorAll('.st').forEach(e => e.onclick = ev => {
     const i = +e.dataset.i;
-    if (ev.target.dataset.a !== undefined){ if (isLocked(st.streaks[i], mm)){ toast("This sub doesn't line up with the reference: its detections can't be accepted"); return; } pushUndo(); st.streaks[i].accepted = !st.streaks[i].accepted; updateRadiant(); renderList(); draw(); queueSave(); return; }
+    if (ev.target.dataset.a !== undefined){ if (isLocked(st.streaks[i], mm)){ toast(lockMsg(st.streaks[i])); return; } pushUndo(); st.streaks[i].accepted = !st.streaks[i].accepted; updateRadiant(); renderList(); draw(); queueSave(); return; }
     focusStreak(i);
   });
   const t = st.streaks[st.sel];
@@ -1574,7 +1764,12 @@ $('#btnAccAll').onclick = () => { pushUndo(); const mm = misMode(); st.streaks.f
 $('#btnRejCand').onclick = () => { pushUndo(); { const mm = misMode(); st.streaks = st.streaks.filter(t=>t.accepted || isLocked(t, mm)); } st.sel=-1; renderList(); draw(); queueSave(); };
 $('#btnDraw').onclick = () => setDraw(!st.drawMode);
 
+cv.addEventListener('dblclick', () => { if (st.fgDraw) fgClose(); });
 window.addEventListener('keydown', e => {
+  if (st.fgDraw && !['INPUT','SELECT','TEXTAREA'].includes(document.activeElement.tagName)){
+    if (e.key === 'Escape'){ fgCancel(); return; }
+    if (e.key === 'Enter'){ fgClose(); return; }
+  }
   if (e.key === 'Escape' && st.pickMode && !$('#fb').open && !$('#help').open && !$('#settings').open){ setPick(false); return; }
   if (['INPUT','SELECT','TEXTAREA'].includes(document.activeElement.tagName) || $('#fb').open || $('#help').open || $('#settings').open) return;
   if (e.key === '?'){ e.preventDefault(); $('#help').showModal(); return; }
@@ -1588,7 +1783,7 @@ window.addEventListener('keydown', e => {
   const at = vi.indexOf(st.sel);
   if (e.key==='n'||e.key==='N'||e.key==='ArrowDown'){ if(n){ focusStreak(vi[(at+1)%n]); e.preventDefault(); } }
   else if (e.key==='p'||e.key==='P'||e.key==='ArrowUp'){ if(n){ focusStreak(vi[(at-1+n)%n]); e.preventDefault(); } }
-  else if ((e.key==='a'||e.key==='A') && st.streaks[st.sel] && isLocked(st.streaks[st.sel], mm)){ toast("This sub doesn't line up with the reference: its detections can't be accepted"); }
+  else if ((e.key==='a'||e.key==='A') && st.streaks[st.sel] && isLocked(st.streaks[st.sel], mm)){ toast(lockMsg(st.streaks[st.sel])); }
   else if ((e.key==='a'||e.key==='A') && st.streaks[st.sel]){ pushUndo(); st.streaks[st.sel].accepted = true; updateRadiant(); renderList(); draw(); queueSave(); }
   else if ((e.key==='r'||e.key==='R') && st.streaks[st.sel]){ pushUndo(); st.streaks[st.sel].accepted = false; updateRadiant(); renderList(); draw(); queueSave(); }
   else if ((e.key==='Backspace'||e.key==='Delete') && st.streaks[st.sel]){ pushUndo(); st.streaks.splice(st.sel,1); st.sel=-1; updateRadiant(); renderList(); draw(); queueSave(); }

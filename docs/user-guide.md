@@ -37,6 +37,17 @@ Exported files record the program that wrote them (`CREATOR = 'AMI Meteor Studio
 
 If some subs don't line up with the reference (their stars don't cancel), the Batch tab shows a warning above the frame list and marks those frames *misaligned*. Their detections are only star residues, not meteors, so they are hidden, count as zero meteors in the totals and are never exported. Opening such a frame shows a banner instead of its streaks; **Show anyway** reveals them (flagged, and they can't be accepted), and streaks you draw by hand still work. This usually means the subs were registered in separate runs, each to a different reference frame, or that the master isn't the one they were registered to. Register all subs in one run, use that run's master, then **Rescan all**. With a master the check uses how well the master's stars fit each sub; with the median reference it compares each sub's stars with the median's (scans made before this check existed only have it in master mode until rescanned).
 
+## Foreground mask
+
+A foreground that moves through the night (a telescope, a tree, a roof edge) lights up the difference image and gives false streaks. The foreground mask hides them. It is saved per folder and needs no rescan.
+
+1. On a sub near the start of the night, open the **Foreground mask** section in the Meteors tab, click **Draw mask**, click the outline of the foreground and finish with a double-click (or Enter). This sub becomes a *key*.
+2. Go to a sub near the end of the night. Click **Add key here**, then **Move mask** and drag the polygon to fit the foreground, or drag single corners. Each key keeps the same corners.
+3. Check some subs in between. Their mask is interpolated corner by corner between the neighbouring keys, and the overlay (toggle **Show on subs**) shows it on every sub; key subs are marked. Add a key anywhere it does not fit. Before the first key and after the last key the nearest key is used. **Delete key** and **Clear mask** undo your work.
+4. **Margin** grows the mask (default 30 px; raise it if detections remain just outside the edge).
+
+A streak is hidden when at least half of it lies inside that sub's mask. Hidden detections are not accepted, not counted in the frame list and not exported. The Meteors tab shows how many are hidden, with **Show anyway** to look at them, and the Batch tab shows the total. Streaks you draw by hand are never hidden. Turn **Apply** off to see the results without the mask.
+
 ## Your decisions are saved
 
 Accept/reject choices and end positions are saved automatically in a `meteor_session` folder inside the subs folder, and come back when you open the folder again. If the folder is read-only the session is kept in the cache instead. Undo with Cmd+Z (Ctrl+Z), redo with Shift+Cmd+Z (Ctrl+Y). Your images are never modified.

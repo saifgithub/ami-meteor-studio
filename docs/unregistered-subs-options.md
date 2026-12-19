@@ -31,7 +31,9 @@ Even when subs *are* registered to the stars, the foreground then shifts from fr
 
 ## Options for the app
 
-### A. Foreground mask (smallest, useful on its own)
+### A. Foreground mask (smallest, useful on its own): built (December 2026)
+
+Built with moving keys: one polygon per folder, drawn on a sub and copied to other subs where it is moved or its corners adjusted. In-between subs get a per-vertex linear interpolation in time, with an optional margin. It is applied at load time, with no rescan, so detection itself is unchanged. See the Foreground mask section of the user guide. The text below is the original design.
 
 The user marks the foreground once per folder (draw a horizon line, or paint a region) and the app ignores everything below it when detecting.
 

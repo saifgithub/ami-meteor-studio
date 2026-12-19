@@ -879,7 +879,8 @@ def _prepare_reference(files: list[Path], master, opts: ScanOpts, progress, stop
 def summarize(session: Session, files: list[Path]) -> dict:
     out = {"accepted": 0, "candidates": 0, "check": 0, "static": 0, "plane_or_satellite": 0, "poor_match": 0,
            "misaligned": 0}
-    for f in files:
+    out["masked"] = 0
+    for idx, f in enumerate(files):
         r = session.scan.get(f.name)
         if not r:
             continue
@@ -887,7 +888,12 @@ def summarize(session: Session, files: list[Path]) -> dict:
         if misaligned_reason(r):        # star residues, not meteors: they count for nothing
             out["misaligned"] += 1
             continue
-        for s in r.get("streaks", []):
+        sts, _ = session.frame_streaks(f.name) if session.fg_mask() else (r.get("streaks", []), False)
+        msk = session.masked_streaks(f.name, sts, idx)
+        out["masked"] += len(msk)
+        for i, s in enumerate(sts):
+            if i in msk:
+                continue
             if s.get("accepted"):
                 out["accepted"] += 1
             else:

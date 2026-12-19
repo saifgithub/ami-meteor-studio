@@ -59,6 +59,86 @@ def misaligned_reason(rec: dict | None) -> str | None:
     return None
 
 
+# ---- foreground mask that moves over the night ----------------------------------------------
+# data["fg_mask"] = {"keys": [{"name", "t", "idx", "points": [[x, y], ...]}], "margin": 30, "enabled": true}
+# Every key has the same number of vertices; a sub between two keys gets each vertex interpolated
+# linearly in time (scan epoch when every key and the sub have one, else file-order index).
+# Before the first / after the last key the nearest key is used unchanged. One key = static mask.
+FG_MARGIN = 30.0   # a rolling median smears a moving edge by about +-4 subs of motion; residue reaches ~20 px past it
+FG_MIN_FRAC = 0.5        # a streak is masked when at least this share of its length is inside
+FG_SAMPLES = 25
+
+
+def fg_mask_clean(m: dict | None) -> dict | None:
+    """Validated copy of a mask dict (raises ValueError), or None for an empty one."""
+    if not m or not m.get("keys"):
+        return None
+    keys = []
+    for k in m["keys"]:
+        pts = [[float(p[0]), float(p[1])] for p in k.get("points", [])]
+        if len(pts) < 3:
+            raise ValueError("a mask needs at least 3 points")
+        t = k.get("t")
+        keys.append({"name": str(k.get("name", "")), "t": float(t) if t is not None else None,
+                     "idx": int(k["idx"]) if k.get("idx") is not None else None, "points": pts})
+    if len({len(k["points"]) for k in keys}) != 1:
+        raise ValueError("all keys need the same number of points")
+    if len({k["name"] for k in keys}) != len(keys):
+        raise ValueError("two keys on the same sub")
+    return {"keys": keys, "margin": max(0.0, float(m.get("margin", FG_MARGIN))), "enabled": bool(m.get("enabled", True))}
+
+
+def fg_polygon(mask: dict | None, epoch: float | None, idx: int | None) -> np.ndarray | None:
+    """The mask polygon (N x 2) for a sub at scan epoch `epoch` / file-order index `idx`, or None."""
+    if not mask or not mask.get("enabled", True) or not mask.get("keys"):
+        return None
+    keys = mask["keys"]
+    if len(keys) == 1:
+        return np.array(keys[0]["points"], float)
+    use_t = epoch is not None and all(k.get("t") is not None for k in keys)
+    if use_t:
+        ks = sorted(keys, key=lambda k: k["t"]); x = float(epoch); ts = [k["t"] for k in ks]
+    else:
+        if idx is None or any(k.get("idx") is None for k in keys):
+            return np.array(keys[0]["points"], float)
+        ks = sorted(keys, key=lambda k: k["idx"]); x = float(idx); ts = [float(k["idx"]) for k in ks]
+    if x <= ts[0]:
+        return np.array(ks[0]["points"], float)
+    if x >= ts[-1]:
+        return np.array(ks[-1]["points"], float)
+    for i in range(len(ks) - 1):
+        if ts[i] <= x <= ts[i + 1]:
+            u = (x - ts[i]) / (ts[i + 1] - ts[i]) if ts[i + 1] > ts[i] else 0.0
+            a, b = np.array(ks[i]["points"], float), np.array(ks[i + 1]["points"], float)
+            return a + u * (b - a)
+    return np.array(ks[-1]["points"], float)
+
+
+def _inside_grown(poly: np.ndarray, pts: np.ndarray, margin: float) -> np.ndarray:
+    """Which of `pts` (K x 2) are inside the polygon or within `margin` px of its outline."""
+    x, y = pts[:, 0][:, None], pts[:, 1][:, None]
+    a, b = poly, np.roll(poly, -1, axis=0)
+    ax, ay, bx, by = a[:, 0][None], a[:, 1][None], b[:, 0][None], b[:, 1][None]
+    cross = ((ay > y) != (by > y)) & (x < (bx - ax) * (y - ay) / np.where(by == ay, 1e-12, by - ay) + ax)
+    inside = (cross.sum(axis=1) % 2) == 1
+    if margin > 0:
+        dx, dy = bx - ax, by - ay
+        L2 = np.maximum(dx * dx + dy * dy, 1e-12)
+        u = np.clip(((x - ax) * dx + (y - ay) * dy) / L2, 0, 1)
+        d = np.hypot(x - (ax + u * dx), y - (ay + u * dy)).min(axis=1)
+        inside |= d <= margin
+    return inside
+
+
+def streak_masked(s: dict, poly: np.ndarray | None, margin: float = FG_MARGIN) -> bool:
+    """True when a detected (non-manual) streak lies mostly inside the grown mask polygon."""
+    if poly is None or s.get("manual"):
+        return False
+    t = np.linspace(0.0, 1.0, FG_SAMPLES)
+    pts = np.stack([s["x1"] + t * (s["x2"] - s["x1"]), s["y1"] + t * (s["y2"] - s["y1"])], axis=1)
+    return float(_inside_grown(poly, pts, margin).mean()) >= FG_MIN_FRAC
+
+
 def _atomic_write(path: Path, text: str, backup: bool = False):
     tmp = path.with_name(path.name + ".tmp")
     path.parent.mkdir(parents=True, exist_ok=True)   # the folder may have been deleted and recreated
@@ -211,6 +291,7 @@ class Session:
         Detections missing from your list count as deleted, so a rescan won't bring them back."""
         with self.lock:
             d = self.data["decisions"].get(name, {})
+            streaks = [{k: v for k, v in s.items() if k != "masked"} for s in streaks]   # computed at load time
             d["streaks"] = streaks
             detected = (self.scan.get(name) or {}).get("streaks", [])
             removed = [s for s in d.get("removed", []) if not any(same_trail(s, m) for m in streaks)]
@@ -274,6 +355,33 @@ class Session:
                 nid += 1
         return mine, True
 
+    # ------------------------------------------------------------ foreground mask
+    def fg_mask(self) -> dict | None:
+        m = self.data.get("fg_mask")
+        return m if m and m.get("keys") else None
+
+    def set_fg_mask(self, mask: dict | None):
+        with self.lock:
+            clean = fg_mask_clean(mask)
+            if clean is None:
+                self.data.pop("fg_mask", None)
+            else:
+                self.data["fg_mask"] = clean
+            self.save()
+
+    def fg_poly(self, name: str, idx: int | None):
+        m = self.fg_mask()
+        if not m:
+            return None, 0.0
+        return fg_polygon(m, (self.scan.get(name) or {}).get("epoch"), idx), float(m.get("margin", FG_MARGIN))
+
+    def masked_streaks(self, name: str, streaks: list[dict], idx: int | None) -> set[int]:
+        """Positions in `streaks` of non-manual ones the foreground mask hides for this sub."""
+        poly, mg = self.fg_poly(name, idx)
+        if poly is None:
+            return set()
+        return {i for i, s in enumerate(streaks) if streak_masked(s, poly, mg)}
+
     # ------------------------------------------------------------ settings / log
     def set_settings(self, **kw):
         with self.lock:
@@ -290,7 +398,7 @@ class Session:
         """Batch-list entries: one per scanned frame (or per file in `current`)."""
         names = [p.name for p in current] if current is not None else list(self.scan)
         out = []
-        for name in names:
+        for idx, name in enumerate(names):
             r = self.scan.get(name, {})
             # the folder may have been moved or renamed since the scan: prefer the file beside the session
             path = self.folder / name
@@ -307,13 +415,19 @@ class Session:
             hidden = 0
             if mis:       # detections on a sub that does not line up are not meteors: only hand-drawn streaks count
                 hidden = sum(1 for s in streaks if not s.get("manual"))
-            vis = [s for s in streaks if s.get("manual")] if mis else streaks
+            msk = self.masked_streaks(name, streaks, idx)      # hidden by the foreground mask
+            for i in msk:
+                streaks[i]["masked"] = True
+            if mis:
+                vis = [s for s in streaks if s.get("manual")]
+            else:
+                vis = [s for i, s in enumerate(streaks) if i not in msk]
             acc = sum(1 for s in vis if s.get("accepted"))
             fl = {**r.get("flags", {}), **({"misaligned": True, "misaligned_reason": mis} if mis else {})}
             out.append({"path": str(path), "name": name, "status": r.get("status", "pending"),
                         "seconds": r.get("seconds"), "streaks": streaks, "edited": edited,
                         "stale": stale, "accepted": acc, "candidates": len(vis) - acc,
-                        "misaligned": bool(mis), "misaligned_reason": mis, "hidden": hidden,
+                        "misaligned": bool(mis), "misaligned_reason": mis, "hidden": hidden, "masked": len(msk), "epoch": r.get("epoch"), "idx": idx,
                         "flags": fl, "time": r.get("time"),
                         "match": r.get("match"), "error": r.get("error")})
         return out
@@ -335,7 +449,7 @@ class Session:
         return {"dir": str(self.dir), "fallback": self.fallback, "folder": str(self.folder),
                 "out_dir": str(self.folder / "meteor_layers"),
                 "frames": len(self.scan), "edited": len(self.data["decisions"]),
-                "setup": self.data.get("setup", {}), "settings": self.data.get("settings", {}),
+                "fg_mask": self.fg_mask(), "setup": self.data.get("setup", {}), "settings": self.data.get("settings", {}),
                 "exports": self.data.get("exports", [])[-20:], "saved": self.data.get("saved")}
 
 
