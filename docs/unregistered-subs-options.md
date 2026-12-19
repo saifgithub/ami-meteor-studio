@@ -41,6 +41,8 @@ The user marks the foreground once per folder (draw a horizon line, or paint a r
 
 ### B. Rolling median: compare each sub with its neighbours
 
+**Built (December 2026), without the per-neighbour shift:** third Reference choice "Rolling median" in the Batch tab; 8 nearest subs in file order, built strip by strip in each worker, not cached. Fixed-tripod subs still need the shift.
+
 A variant of the **median** reference the app already has. The maths is the same (median of subs, subtracted from each sub); only the window changes.
 
 | | Median mode today | Rolling median (B) |

@@ -69,3 +69,35 @@ def build_reference(paths: list[Path], progress: Callable[[float, str], None] | 
         np.save(tmp, ref)
         tmp.replace(cache)
     return ref
+
+
+def neighbour_indices(i: int, n_files: int, count: int = 8) -> list[int]:
+    """Indices of the `count` frames nearest to frame i in sequence order, i itself excluded:
+    count//2 before and after; at the ends of the sequence the missing ones come from the other side."""
+    half = count // 2
+    lo, hi = max(0, i - half), min(n_files - 1, i + half)
+    if i - lo < half:
+        hi = min(n_files - 1, hi + (half - (i - lo)))
+    if hi - i < half:
+        lo = max(0, lo - (half - (hi - i)))
+    return [j for j in range(lo, hi + 1) if j != i]
+
+
+def build_rolling_reference(paths: list[Path], flip: bool | None = None, step: int = 64,
+                            shape: tuple | None = None) -> np.ndarray:
+    """Per-pixel median of a few neighbour frames, built in horizontal strips so only a strip of
+    each neighbour is in memory (uncompressed XISF is memory-mapped). Not cached. (C, H, W) float32."""
+    paths = [Path(p) for p in paths]
+    if len(paths) < 3:
+        raise ValueError("Need at least 3 neighbouring frames for a rolling median")
+    srcs = [_source(p, flip) for p in paths]
+    C, H, W = srcs[0][:3]
+    bad = [p.name for p, s in zip(paths, srcs) if tuple(s[:3]) != (C, H, W)]
+    if bad or (shape is not None and tuple(shape) != (C, H, W)):
+        raise ValueError(f"Frames differ in size (are they registered?): {', '.join(bad[:5]) or paths[0].name}")
+    ref = np.empty((C, H, W), np.float32)
+    for y in range(0, H, step):
+        stack = np.stack([s[3](y, y + step) for s in srcs])   # (N, C, rows, W)
+        ref[:, y:y + step] = np.median(stack, axis=0)
+        del stack
+    return ref

@@ -99,6 +99,9 @@ class ScanOpts:
     # median reference without a master
     median_max_frames: int = 40
     sample_frames: int = 25
+    # rolling median: each sub against the median of its nearest neighbours in time
+    rolling_neighbours: int = 8
+    rolling_min: int = 3
     # cross-frame pass
     recur_frames: int = 3        # more than this many frames at one position -> static
     recur_offset: float = 25.0
@@ -531,6 +534,9 @@ def _init_worker(cfg: dict):
         _W["pack"] = {"master": np.load(cfg["master"], mmap_mode="r"),
                       "mask": np.load(cfg["mask"], mmap_mode="r").view(np.bool_),
                       "stars": {k: z[k] for k in z.files}}
+    elif cfg["mode"] == "rolling":
+        _W["files"] = list(cfg["files"])
+        _W["index"] = {f: i for i, f in enumerate(_W["files"])}
     else:
         _W["ref"] = np.load(cfg["master"], mmap_mode="r")
 
@@ -558,15 +564,23 @@ def scan_frame(path: str, cfg: dict | None = None) -> dict:
             match["mode"] = "master"
             poor = judge_match(match, opts)
         else:
-            ref = _W["ref"]
+            rolling = mode == "rolling"
+            if rolling:       # this sub's own reference: median of its neighbours, built in strips
+                i = _W["index"][str(p)]
+                nb = _ref.neighbour_indices(i, len(_W["files"]), opts.rolling_neighbours)
+                ref = _ref.build_rolling_reference([Path(_W["files"][j]) for j in nb], flip=_FLIP, shape=data.shape)
+            else:
+                ref = _W["ref"]
             if ref.shape != data.shape:
                 raise ValueError("frame size differs from the reference")
             streaks, _ = detect(data, "image", dp, source=p.name, reference=ref)
             neg = []
             if opts.neg_check:
                 neg, _ = detect(np.asarray(ref), "image", dp, source=p.name, reference=data)
-            match = {"mode": "median", **median_alignment(data, ref, opts, _W)}
+            match = {"mode": "rolling" if rolling else "median",
+                     **median_alignment(data, ref, opts, {} if rolling else _W)}   # own star list per sub
             poor = False
+            del ref
         neg_snr = max([s.line_snr for s in neg], default=0.0) if opts.neg_check else 0.0
         recs = [streak_record(s, neg_snr, opts, poor, master=(mode == "master")) for s in streaks]
         rec["streaks"] = recs
@@ -801,12 +815,22 @@ def _interruptible(fn, stop_check, *a):
             stop_check()
 
 
-def _prepare_reference(files: list[Path], master, opts: ScanOpts, progress, stop_check=lambda: None):
+def _prepare_reference(files: list[Path], master, opts: ScanOpts, progress, stop_check=lambda: None,
+                       rolling: bool = False):
     """Decide the reference and write it where workers can mmap it.
 
     Returns (cfg_part, description, identity)."""
     CACHE = cache_dir() / "scan"
     CACHE.mkdir(parents=True, exist_ok=True)
+    if rolling:
+        # no shared reference: every sub gets the median of its neighbours in the worker
+        need = opts.rolling_min + 1
+        if len(files) < need:
+            raise ValueError(f"Rolling median needs at least {need} frames (each sub needs {opts.rolling_min} neighbours)")
+        ident = "rolling:" + hashlib.sha1("\n".join(_ident(f) for f in files).encode()).hexdigest()[:16]
+        k = min(opts.rolling_neighbours, len(files) - 1)
+        return {"mode": "rolling", "master": None, "files": [str(f) for f in files]}, \
+            f"rolling median of the nearest {k} subs", ident
     if master is not None:
         ident = "master:" + _ident(Path(master))
         desc = f"master {Path(master).name}"
@@ -898,12 +922,14 @@ def _kill_pool(pool, immediate: bool):
 
 def run_scan(folder, files, session: Session, master=None, params: dict | None = None, workers: int | None = None,
              progress=None, cancel: threading.Event | None = None, force: bool = False, radiant=None,
-             flip: bool = False) -> dict:
+             flip: bool = False, rolling: bool = False) -> dict:
     """Scan `files` (Paths) into `session`. See the module docstring.
 
     params: flat dict of overrides for DetectParams and ScanOpts fields (see master_params()).
     radiant: optional (x, y) pixel position to rank trails against.
-    flip: read FITS/TIFF frames flipped vertically (XISF is never flipped)."""
+    flip: read FITS/TIFF frames flipped vertically (XISF is never flipped).
+    rolling: no master; each sub is compared with the median of its nearest neighbours in the whole
+    `files` list (name/time order), also when only some of the subs need scanning."""
     global _FLIP
     _FLIP = bool(flip)
     t_start = time.time()
@@ -941,7 +967,7 @@ def run_scan(folder, files, session: Session, master=None, params: dict | None =
     if not files:
         return {**summary, "seconds": 0.0, "workers": 0, "reference": None}
 
-    cfg_ref, desc, ident = _prepare_reference(files, master, opts, progress, stop_check)
+    cfg_ref, desc, ident = _prepare_reference(files, master, opts, progress, stop_check, rolling=rolling and master is None)
     mode = cfg_ref["mode"]
     use_dp = dp if mode == "master" else dp_median
     scan_fields = {k: v for k, v in asdict(opts).items() if not k.startswith(("recur_", "cont_"))}
@@ -958,7 +984,7 @@ def run_scan(folder, files, session: Session, master=None, params: dict | None =
     cfg = {**cfg_ref, "dp": asdict(use_dp), "opts": asdict(opts), "key": key, "flip": bool(flip), "cache_dir": str(cache_dir())}
     session.set_setup(reference=desc, reference_ident=ident, mode=mode, engine=ENGINE_VERSION, key=key,
                       master=str(master) if master else None, files=len(files), flip=bool(flip),
-                      reference_file=cfg_ref["master"])
+                      reference_file=cfg_ref.get("master"))
     rss = 0.0
     sec = []
     if todo:

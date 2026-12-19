@@ -640,7 +640,7 @@ class BatchReq(BaseModel):
     use_cache: bool = True
     force: bool = False  # rescan every frame, even those already scanned with the same settings
     reset_decisions: bool = False   # forget the per-frame edits of the earlier scan before scanning
-    reference: str = "median"   # median (of these frames) | master (a file)
+    reference: str = "median"   # median (of these frames) | rolling (median of the nearest subs per sub) | master (a file)
     master: str = ""            # path of the master when reference == "master"
     workers: int | None = None  # None = automatic
     flip: bool = False          # read FITS/TIFF frames flipped vertically
@@ -728,6 +728,8 @@ def _load_reference(folder: Path, files: list[Path], sess: Session) -> bool:
     setup = sess.data.get("setup", {})
     ui = setup.get("ui") or {}
     flip = bool(ui.get("flip"))
+    if setup.get("mode") == "rolling":      # one reference per sub, none kept: nothing shared to load
+        return False
     cands = []
     if setup.get("reference_file"):
         cands.append(Path(setup["reference_file"]))
@@ -753,6 +755,7 @@ def _batch_run(folder: Path, req: BatchReq):
     try:
         files = _frame_set(folder, pattern)
         master_mode = req.reference == "master"
+        rolling_mode = req.reference == "rolling"
         master = None
         if master_mode:
             master = Path(req.master).expanduser()
@@ -760,12 +763,12 @@ def _batch_run(folder: Path, req: BatchReq):
                 raise ValueError(f"Master file not found: {master}")
             if master.suffix.lower() not in IMAGE_EXTS:
                 raise ValueError(f"Master must be one of {', '.join(sorted(IMAGE_EXTS))}")
-        need = 1 if master_mode else 3
+        need = 1 if master_mode else (scan_mod.ScanOpts().rolling_min + 1 if rolling_mode else 3)
         if len(files) < need:
             raise ValueError(f"Found {len(files)} matching frames in {folder}; need at least {need}"
-                             + ("" if master_mode else " registered subs (or choose a master)"))
+                             + ("" if master_mode else " subs (or choose a master)" if rolling_mode else " registered subs (or choose a master)"))
         sess = get_session(folder)
-        ui = {"mode": "master" if master_mode else "median", "master": str(master) if master else "",
+        ui = {"mode": "master" if master_mode else ("rolling" if rolling_mode else "median"), "master": str(master) if master else "",
               "workers": req.workers, "flip": bool(req.flip), "pattern": pattern}
         B.update(total=len(files), files=[str(f) for f in files], message="Preparing the reference", ui=ui,
                  using=f"{len(files)} files like {files[0].name}")
@@ -803,7 +806,8 @@ def _batch_run(folder: Path, req: BatchReq):
 
         rad = (req.radiant_x, req.radiant_y) if req.radiant_x is not None and req.radiant_y is not None else None
         res = scan_mod.run_scan(folder, files, sess, master=master, workers=req.workers, progress=prog,
-                                cancel=BATCH_CANCEL, force=force, radiant=rad, flip=flip)
+                                cancel=BATCH_CANCEL, force=force, radiant=rad, flip=flip,
+                                rolling=rolling_mode)
         S.ref = S.ref_info = None
         loaded = _load_reference(folder, files, sess)
         note = (f"{res['scanned']} scanned, {res['skipped']} already done" if res.get("skipped") or force
@@ -839,8 +843,8 @@ def batch_start(req: BatchReq):
     folder = _folder_of(req.folder)
     if S.batch.get("state") == "running":
         raise HTTPException(409, "A batch is already running")
-    if req.reference not in ("median", "master"):
-        raise HTTPException(400, "reference must be 'median' or 'master'")
+    if req.reference not in ("median", "rolling", "master"):
+        raise HTTPException(400, "reference must be 'median', 'rolling' or 'master'")
     if req.reference == "master" and not req.master:
         raise HTTPException(400, "Choose the master file")
     BATCH_CANCEL.clear()
@@ -887,6 +891,8 @@ def batch_precheck(req: BatchReq):
             except OSError:
                 new = None
             changed = new is not None and new != setup["reference_ident"]
+        elif req.reference == "rolling":
+            changed = not str(setup["reference_ident"]).startswith("rolling")
         else:
             changed = not str(setup["reference_ident"]).startswith("median")
     return {"edited": len(sess.data["decisions"]), "reference_changed": changed}
