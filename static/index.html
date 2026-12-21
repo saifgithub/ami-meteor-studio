@@ -296,8 +296,8 @@ kbd{font-family:var(--mono);font-size:10px;border:1px solid var(--line);border-r
         <div class="sec" id="mopBox" style="border:1px solid var(--line,#2a2f36);border-radius:6px;padding:8px;margin:8px 0">
           <b>Meteors on your picture</b>
           <div class="hint">Adds all accepted meteors onto a clean picture of the same frame: your stacked master or one sub.</div>
-          <div class="row" title="The image the meteors are added onto for Base + meteors and the stretched pictures: your stacked master, or one chosen sub. Empty: the set's median reference"><input type="text" id="expBase" style="flex:1" placeholder="your master or a sub (empty = the set's median reference)"><button id="btnBaseBrowse" title="Choose your stacked master as the base">Browse</button><button id="btnBaseSub" title="Use the sub-frame open in the viewer as the base instead of a master">Selected sub</button></div>
-          <div class="msg err" id="baseMsg"></div>
+          <div class="row" title="The picture the meteors are added onto for Base + meteors: your stacked master, your finished picture (any size, cropped or rotated, even a stretched JPEG/PNG: the meteors are lined up to it by its stars), or one chosen sub. Empty: the set's median reference"><input type="text" id="expBase" style="flex:1" placeholder="your finished picture, master or a sub (empty = the set's median reference)"><button id="btnBaseBrowse" title="Choose your stacked master as the base">Browse</button><button id="btnBaseSub" title="Use the sub-frame open in the viewer as the base instead of a master">Selected sub</button></div>
+          <div class="msg" id="baseMsg" title="Any picture of the same sky works: another size, cropped, rotated, even a stretched JPEG or PNG. The meteors are lined up to it by its stars."></div>
           <label id="oBaseLbl"><input type="checkbox" id="oBase" title="Your master (or chosen sub) with all the meteors added in, as a ready picture"> Base + meteors</label>
         </div>
         <div class="row"><label>Write as:</label><label><input type="checkbox" id="oLinear" checked title="Write the linear (unstretched) files. They are never stretched, so they can be added to a master"> Linear</label><label><input type="checkbox" id="oStretched" checked title="Also write ready-to-view stretched pictures (JPEG or PNG/TIFF 16-bit) using the Shared stretch below"> Stretched</label></div>
@@ -1013,7 +1013,7 @@ document.querySelectorAll('#expSec input, #expSec select').forEach(e => e.addEve
   if (e.id === 'expColour') updateColourPanel();
   else if (['expPad','expExt','expFeather'].includes(e.id)) schedulePreview();
   if (['expBlack','expSky','expSkyR'].includes(e.id)) skyLegacy = false;
-  if (e.id === 'expBase'){ if (e.value.trim() && !$('#oBase').disabled) $('#oBase').checked = true; if (!e.value.trim()) $('#baseMsg').textContent = ''; }
+  if (e.id === 'expBase'){ if (e.value.trim() && !$('#oBase').disabled) $('#oBase').checked = true; if (!e.value.trim()){ baseChecked = ''; msg('#baseMsg', ''); } else baseChecked = ''; }
   if (['expNeutral','expBase','expBlack','expSky','expSkyR'].includes(e.id)) expTouched = true;
   if (['expNeutral','expBase','expBlack','expSky','expSkyR','oStretched'].includes(e.id)) loadHist();   // refreshes the estimate and the colour preview when done
   refreshEst();
@@ -1031,6 +1031,23 @@ $('#fbChoose').onclick = () => {
   const t = $('#'+fbTarget); t.value = fbCur; $('#fb').close(); fbTarget = null;
   t.dispatchEvent(new Event('change'));     // nothing else listens on the subs folder box: typing it does nothing until Scan / Open folder
 };
+// ---- base picture: line it up with the frames by its stars (can take a few seconds at full size)
+let baseChecked = '', baseSeq = 0;
+async function checkBase(base){
+  const key = base + '|' + (st.batch && st.batch.folder || '') + '|' + (st.batch && st.batch.reference && st.batch.reference.kind || '');
+  if (key === baseChecked) return;
+  baseChecked = key;
+  const my = ++baseSeq;
+  msg('#baseMsg', 'Matching stars…', '');
+  try {
+    const r = await api('/api/base_align?path=' + encodeURIComponent(base));
+    if (my !== baseSeq) return;
+    msg('#baseMsg', r.message, r.ok ? 'ok' : 'err');
+  } catch(e){
+    if (my !== baseSeq) return;
+    if (/No colour reference/.test(e.message)){ baseChecked = ''; msg('#baseMsg', ''); } else msg('#baseMsg', e.message, 'err');
+  }
+}
 // ---- shared stretch + histogram
 let histSeq = 0, histP = Promise.resolve();
 function loadHist(auto){ histP = loadHist_(auto); return histP; }
@@ -1047,7 +1064,7 @@ async function loadHist_(auto){
   try {
     const h = await api(q);
     if (my !== histSeq) return;
-    $('#baseMsg').textContent = base ? (h.base_error || '') : '';
+    if (base) checkBase(base); else { baseChecked = ''; msg('#baseMsg', ''); }
     if (auto){ setBlack(h.auto.black); skyLegacy = false; setSky(0.2); }
     const sv = h.solved || {};
     if (sv.stretch > 0){
@@ -1162,7 +1179,7 @@ const loadImg = url => new Promise((res, rej) => { const im = new Image(); im.on
 async function browse(p, missing){
   try {
     let r;
-    try { r = await api('/api/browse?path='+encodeURIComponent(p||'')); }
+    try { r = await api('/api/browse?path='+encodeURIComponent(p||'') + (fbTarget === 'expBase' ? '&pictures=1' : '')); }
     catch(e){   // a path that no longer exists (moved folder, output folder to be created): show its nearest existing parent
       const up = p ? dirOf(p) : ''; if (!p || up === p || !up) throw e;
       return browse(up, missing || p);
@@ -1182,7 +1199,7 @@ async function browse(p, missing){
   } catch(e){ $('#fbMsg').textContent = e.message }
 }
 $('#btnOpen').onclick = () => openFb(null, false, st.info ? st.info.path : '');
-$('#fbGo').onclick = () => { const p = $('#fbPath').value.trim(); if (!fbDir && /\.(xisf|fits?|fts|tiff?)$/i.test(p)){ $('#fb').close(); if (fbTarget){ $('#'+fbTarget).value = p; $('#'+fbTarget).dispatchEvent(new Event('change')); fbTarget = null; } else openPath(p); } else browse(p); };
+$('#fbGo').onclick = () => { const p = $('#fbPath').value.trim(); if (!fbDir && (fbTarget === 'expBase' ? /\.(xisf|fits?|fts|tiff?|jpe?g|png)$/i : /\.(xisf|fits?|fts|tiff?)$/i).test(p)){ $('#fb').close(); if (fbTarget){ $('#'+fbTarget).value = p; $('#'+fbTarget).dispatchEvent(new Event('change')); fbTarget = null; } else openPath(p); } else browse(p); };
 $('#fbPath').onkeydown = e => { if (e.key==='Enter') $('#fbGo').click(); };
 $('#fbClose').onclick = () => { fbTarget = null; $('#fb').close(); };
 

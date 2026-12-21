@@ -18,13 +18,13 @@ XISF, FITS and TIFF are accepted. In PixInsight's WBPP, the registered output (f
    - *Master*: your stacked master, registered to the subs. Quicker to start on a big set; its own star mask is used.
 2. **Review.** Click a frame in the list. In the **Meteors** tab, go through each streak: `A` accept, `R` reject, drag the round end handles or press `E` to fit the ends, `D` to draw one that was missed. The profile shows brightness along the line: put the ends where the curve drops into the shaded noise band.
 3. **Colour (optional).** Open the **Colour** panel for the selected meteor. Choose *Manual* for sliders; the before/after preview shows the effect.
-4. **Export.** Choose the output folder. In **Meteors on your picture**, give the base (your master, or *Selected sub*) and tick *Base + meteors*. Under **Write as**, choose *Linear*, *Stretched* or both. Then tick the other outputs. Set the **Shared stretch**: *Black* (use *Pick* on an empty patch of sky) and the *Sky brightness* slider; the viewer shows the result live (Display > Stretch > Export stretch). Then press **Export all frames**.
+4. **Export.** Choose the output folder. In **Meteors on your picture**, give the base (your finished picture, your master, or *Selected sub*) and tick *Base + meteors*. Under **Write as**, choose *Linear*, *Stretched* or both. Then tick the other outputs. Set the **Shared stretch**: *Black* (use *Pick* on an empty patch of sky) and the *Sky brightness* slider; the viewer shows the result live (Display > Stretch > Export stretch). Then press **Export all frames**.
 
 ## What the files are
 
 - **Layers**: one linear, meteor-only image per frame. Add them onto your master in PixelMath.
 - **Meteors composite**: all frames combined into `meteors_combined`. In PixelMath: `$T + meteors_combined`.
-- **Base + meteors**: your master (or a sub) with the meteors already added. It is written in the formats you choose under *Write as*. The box *Meteors on your picture* in the Export tab holds this option. Choosing a base ticks it for you. If the picture is not the size of your frames, the box says so at once.
+- **Base + meteors**: your picture with the meteors already added. It is written in the formats you choose under *Write as*. The box *Meteors on your picture* in the Export tab holds this option. Choosing a base ticks it for you. See below.
 - **Stretched pictures**: ready-to-view JPEG / PNG / TIFF made with the Shared stretch. *Stretched* is on by default, so you get a picture that looks right in any viewer. Linear files are never stretched.
 - **Mask**: black and white mask of the accepted trails.
 - **Recipe**: a text file with PixelMath instructions to rebuild the base + meteors image.
@@ -32,6 +32,17 @@ XISF, FITS and TIFF are accepted. In PixInsight's WBPP, the registered output (f
 - **CSV**: a list of every accepted meteor (frame, position, length, angle, brightness).
 
 Exported files record the program that wrote them (`CREATOR = 'AMI Meteor Studio'` in FITS and XISF keywords) and the number of meteors in the file (`METEORS`).
+
+## Meteors on your picture
+
+The base can be any picture of the same sky, not only the registered master: your finished PixInsight or Siril result, cropped, slightly rotated, resized, even mirrored. It can be an XISF, FITS or TIFF file, or a JPEG or PNG (8 or 16 bit, grey or colour). When you choose it, the app finds the stars the frames and the picture share and shows the result under the box: for example "Lined up by 214 stars (0.4 px): scale 0.98, rotated 1.3°". The meteors are then moved onto the picture's own stars, and *Base + meteors* comes out in the picture's size and orientation. If the picture is the size and position of your frames, nothing is moved and the result is as before. If no common stars are found, the box says so and *Base + meteors* is refused.
+
+- **Linear picture** (XISF, FITS, 32-bit or low-sky 16-bit TIFF): the meteors are added to it as linear data, and written linear and/or stretched as you chose.
+- **Stretched picture** (any JPEG, 8-bit file, or a file whose sky median is above 0.08, which is what a stretched picture looks like): adding linear light to it would be wrong, so the meteors are stretched on their own with the Shared stretch and screen-blended onto the picture (`1 - (1 - picture) * (1 - meteors)`). Only the stretched output is written for *Base + meteors* (tick *Stretched*); the box says so.
+- The Shared stretch for a picture that was moved or is stretched is judged on the frames' reference, not on your picture.
+- The layers, composite, mask, sheet, CSV and recipe stay in the frames' geometry, as always.
+
+Limits: the picture must show the same stars as the frames (the same part of the sky, roughly the same field), and needs about a dozen stars the app can pick out. A very small crop of empty sky, or a picture with the stars removed, will fail. Lens distortion is not corrected beyond a straight stretch/shear fit, so a heavily distorted picture may be off at its edges. In a rolling-median scan the frames are not registered to each other, so the meteors are placed by the middle sub of the scan: meteors from the start or the end of the night may sit off from the true star positions by the drift of the night. A 16-bit colour PNG is read as 8 bit by the PNG reader the app uses.
 
 ## Subs that don't line up
 

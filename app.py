@@ -27,13 +27,14 @@ from pydantic import BaseModel
 from scipy import ndimage as ndi
 
 from detect import DetectParams, Streak, detect, radiant, reference_params, streak_mask
-from formats import IMAGE_EXTS, check_orientation, open_image
+from formats import BASE_EXTS, IMAGE_EXTS, check_orientation, open_image, read_base_picture
 from reference import _key as ref_key, build_reference, build_rolling_reference, neighbour_indices
 import scan as scan_mod
 from session import (DIRNAME, Session, file_id, misaligned_reason, params_key, rebuild_from_exports,
                      streak_masked)
 from meteor_layer import meteor_layer
 from xisf import FITSKeyword, XISFFile, open_xisf
+import align as align_mod
 import colour as colour_mod
 import export as export_mod
 
@@ -225,7 +226,7 @@ def _drives() -> list[str]:
 
 
 @app.get("/api/browse")
-def browse(path: str = ""):
+def browse(path: str = "", pictures: bool = False):
     if path == DRIVES_TOKEN and os.name == "nt":
         return {"path": "", "parent": "", "dirs": _drives(), "files": [], "roots": True, "sep": os.sep}
     p = Path(path).expanduser() if path else (S.doc.path.parent if S.doc else Path.cwd())
@@ -241,7 +242,7 @@ def browse(path: str = ""):
             try:
                 if e.is_dir():
                     dirs.append(e.name)
-                elif e.suffix.lower() in IMAGE_EXTS:
+                elif e.suffix.lower() in (BASE_EXTS if pictures else IMAGE_EXTS):
                     files.append({"name": e.name, "size": e.stat().st_size})
             except OSError:
                 continue
@@ -1202,7 +1203,8 @@ def _export_fits(req: ExportReq) -> dict | None:
     return out or None
 
 
-def _export_run(req: ExportReq, opts: dict, ref: np.ndarray | None, fits: dict | None = None, roll: dict | None = None):
+def _export_run(req: ExportReq, opts: dict, ref: np.ndarray | None, fits: dict | None = None, roll: dict | None = None,
+                ref_id=None):
     folder = req.folder or str(Path(req.frames[0].path).parent)
     try:
         sess = get_session(folder)
@@ -1213,7 +1215,7 @@ def _export_run(req: ExportReq, opts: dict, ref: np.ndarray | None, fits: dict |
         S.export.update(progress=round(f, 3), message=msg)
 
     try:
-        extra = {}
+        extra = {"ref_id": ref_id}
         if roll is not None:      # a reference per sub, built one at a time
             extra = {"ref_for": lambda fr: _roll_ref(roll, fr["path"]), "stretch_ref": lambda: _stretch_ref(roll),
                      "shape": tuple(roll["shape"])}
@@ -1275,7 +1277,7 @@ def export_start(req: ExportReq):
     EXPORT_CANCEL.clear()
     S.export = {"state": "running", "progress": 0.0, "message": "Starting", "out_dir": str(out_dir),
                 "started": time.time(), "estimate": est}
-    threading.Thread(target=_export_run, args=(req, opts, S.ref, _export_fits(req), S.roll), daemon=True).start()
+    threading.Thread(target=_export_run, args=(req, opts, S.ref, _export_fits(req), S.roll, _align_ref_id()), daemon=True).start()
     return export_status()
 
 
@@ -1312,24 +1314,6 @@ def export_estimate(req: ExportReq):
 NEU_CACHE: dict = {}
 
 
-HIST_SHAPES: dict = {}      # cache key -> full-resolution shape (C, H, W) of the base file
-
-
-def _base_size_error(key, p) -> str | None:
-    """Friendly message when the base file at `p` is not the size of the frames, else None."""
-    try:
-        want, got = _ref_shape(), HIST_SHAPES.get(key)
-    except Exception:
-        return None
-    if got is None or tuple(got) == tuple(want):
-        return None
-    if tuple(got[-2:]) != tuple(want[-2:]):
-        return (f"This picture is {got[-1]}\u00d7{got[-2]} but your frames are {want[-1]}\u00d7{want[-2]}. "
-                "Use the uncropped master the subs were registered to, or one of the subs.")
-    return (f"This picture has {got[0]} channel(s) but your frames have {want[0]}. "
-            "Use a master or sub with the same colour layout as the frames.")
-
-
 def _hist_source(path: str, image: int):
     """(cache key, 4x-subsampled data, full-resolution data or None, file path or None) of the
     image the shared stretch is judged on: the file at `path`, else the set's reference."""
@@ -1341,12 +1325,10 @@ def _hist_source(path: str, image: int):
         data = HIST_CACHE.get(key)
         full = None
         if data is None:
-            full = open_image(p).images[image].normalized()
+            full = read_base_picture(p, image)[0]
             data = np.ascontiguousarray(full[:, ::4, ::4])
             HIST_CACHE.clear()
             HIST_CACHE[key] = data
-            HIST_SHAPES.clear()
-            HIST_SHAPES[key] = tuple(full.shape)
         return key, data, full, p
     if S.roll is not None:
         r = _stretch_ref()
@@ -1363,7 +1345,7 @@ def _neutral_for(key, data, full, p, image: int):
     neu = NEU_CACHE.get(key)
     if neu is None:
         if full is None:
-            full = open_image(p).images[image].normalized()
+            full = read_base_picture(p, image)[0]
         neu = colour_mod.neutralize_params(full)
         NEU_CACHE.clear()
         NEU_CACHE[key] = neu
@@ -1428,8 +1410,42 @@ def api_histogram(path: str = "", image: int = 0, black: str = "", stretch: floa
                  "gains": auto.get("gains")}
     h["solved"] = {"stretch": float(sf), "sky": solved_sky, "above_black": x, "warn": "Black point is at or above the sky level: lower it" if low else None}
     h["shape"] = list(data.shape)
-    h["base_error"] = _base_size_error(key, p) if path else None
     return h
+
+
+def _align_ref_id():
+    return ("roll", id(S.roll)) if S.roll is not None else ("ref", id(S.ref))
+
+
+@app.get("/api/base_align")
+def api_base_align(path: str, image: int = 0):
+    """Line a base picture up with the frames by their stars (align.py) and say how it went:
+    {ok, aligned, message, inliers, rms, scale, rotation, flipped, stretched, ...}.  Takes a few
+    seconds at full size; the result is cached for the export."""
+    if not _have_ref():
+        raise HTTPException(400, "No colour reference: scan the subs folder first (Batch tab)")
+    p = Path(path).expanduser()
+    if not p.is_file():
+        raise HTTPException(404, f"Not found: {p}")
+    try:
+        pic, meta = read_base_picture(p, image)
+    except Exception as e:
+        raise HTTPException(400, f"Cannot read this picture: {e}")
+    want = _ref_shape()
+    if pic.shape[0] not in (1, want[0]):
+        return {"ok": False, "message": f"This picture has {pic.shape[0]} channels but your frames have {want[0]}. "
+                                        "Use a picture with the same colour layout as the frames."}
+    key = (str(p.resolve()), p.stat().st_mtime, image, _align_ref_id())
+    res = align_mod.align_to_base(_stretch_ref(), pic, meta, key)
+    del pic
+    msg = res.summary()
+    if res.ok and res.stretched:
+        msg = msg.rstrip(".") + ". Stretched picture: meteors will be screen-blended, stretched output only."
+    d = {k: getattr(res, k) for k in ("ok", "aligned", "matched", "inliers", "rms", "scale", "rotation", "flipped",
+                                       "affine", "stretched", "sky", "stars_ref", "stars_base")}
+    d["message"] = msg
+    d["base_shape"], d["frame_shape"] = list(res.base_shape), list(res.frame_shape)
+    return d
 
 
 @app.get("/api/sample_black")
@@ -1443,7 +1459,7 @@ def api_sample_black(x: int, y: int, r: int = 12, path: str = "", image: int = 0
     so the patch comes out neutral exactly like Auto does for the whole image.  0..1 units."""
     key, data, full, p = _hist_source(path, image)
     if full is None:
-        full = open_image(p).images[image].normalized()
+        full = read_base_picture(p, image)[0]
     try:
         smp = colour_mod.sample_patch(full, x, y, max(2, min(r, 100)))
     except ValueError as e:

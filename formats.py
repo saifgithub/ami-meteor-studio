@@ -43,10 +43,11 @@ from xisf import FITSKeyword, XISFFile, XISFImage
 
 __all__ = [
     "IMAGE_EXTS", "ImageDoc", "open_image", "write_fits", "write_tiff", "write_png16",
-    "write_jpeg", "check_orientation",
+    "write_jpeg", "check_orientation", "read_base_picture", "BASE_EXTS",
 ]
 
 IMAGE_EXTS = {".xisf", ".fit", ".fits", ".fts", ".tif", ".tiff"}
+BASE_EXTS = IMAGE_EXTS | {".jpg", ".jpeg", ".png"}   # what a base picture may be (the scan accepts IMAGE_EXTS only)
 _FITS_EXTS = {".fit", ".fits", ".fts"}
 _TIFF_EXTS = {".tif", ".tiff"}
 _THREADS = max(2, min(os.cpu_count() or 2, 8))
@@ -103,6 +104,42 @@ def open_image(path: str | Path, flip: bool | None = None):
     if ext in _TIFF_EXTS:
         return _read_tiff(p, flip)
     raise ValueError(f"unsupported image type {ext!r}; expected one of {sorted(IMAGE_EXTS)}")
+
+
+def read_base_picture(path: str | Path, image: int = 0) -> tuple[np.ndarray, dict]:
+    """A base picture as float32 (C, H, W) in 0..1, plus {kind, bits, integer}.
+
+    Besides the formats open_image reads, JPEG and PNG (8 or 16 bit grey / RGB, via Pillow) are
+    accepted.  `bits` is the stored sample depth (32 for float data, 0 when unknown), `integer`
+    whether the file holds integer samples (a picture that has normally been stretched)."""
+    p = Path(path)
+    ext = p.suffix.lower()
+    if ext in (".jpg", ".jpeg", ".png"):
+        from PIL import Image
+        with Image.open(p) as im:
+            mode = im.mode
+            if mode in ("I;16", "I;16L", "I;16B", "I;16N", "I"):
+                a = np.asarray(im).astype(np.float32)[None] / np.float32(65535.0)
+                bits = 16
+            else:
+                if mode in ("LA", "La"):
+                    im = im.convert("L")
+                elif mode not in ("L", "RGB"):
+                    im = im.convert("RGB")
+                a = np.asarray(im, dtype=np.uint8)
+                a = (a[None] if a.ndim == 2 else a.transpose(2, 0, 1)).astype(np.float32) / np.float32(255.0)
+                bits = 8
+        return np.ascontiguousarray(a), {"kind": ext.lstrip(".").replace("jpeg", "jpg"), "bits": bits, "integer": True}
+    doc = open_image(p)
+    im = doc.images[image]
+    kind = getattr(doc, "kind", "") or ext.lstrip(".")
+    sf = str((im.properties or {}).get("Import:SampleFormat", ""))
+    bits = int((im.properties or {}).get("Import:Bits", 0) or 0)
+    integer = bool(np.issubdtype(im.data.dtype, np.integer)) or (kind == "tiff" and sf in ("1", "2"))
+    if not bits:
+        bits = int(im.data.dtype.itemsize * 8)
+    a = im.normalized()
+    return a, {"kind": kind, "bits": bits, "integer": integer, "keywords": list(im.keywords)}
 
 
 def _as_chw(data: np.ndarray) -> np.ndarray:
@@ -741,7 +778,8 @@ def _tiff_image(mm: np.ndarray, path: Path, t: dict[int, object], bo: str, flip:
     if do_flip:
         data = np.ascontiguousarray(data[:, ::-1])
     desc = t.get(270, "")
-    props = {"Import:Format": "TIFF", "Import:RowOrder": "TOP-DOWN", "Import:Flipped": "true" if do_flip else "false",
+    props = {"Import:Format": "TIFF", "Import:Bits": str(bits), "Import:SampleFormat": str(sf),
+             "Import:RowOrder": "TOP-DOWN", "Import:Flipped": "true" if do_flip else "false",
              "Import:Compression": {1: "none", 5: "LZW", 8: "Deflate", 32946: "Deflate"}[comp]}
     if desc:
         props["ImageDescription"] = str(desc)

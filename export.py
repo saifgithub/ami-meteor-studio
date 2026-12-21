@@ -35,7 +35,8 @@ import numpy as np
 
 from colour import (apply_adjustments, arcsinh_stretch, auto_stretch_params, colour_gains,
                     describe_settings, measure_colour, neutralize_params, _line)
-from formats import open_image, write_fits, write_jpeg, write_png16, write_tiff
+import align as align_mod
+from formats import open_image, read_base_picture, write_fits, write_jpeg, write_png16, write_tiff
 from meteor_layer import meteor_layer, soft_mask
 from xisf import FITSKeyword, XISFFile, XISFImage
 
@@ -394,6 +395,9 @@ def _recipe(opts: ExportOptions, summary: dict, files: dict[str, str], stretch: 
         f"Colour mode: {opts.colour_mode}" + ("  (per-meteor overrides are in the .meteors.json / Meteor:Streaks data)"
                                                if opts.colour_mode != 'none' else ""),
         "",
+        *([f"NOTE: the base picture was lined up to the frames by its stars ({summary['align_note']}).",
+           "Base + meteors in this export is in the picture's own geometry; the recipe below applies to frame geometry.", ""]
+          if summary.get("align_note") else []),
         "1. Base + meteors (linear)",
         "   Open the base image and meteors_combined (same registration and size), then run PixelMath on the base",
         "   with 'Create new image' ticked, Rescale OFF, Truncate OFF (or Rescale result off and truncation to",
@@ -454,14 +458,17 @@ def _frame_time(frame: dict, kws: list[FITSKeyword]) -> str:
 def run_export(frames: list[dict], reference: np.ndarray | tuple | None, out_dir: str | Path,
                options: Any, session=None, progress: Callable[[float, str], None] | None = None,
                cancel=None, fits: dict | None = None, ref_for: Callable[[dict], np.ndarray] | None = None,
-               stretch_ref: Callable[[], np.ndarray] | None = None, shape: tuple | None = None) -> dict:
+               stretch_ref: Callable[[], np.ndarray] | None = None, shape: tuple | None = None,
+               ref_id=None) -> dict:
     """Write the selected outputs. frames = [{path, name, streaks, time}]; only accepted streaks
     are exported.  `reference` is the (C,H,W) array used for differencing (median or master);
     a tuple (array, info) is accepted too.  `fits` ({frame name: scan 'match' dict}) is for a
     master reference: each frame is differenced against a_c * master_c + b_c with the
     per-channel scale/offset the scan fitted.  Rolling median: `reference` is None and `ref_for(frame)`
     gives each frame's own reference (built one at a time), `stretch_ref()` the array the shared stretch
-    is judged on when there is no base file, `shape` the (C, H, W) of the frames.  Returns the summary dict."""
+    is judged on when there is no base file, `shape` the (C, H, W) of the frames.  A base picture of any
+    size / crop / rotation of the same sky is lined up to the frames by its stars (align.py; `ref_id` is a
+    hashable identity of the reference, used to cache the match).  Returns the summary dict."""
     t0 = time.time()
     opts = ExportOptions.from_dict(options)
     if isinstance(reference, tuple):
@@ -517,19 +524,49 @@ def run_export(frames: list[dict], reference: np.ndarray | tuple | None, out_dir
     # --- base, stretch ------------------------------------------------------------------------
     base_arr = reference            # rolling median without a base file: None, each frame uses its own reference
     base_kws: list[FITSKeyword] | None = None
+    pic: np.ndarray | None = None   # a base picture that keeps its own geometry (warped or stretched)
+    al: align_mod.AlignResult | None = None
+    notes: list[str] = []
     if base_path is not None:
         prog(0.0, f"Reading base {base_path.name}")
-        bim = open_image(base_path).images[opts.base_image]
-        base_arr = bim.normalized()
-        base_kws = list(bim.keywords)
-        if tuple(base_arr.shape) != shape:
-            if tuple(base_arr.shape[-2:]) != tuple(shape[-2:]):
-                raise ExportError(
-                    f"The base picture is {base_arr.shape[-1]}\u00d7{base_arr.shape[-2]} but your frames are "
-                    f"{shape[-1]}\u00d7{shape[-2]}. Use the uncropped master the subs were registered to, or one of the subs.")
-            raise ExportError(f"The base picture has {base_arr.shape[0]} channel(s) but your frames have {shape[0]}")
+        try:
+            pic, bmeta = read_base_picture(base_path, opts.base_image)
+        except Exception as e:
+            raise ExportError(f"Cannot read the base picture {base_path.name}: {type(e).__name__}: {e}")
+        base_kws = list(bmeta.get("keywords") or [])
+        if pic.shape[0] not in (1, C):
+            raise ExportError(f"The base picture has {pic.shape[0]} channel(s) but your frames have {C}")
+        prog(0.01, "Matching stars")
+        try:
+            akey = (str(base_path.resolve()), base_path.stat().st_mtime, opts.base_image, ref_id) if ref_id is not None else None
+        except OSError:
+            akey = None
+        ref_img = reference if reference is not None else stretch_ref()
+        al = align_mod.align_to_base(ref_img, pic, bmeta, akey)
+        ref_img = None
+        if not al.ok:
+            if opts.base_composite:
+                raise ExportError(align_mod.FAIL_TEXT, "align")
+            notes.append("The base picture could not be lined up with the frames, so the stretch is judged on "
+                         "the frames' reference instead. " + align_mod.FAIL_TEXT)
+            pic, al, base_kws = None, None, None
+        else:
+            if pic.shape[0] != C:                          # a grey picture: the same grey in every channel
+                pic = np.repeat(pic, C, 0)
+            if al.stretched or not al.aligned:
+                base_arr, base_kws = reference, None       # stretch and colour are judged on the frames' reference
+            else:
+                base_arr, pic = pic, None                  # same geometry, linear: exactly as before
+        if al is None:
+            base_arr = reference
     elif ref_for is not None and opts.base_composite:
         raise ExportError("Base + meteors in a rolling median scan needs a base file (your master, or a chosen sub)")
+    if pic is not None and al is not None and al.stretched:
+        if not opts.stretched and opts.base_composite:
+            raise ExportError("This base is a stretched picture, so Base + meteors can only be written stretched: tick Stretched.")
+        if opts.base_composite and opts.linear:
+            notes.append("The base is a stretched picture: base_plus_meteors was written as a stretched picture only "
+                         "(the meteors are screen-blended onto it); no linear base_plus_meteors.")
     base_label = str(base_path) if base_path is not None else ""
     need_stretch = (opts.stretched and (opts.meteors_composite or opts.base_composite)) or opts.sheet or opts.recipe
     stretch: dict = {}
@@ -552,7 +589,7 @@ def run_export(frames: list[dict], reference: np.ndarray | tuple | None, out_dir
                    "neutral_source": f"{neu['stars']} stars" if neu and neu["source"] == "stars" else "the sky only",
                    "sky": neu["sky"] if neu else None,
                    "source": "user" if (opts.black is not None or opts.stretch) else
-                             "auto from " + ("the base image" if base_path is not None else "the reference")}
+                             "auto from " + ("the base image" if base_arr is not reference else "the reference")}
     colour_on = opts.colour_mode != "none" or any(s.get("colour_mode") not in (None, "", "none")
                                                   for f in frames for s in _accepted(f))
     colour_ref = base_arr
@@ -704,21 +741,48 @@ def run_export(frames: list[dict], reference: np.ndarray | tuple | None, out_dir
             if _is_cancelled(cancel):
                 raise ExportCancelled
             prog(0.91, "Adding meteors onto the base")
-            total = base_arr + combo
-            if opts.linear:
-                p = out_dir / "linear" / ("base_plus_meteors" + lext)
-                _write_linear(p, total, opts.linear_format, lc, base_kws or tpl, info,
-                              f"Base ({base_path.name if base_path else 'median reference'}) plus the {opts.combine} of "
-                              f"{n_ok} meteor layers (linear).", len(all_streaks))
-                note("base_plus_meteors", p)
+            dpath = f"Base ({base_path.name if base_path else 'median reference'}) plus the {opts.combine} of {n_ok} meteor layers"
+            st = None
+            if pic is None:
+                total = base_arr + combo
+                if opts.linear:
+                    p = out_dir / "linear" / ("base_plus_meteors" + lext)
+                    _write_linear(p, total, opts.linear_format, lc, base_kws or tpl, info, dpath + " (linear).", len(all_streaks))
+                    note("base_plus_meteors", p)
+            else:
+                # the base keeps its own geometry: warp the meteors into it
+                if al.aligned:
+                    total, combo = combo, None
+                else:
+                    prog(0.92, "Lining the meteors up with the base picture")
+                    total = align_mod.warp_to_base(combo, al.M(), tuple(pic.shape[-2:]), channels=C)
+                    combo = None
+                if al.stretched:       # stretch the meteors on their own, then screen-blend onto the picture
+                    prog(0.93, "Blending the meteors onto the base picture")
+                    st = arcsinh_stretch(total, 0.0, stretch["stretch"], gains=stretch.get("gains"))
+                    del total
+                    np.subtract(1.0, st, out=st)
+                    np.subtract(1.0, pic, out=pic)
+                    st *= pic
+                    np.subtract(1.0, st, out=st)
+                    total = st
+                else:
+                    total += pic
+                    if opts.linear:
+                        p = out_dir / "linear" / ("base_plus_meteors" + lext)
+                        _write_linear(p, total, opts.linear_format, lc, tpl, info,
+                                      dpath + f" (linear), in the base picture's own geometry. ALIGN: {al.summary()}",
+                                      len(all_streaks))
+                        note("base_plus_meteors", p)
+                pic = None
             if opts.stretched:
                 prog(0.94, "Stretching base + meteors")
-                st = arcsinh_stretch(total, stretch["black"], stretch["stretch"], gains=stretch.get("gains"))
+                if st is None:
+                    st = arcsinh_stretch(total, stretch["black"], stretch["stretch"], gains=stretch.get("gains"))
                 p = out_dir / "stretched" / ("base_plus_meteors" + STRETCH_EXT[opts.stretched_format])
                 _write_stretched(p, st, opts.stretched_format, opts.jpeg_quality, lc)
                 note("base_plus_meteors_stretched", p)
-                del st
-            del total
+            del st, total
         if mask_all is not None:
             prog(0.96, "Writing combined mask")
             p = out_dir / "linear" / ("meteors_mask" + lext)
@@ -745,7 +809,8 @@ def run_export(frames: list[dict], reference: np.ndarray | tuple | None, out_dir
             p = ex / "meteor_sheet.jpg"
             _make_sheet(p, thumbs)
             note("sheet", p)
-        summary_partial = {"frames": n_ok, "meteors": len(all_streaks), "base": base_label}
+        summary_partial = {"frames": n_ok, "meteors": len(all_streaks), "base": base_label,
+                           "align_note": (al.summary() if al is not None and (al.stretched or not al.aligned) else "")}
         if opts.recipe:
             p = ex / "pixelmath_recipe.txt"
             written = {f["kind"]: Path(f["path"]).name for f in files if not f["kind"].endswith("_json")
@@ -767,7 +832,12 @@ def run_export(frames: list[dict], reference: np.ndarray | tuple | None, out_dir
                "outputs": [k for k, on in (("layers", opts.layers), ("meteors_composite", opts.meteors_composite),
                                            ("base_composite", opts.base_composite), ("mask", opts.mask),
                                            ("sheet", opts.sheet), ("csv", opts.csv), ("recipe", opts.recipe)) if on],
-               "base": base_label, "options": opts.to_dict()}
+               "base": base_label, "options": opts.to_dict(),
+               "align": ({"ok": al.ok, "aligned": al.aligned, "inliers": al.inliers, "rms": round(al.rms, 3),
+                          "scale": round(al.scale, 4), "rotation": round(al.rotation, 3), "flipped": al.flipped,
+                          "affine": al.affine, "stretched": al.stretched, "sky": round(al.sky, 4),
+                          "summary": al.summary()} if al is not None else None),
+               "notes": notes}
     if session is not None:
         try:
             session.log_export({"kind": "export", "out_dir": str(out_dir), "outputs": summary["outputs"],

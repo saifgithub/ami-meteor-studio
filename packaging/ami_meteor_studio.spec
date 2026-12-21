@@ -15,7 +15,7 @@ assert TARGET_ARCH in ("arm64", "x86_64"), TARGET_ARCH
 hidden = (
     collect_submodules("uvicorn")            # loops/protocols/lifespan are imported by name
     + collect_submodules("webview")
-    + ["app", "scan", "reference", "session", "detect", "colour", "export", "formats", "xisf",
+    + ["app", "align", "scan", "reference", "session", "detect", "colour", "export", "formats", "xisf",
        "meteor_layer", "paths", "lz4.block", "lz4.frame", "zstandard"]
 )
 for opt in ("lz4", "zstandard"):               # optional codecs: bundle them if the build venv has them
