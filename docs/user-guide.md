@@ -18,14 +18,14 @@ XISF, FITS and TIFF are accepted. In PixInsight's WBPP, the registered output (f
    - *Master*: your stacked master, registered to the subs. Quicker to start on a big set; its own star mask is used.
 2. **Review.** Click a frame in the list. In the **Meteors** tab, go through each streak: `A` accept, `R` reject, drag the round end handles or press `E` to fit the ends, `D` to draw one that was missed. The profile shows brightness along the line: put the ends where the curve drops into the shaded noise band.
 3. **Colour (optional).** Open the **Colour** panel for the selected meteor. Choose *Manual* for sliders; the before/after preview shows the effect.
-4. **Export.** Choose the output folder, the base (your master, or *Selected sub*) and the outputs. Set the **Shared stretch**: *Black* (use *Pick* on an empty patch of sky) and the *Sky brightness* slider; the viewer shows the result live (Display > Stretch > Export stretch). Then press **Export all frames**.
+4. **Export.** Choose the output folder. In **Meteors on your picture**, give the base (your master, or *Selected sub*) and tick *Base + meteors*. Under **Write as**, choose *Linear*, *Stretched* or both. Then tick the other outputs. Set the **Shared stretch**: *Black* (use *Pick* on an empty patch of sky) and the *Sky brightness* slider; the viewer shows the result live (Display > Stretch > Export stretch). Then press **Export all frames**.
 
 ## What the files are
 
 - **Layers**: one linear, meteor-only image per frame. Add them onto your master in PixelMath.
 - **Meteors composite**: all frames combined into `meteors_combined`. In PixelMath: `$T + meteors_combined`.
-- **Base + meteors**: your master with the meteors already added (linear).
-- **Stretched pictures**: ready-to-view JPEG / PNG / TIFF made with the Shared stretch. Linear files are never stretched.
+- **Base + meteors**: your master (or a sub) with the meteors already added. It is written in the formats you choose under *Write as*. The box *Meteors on your picture* in the Export tab holds this option. Choosing a base ticks it for you. If the picture is not the size of your frames, the box says so at once.
+- **Stretched pictures**: ready-to-view JPEG / PNG / TIFF made with the Shared stretch. *Stretched* is on by default, so you get a picture that looks right in any viewer. Linear files are never stretched.
 - **Mask**: black and white mask of the accepted trails.
 - **Recipe**: a text file with PixelMath instructions to rebuild the base + meteors image.
 - **Sheet**: one picture showing every accepted meteor.

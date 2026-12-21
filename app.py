@@ -1312,6 +1312,24 @@ def export_estimate(req: ExportReq):
 NEU_CACHE: dict = {}
 
 
+HIST_SHAPES: dict = {}      # cache key -> full-resolution shape (C, H, W) of the base file
+
+
+def _base_size_error(key, p) -> str | None:
+    """Friendly message when the base file at `p` is not the size of the frames, else None."""
+    try:
+        want, got = _ref_shape(), HIST_SHAPES.get(key)
+    except Exception:
+        return None
+    if got is None or tuple(got) == tuple(want):
+        return None
+    if tuple(got[-2:]) != tuple(want[-2:]):
+        return (f"This picture is {got[-1]}\u00d7{got[-2]} but your frames are {want[-1]}\u00d7{want[-2]}. "
+                "Use the uncropped master the subs were registered to, or one of the subs.")
+    return (f"This picture has {got[0]} channel(s) but your frames have {want[0]}. "
+            "Use a master or sub with the same colour layout as the frames.")
+
+
 def _hist_source(path: str, image: int):
     """(cache key, 4x-subsampled data, full-resolution data or None, file path or None) of the
     image the shared stretch is judged on: the file at `path`, else the set's reference."""
@@ -1327,6 +1345,8 @@ def _hist_source(path: str, image: int):
             data = np.ascontiguousarray(full[:, ::4, ::4])
             HIST_CACHE.clear()
             HIST_CACHE[key] = data
+            HIST_SHAPES.clear()
+            HIST_SHAPES[key] = tuple(full.shape)
         return key, data, full, p
     if S.roll is not None:
         r = _stretch_ref()
@@ -1408,6 +1428,7 @@ def api_histogram(path: str = "", image: int = 0, black: str = "", stretch: floa
                  "gains": auto.get("gains")}
     h["solved"] = {"stretch": float(sf), "sky": solved_sky, "above_black": x, "warn": "Black point is at or above the sky level: lower it" if low else None}
     h["shape"] = list(data.shape)
+    h["base_error"] = _base_size_error(key, p) if path else None
     return h
 
 

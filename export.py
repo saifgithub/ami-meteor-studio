@@ -523,7 +523,11 @@ def run_export(frames: list[dict], reference: np.ndarray | tuple | None, out_dir
         base_arr = bim.normalized()
         base_kws = list(bim.keywords)
         if tuple(base_arr.shape) != shape:
-            raise ExportError(f"Base image size {tuple(base_arr.shape)} does not match the frames {shape}")
+            if tuple(base_arr.shape[-2:]) != tuple(shape[-2:]):
+                raise ExportError(
+                    f"The base picture is {base_arr.shape[-1]}\u00d7{base_arr.shape[-2]} but your frames are "
+                    f"{shape[-1]}\u00d7{shape[-2]}. Use the uncropped master the subs were registered to, or one of the subs.")
+            raise ExportError(f"The base picture has {base_arr.shape[0]} channel(s) but your frames have {shape[0]}")
     elif ref_for is not None and opts.base_composite:
         raise ExportError("Base + meteors in a rolling median scan needs a base file (your master, or a chosen sub)")
     base_label = str(base_path) if base_path is not None else ""

@@ -293,15 +293,20 @@ kbd{font-family:var(--mono);font-size:10px;border:1px solid var(--line);border-r
         <h3>Export</h3>
         <div class="hint">Frame minus reference, kept inside the accepted trails (zero elsewhere). Linear files are never stretched; add them to a master with PixelMath <code>$T + meteors_combined</code>.</div>
         <div class="row" style="margin-top:8px"><input type="text" id="expDir" style="flex:1" placeholder="output folder (typed folders are created)" title="Where the exported files go. Typed folders are created. Your subs are never changed."><button id="btnExpDirBrowse" title="Choose the output folder">Browse</button></div>
+        <div class="sec" id="mopBox" style="border:1px solid var(--line,#2a2f36);border-radius:6px;padding:8px;margin:8px 0">
+          <b>Meteors on your picture</b>
+          <div class="hint">Adds all accepted meteors onto a clean picture of the same frame: your stacked master or one sub.</div>
+          <div class="row" title="The image the meteors are added onto for Base + meteors and the stretched pictures: your stacked master, or one chosen sub. Empty: the set's median reference"><input type="text" id="expBase" style="flex:1" placeholder="your master or a sub (empty = the set's median reference)"><button id="btnBaseBrowse" title="Choose your stacked master as the base">Browse</button><button id="btnBaseSub" title="Use the sub-frame open in the viewer as the base instead of a master">Selected sub</button></div>
+          <div class="msg err" id="baseMsg"></div>
+          <label id="oBaseLbl"><input type="checkbox" id="oBase" title="Your master (or chosen sub) with all the meteors added in, as a ready picture"> Base + meteors</label>
+        </div>
+        <div class="row"><label>Write as:</label><label><input type="checkbox" id="oLinear" checked title="Write the linear (unstretched) files. They are never stretched, so they can be added to a master"> Linear</label><label><input type="checkbox" id="oStretched" checked title="Also write ready-to-view stretched pictures (JPEG or PNG/TIFF 16-bit) using the Shared stretch below"> Stretched</label></div>
+        <div class="hint" style="margin:-2px 0 6px">Applies to the meteors composite and to the picture with meteors.</div>
         <div class="row"><button id="preLC" style="flex:1" title="Quick set: one linear meteor-only layer per frame, plus one combined meteors image">Layers + composite</button><button id="preAll" style="flex:1" title="Tick every output: layers, composites, base + meteors, stretched pictures, mask, recipe, sheet and CSV">Everything</button></div>
         <div class="chks">
           <label><input type="checkbox" id="oLayers" checked title="One linear image per frame holding only that frame's meteors (black elsewhere)"> Layers</label>
           <label><input type="checkbox" id="oMeteors" checked title="One linear image with the meteors of all frames combined (meteors_combined). Add it to your master in PixelMath: $T + meteors_combined"> Meteors composite</label>
-          <label id="oBaseLbl"><input type="checkbox" id="oBase" title="Your master (or chosen sub) with all the meteors added in, as a ready linear picture"> Base + meteors</label>
-          <label><input type="checkbox" id="oLinear" checked title="Write the linear (unstretched) files. They are never stretched, so they can be added to a master"> Linear</label>
-          <label><input type="checkbox" id="oStretched" title="Also write ready-to-view stretched pictures (JPEG or PNG/TIFF 16-bit) using the Shared stretch below"> Stretched</label>
         </div>
-        <div class="row" title="The image the meteors are added onto for Base + meteors and the stretched pictures: your stacked master, or one chosen sub. Empty: the set's median reference"><input type="text" id="expBase" style="flex:1" placeholder="base: master file (empty = median reference)"><button id="btnBaseBrowse" title="Choose your stacked master as the base">Browse</button><button id="btnBaseSub" title="Use the sub-frame open in the viewer as the base instead of a master">Selected sub</button></div>
         <div class="row"><label>Linear format</label><select id="expLin" title="File type for the linear outputs. XISF is best for PixInsight; FITS and 32-bit TIFF open in most programs."><option value="xisf">XISF</option><option value="fits">FITS</option><option value="tiff">TIFF (32-bit)</option></select></div>
         <div class="row" title="Lossless compression: smaller files, a little slower to write"><label>Compress layers</label><input type="checkbox" id="expCompL" checked title="Compress the per-frame layer files (they are mostly black, so they shrink a lot)"><label style="flex:none">composites</label><input type="checkbox" id="expCompC" title="Also compress the combined and base images (smaller, slower to open)"></div>
         <div class="row"><label>Stretched format</label><select id="expStr" title="File type for stretched pictures: JPEG is small and easy to share; 16-bit PNG or TIFF keep more tonal detail for further editing"><option value="jpeg">JPEG</option><option value="png16">PNG 16-bit</option><option value="tiff16">TIFF 16-bit</option></select></div>
@@ -1008,6 +1013,7 @@ document.querySelectorAll('#expSec input, #expSec select').forEach(e => e.addEve
   if (e.id === 'expColour') updateColourPanel();
   else if (['expPad','expExt','expFeather'].includes(e.id)) schedulePreview();
   if (['expBlack','expSky','expSkyR'].includes(e.id)) skyLegacy = false;
+  if (e.id === 'expBase'){ if (e.value.trim() && !$('#oBase').disabled) $('#oBase').checked = true; if (!e.value.trim()) $('#baseMsg').textContent = ''; }
   if (['expNeutral','expBase','expBlack','expSky','expSkyR'].includes(e.id)) expTouched = true;
   if (['expNeutral','expBase','expBlack','expSky','expSkyR','oStretched'].includes(e.id)) loadHist();   // refreshes the estimate and the colour preview when done
   refreshEst();
@@ -1041,6 +1047,7 @@ async function loadHist_(auto){
   try {
     const h = await api(q);
     if (my !== histSeq) return;
+    $('#baseMsg').textContent = base ? (h.base_error || '') : '';
     if (auto){ setBlack(h.auto.black); skyLegacy = false; setSky(0.2); }
     const sv = h.solved || {};
     if (sv.stretch > 0){
