@@ -5,6 +5,7 @@ Open:  http://127.0.0.1:8765
 """
 from __future__ import annotations
 
+import base64
 import hashlib
 import io
 import json
@@ -1378,6 +1379,22 @@ def _export_fits(req: ExportReq) -> dict | None:
 ROLL_LINED: dict = {}       # are the subs of a rolling-median scan lined up after all?
 
 
+def _base_own(o, ctx: dict | None) -> dict | None:
+    """With a crop set: tell the estimate whether the base picture has its own size or framing, when it
+    has been lined up already (it has, once it was chosen or the crop window was opened)."""
+    if not (o.crop and o.base_path):
+        return ctx
+    try:
+        p = Path(o.base_path).expanduser()
+        al = align_mod._CACHE.get((str(p.resolve()), p.stat().st_mtime, o.base_image, _align_ref_id()))
+    except OSError:
+        al = None
+    if al is None:
+        return ctx
+    own = al.ok and not al.aligned
+    return {**(ctx or {}), "base_own": tuple(al.base_shape[-2:]) if own else None, "base_M": al.M() if own else None}
+
+
 def _export_context(req: ExportReq, o) -> dict | None:
     """What the export needs to know about the whole set, for a clean master and lined-up subs:
     every usable sub of the scan (not just those with meteors) and who lined them up."""
@@ -1441,7 +1458,9 @@ def _export_run(req: ExportReq, opts: dict, ref: np.ndarray | None, fits: dict |
                         f"Wrote {res['n_files']} files, {res['bytes'] / 1e6:.1f} MB in {res['seconds']} s")
         if sess is not None and not opts.get("single"):      # "This frame" is a test: keep the set's choices
             try:
-                sess.set_settings(export={**{k: v for k, v in res["options"].items() if k != "overwrite"},
+                # the crop is remembered by the page (per folder), so that Factory reset clears it
+                sess.set_settings(export={**{k: v for k, v in res["options"].items()
+                                             if k not in ("overwrite", "crop", "crop_finished_only")},
                                           "out_dir": str(req.out_dir)})
             except Exception as e:
                 print("session settings failed:", e)
@@ -1472,7 +1491,7 @@ def export_start(req: ExportReq):
         fr = [f for f in _export_frames(req) if export_mod._accepted(f)]
         if not fr:
             raise export_mod.ExportError("No accepted streaks to export")
-        ctx = _export_context(req, o)
+        ctx = _base_own(o, _export_context(req, o))
         sources = {Path(f["path"]).resolve() for f in fr + list((ctx or {}).get("subs", []))}
         if o.base_path:
             sources.add(Path(o.base_path).expanduser().resolve())
@@ -1518,7 +1537,7 @@ def export_estimate(req: ExportReq):
     try:
         o = export_mod.ExportOptions.from_dict(_export_options(req))
         out = Path(req.out_dir).expanduser() if req.out_dir else Path(req.frames[0].path).parent
-        frames, ctx = _export_frames(req), _export_context(req, o)
+        frames, ctx = _export_frames(req), _base_own(o, _export_context(req, o))
         est = export_mod.estimate_export(frames, o, out, _ref_shape(), ctx)
         est["plan"] = [{"kind": k, "name": str(p.relative_to(out)) if out in p.parents else str(p), "exists": p.exists()}
                        for k, p in export_mod.plan_outputs(frames, o, out, ctx)]
@@ -1528,12 +1547,123 @@ def export_estimate(req: ExportReq):
         raise HTTPException(400, str(e))
 
 
+# ---------------------------------------------------------------- crop window
+CROP_PREVIEW = 1600
+CROP_COVER = 0.9          # "Trim edges" keeps what at least this share of the lined-up subs cover
+
+
+def _covered(shape: tuple):
+    """For trim_box: which positions enough of the lined-up subs cover, from their transforms alone
+    (subs are taken to be the size of the frames). None when the app did not line the subs up."""
+    ts = [e["transform"] for e in register.entries().values()]
+    H, W = shape
+    if len(ts) < 2:
+        return None
+    need = int(np.ceil(CROP_COVER * len(ts) - 1e-9))
+
+    def covered(X, Y):
+        P = np.stack([X.ravel(), Y.ravel()], 1).astype(np.float64)
+        n = np.zeros(len(P), np.int32)
+        for tr in ts:
+            q = register.apply_transform(tr, P)
+            n += (q[:, 0] >= -0.01) & (q[:, 0] <= W - 0.99) & (q[:, 1] >= -0.01) & (q[:, 1] <= H - 0.99)
+        return (n >= need).reshape(X.shape)
+
+    return covered
+
+
+@app.post("/api/crop_view")
+def crop_view(req: ExportReq):
+    """What the crop window shows: a small copy of the picture the finished one is based on (the base
+    picture if given, else the scan's reference) with the shared stretch, its full size, the meteors in
+    its pixels and the "Trim edges" box."""
+    if not _have_ref():
+        raise HTTPException(400, "No picture yet: scan the subs folder first (Batch tab)")
+    try:
+        o = export_mod.ExportOptions.from_dict({**_export_options(req), "crop": None})
+    except export_mod.ExportError as e:
+        raise HTTPException(400, str(e))
+    ref = _stretch_ref()
+    fh, fw = ref.shape[-2:]
+    pic, al, note, name = None, None, "", "the picture from your scan"
+    if o.base_path:
+        p = Path(o.base_path).expanduser()
+        if not p.is_file():
+            raise HTTPException(404, f"Base image not found: {p}")
+        try:
+            pic, meta = read_base_picture(p, o.base_image)
+        except Exception as e:
+            raise HTTPException(400, f"Cannot read the base picture: {e}")
+        if pic.shape[0] in (1, ref.shape[0]):
+            al = align_mod.align_to_base(ref, pic, meta, (str(p.resolve()), p.stat().st_mtime, o.base_image, _align_ref_id()))
+        if al is None or not al.ok:
+            pic, al = None, None
+            note = "Your base picture could not be lined up, so this shows the picture from your scan."
+        else:
+            name = p.name
+    own = al is not None and not al.aligned
+    src = pic if pic is not None else ref
+    H, W = src.shape[-2:]
+
+    # --- the picture, small
+    step = max(1, -(-max(H, W) // CROP_PREVIEW))
+    hh, ww = H // step, W // step
+    small = np.empty((src.shape[0], hh, ww), np.float32)
+    for c in range(src.shape[0]):
+        small[c] = src[c, :hh * step, :ww * step].reshape(hh, step, ww, step).mean(axis=(1, 3))
+    if not (al is not None and al.stretched):            # as the export: judged on the base only if it fits the frames
+        key, data, full, path = _hist_source(o.base_path.strip() if al is not None and al.aligned else "", 0)
+        neu = _neutral_for(key, data, full, path, 0) if o.neutral else None
+        auto = colour_mod.auto_stretch_params(data, neutral=neu)
+        black = o.black if o.black is not None else auto["black"]
+        black = np.broadcast_to(np.asarray(black, np.float32).reshape(-1), (small.shape[0],)) \
+            if np.size(black) in (1, small.shape[0]) else np.asarray(auto["black"], np.float32)
+        gains = neu["gains"] if neu and len(neu["gains"]) == small.shape[0] else None
+        small = colour_mod.arcsinh_stretch(small, black, float(o.stretch or auto["stretch"]), gains=gains)
+    u = np.rint(np.clip(small, 0, 1) * 255).astype(np.uint8)
+    img = Image.fromarray(u[0], "L") if u.shape[0] == 1 else Image.fromarray(np.ascontiguousarray(u[:3].transpose(1, 2, 0)), "RGB")
+    buf = io.BytesIO()
+    img.save(buf, "JPEG", quality=85)
+
+    # --- the meteors, in the picture's pixels
+    lines = []
+    M = al.M() if own else None
+    for f in _export_frames(req):
+        for s in export_mod._accepted(f):
+            a, b = np.array([s["x1"], s["y1"]], float), np.array([s["x2"], s["y2"]], float)
+            if M is not None:
+                a, b = M[:, :2] @ a + M[:, 2], M[:, :2] @ b + M[:, 2]
+            lines.append([round(float(v), 1) for v in (*a, *b)])
+
+    # --- trim edges
+    limit = 2.5 / 255 if al is not None and al.stretched else 0.0
+    blank = src[0] <= limit
+    for c in range(1, src.shape[0]):
+        blank &= src[c] <= limit
+    trim = export_mod.trim_box(blank, None if own else _covered((fh, fw)), cell=max(1, -(-max(H, W) // 1400)))
+    return {"image": "data:image/jpeg;base64," + base64.b64encode(buf.getvalue()).decode(),
+            "width": int(W), "height": int(H), "lines": lines, "own": own, "name": name, "note": note,
+            "trim": dict(zip("xywh", trim)) if trim else None}
+
+
 NEU_CACHE: dict = {}
+
+
+def _judge_on_base(path: str, image: int) -> bool:
+    """Is the shared stretch judged on this base picture, or on the frames' reference?"""
+    if not _have_ref():
+        return True
+    stretched, size = export_mod._base_info(path, image)
+    return size is None or (not stretched and size == tuple(_ref_shape()[-2:]))
 
 
 def _hist_source(path: str, image: int):
     """(cache key, 4x-subsampled data, full-resolution data or None, file path or None) of the
-    image the shared stretch is judged on: the file at `path`, else the set's reference."""
+    image the shared stretch is judged on: the file at `path`, else the set's reference.  A base picture
+    that is already stretched, or has another size, is not used: as in run_export the meteors come from
+    the linear frames, and a factor solved on a finished picture (about 4) would leave them almost black."""
+    if path and not _judge_on_base(path, image):
+        path = ""
     if path:
         p = Path(path).expanduser()
         if not p.is_file():
@@ -1627,6 +1757,7 @@ def api_histogram(path: str = "", image: int = 0, black: str = "", stretch: floa
                  "gains": auto.get("gains")}
     h["solved"] = {"stretch": float(sf), "sky": solved_sky, "above_black": x, "warn": "Black point is at or above the sky level: lower it" if low else None}
     h["shape"] = list(data.shape)
+    h["judged_on"] = "base" if p is not None else "reference"
     return h
 
 

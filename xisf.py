@@ -367,7 +367,7 @@ class XISFFile:
                         p.attrib.pop(a, None)
                     p.set("location", "inline:base64")
                     p.text = base64.b64encode(raw).decode()
-            blob = data.tobytes()
+            blob = memoryview(data).cast("B")          # no second copy of the pixels
             if compression:
                 blob = _compress(blob, compression, data.dtype.itemsize, level, el)
             elements.append(el)

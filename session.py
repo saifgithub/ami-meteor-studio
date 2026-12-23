@@ -458,20 +458,25 @@ def rebuild_from_exports(session: Session, export_dir: Path) -> int:
     from xisf import open_xisf
     n = 0
     for f in sorted(export_dir.rglob("*_meteor.*")):
-        streaks = None
+        streaks = crop = None
         if f.suffix.lower() == ".xisf":
             try:
                 props = open_xisf(f).images[0].properties
                 streaks = json.loads(props.get("Meteor:Streaks", "null"))
+                crop = json.loads(props.get("Meteor:Crop", "null"))
             except Exception:
                 continue
         elif f.name.endswith(".meteors.json"):
             try:
-                streaks = json.loads(f.read_text()).get("streaks")
+                side = json.loads(f.read_text())
+                streaks, crop = side.get("streaks"), side.get("crop")
             except Exception:
                 continue
         if not streaks:
             continue
+        if crop:                 # a cropped file: back to the pixels of the full picture
+            streaks = [{**s, **{k: round(s[k] + crop["x" if k[0] == "x" else "y"], 6)
+                                for k in ("x1", "y1", "x2", "y2") if k in s}} for s in streaks]
         stem = f.name.split("_meteor.")[0]
         for src in session.folder.glob(stem + ".*"):
             if src.is_file() and src.name not in session.data["decisions"]:

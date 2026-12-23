@@ -75,6 +75,16 @@ The base can be any picture of the same sky, not only the registered master: you
 
 Limits: the picture must show the same stars as the frames (the same part of the sky, roughly the same field), and needs about a dozen stars the app can pick out. A very small crop of empty sky, or a picture with the stars removed, will fail. Lens distortion is not corrected beyond a straight stretch/shear fit, so a heavily distorted picture may be off at its edges. In a rolling-median scan the frames are not registered to each other, so the meteors are placed by the middle sub of the scan: meteors from the start or the end of the night may sit off from the true star positions by the drift of the night. A 16-bit colour PNG is read as 8 bit by the PNG reader the app uses.
 
+## Crop
+
+In **Export**, press **Crop…** to cut the exported pictures to a box. The window shows the picture the finished one is based on (your base picture if you gave one, else the one from your scan) with the meteors marked. Drag the box, a side or a corner; drag outside to draw a new one. Shapes: *Free*, *Original*, *3:2*, *16:9*, *4:5* and *Square*, and a button to swap portrait and landscape. A warning appears when a meteor is cut or falls outside. **Trim edges** cuts away empty borders; if the app lined your subs up, also the edges that only a few subs cover. Arrow keys move the box by 1% (Shift: 1 pixel), Enter applies, Esc cancels.
+
+- The crop is applied to *Base + meteors*, the clean master, the meteors combined, the layers, the mask and the lined-up subs. The meteor sheet and the CSV list stay as they are (their positions are in full-picture pixels). The brightness of a picture does not change with the crop.
+- Cropped linear files **do not fit a full-size master**. Tick **Crop the finished picture only** to crop just the stretched *Base + meteors* and keep everything else full size.
+- If your base picture has its own size or framing, the box belongs to that picture: only *Base + meteors* is cropped.
+- A meteor outside the box still gets its layer and lined-up sub, so the set is complete.
+- The crop is remembered for each folder. It is never applied to your own files.
+
 ## Subs that don't line up
 
 If some subs don't line up with the reference (their stars don't cancel), the Batch tab shows a warning above the frame list and marks those frames *misaligned*. Their detections are only star residues, not meteors, so they are hidden, count as zero meteors in the totals and are never exported. Opening such a frame shows a banner instead of its streaks; **Show anyway** reveals them (flagged, and they can't be accepted), and streaks you draw by hand still work. This usually means the subs were registered in separate runs, each to a different reference frame, or that the master isn't the one they were registered to. Register all subs in one run, use that run's master, then **Rescan all**. With a master the check uses how well the master's stars fit each sub; with the median reference it compares each sub's stars with the median's (scans made before this check existed only have it in master mode until rescanned).

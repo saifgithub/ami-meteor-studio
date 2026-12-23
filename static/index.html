@@ -50,6 +50,15 @@ aside{background:var(--panel);overflow:auto;border-right:1px solid var(--line)}
 .tag.ed{background:#2e2414;color:var(--cand)}
 .chks{display:grid;grid-template-columns:1fr 1fr;gap:2px 8px;margin:6px 0}.chks label{color:var(--dim)}
 .seg{display:flex;flex-wrap:wrap;margin:8px 0 4px}.seg label{flex:1 1 auto;display:flex}.seg input{position:absolute;opacity:0;pointer-events:none}.seg span{flex:1;text-align:center;white-space:nowrap;padding:6px 3px;font-size:12px;border:1px solid var(--line);margin:0 -1px -1px 0;background:var(--panel2);cursor:pointer}.seg input:checked+span{background:var(--accent);border-color:var(--accent);color:#120804;font-weight:600}.seg input:focus-visible+span{outline:2px solid var(--sel)}
+#cropDlg{width:min(1100px,96vw);height:92vh;max-width:96vw;max-height:92vh;padding:0}
+#cropDlg[open]{display:flex;flex-direction:column;overflow:auto}
+.crophead{display:flex;align-items:baseline;gap:10px;padding:8px 12px 0}.crophead h2{margin:0;font-size:15px}
+.croptools{display:flex;flex-wrap:wrap;align-items:center;gap:8px;padding:4px 12px}.croptools .seg{flex:1 1 320px;margin:4px 0}
+#cropStage{position:relative;flex:1 1 auto;min-height:220px;background:#050607;margin:0 12px;border:1px solid var(--line);border-radius:4px}
+#cropCv{position:absolute;inset:0;width:100%;height:100%;touch-action:none;user-select:none;outline:none}
+#cropWait{position:absolute;inset:0;display:flex;align-items:center;justify-content:center;text-align:center;padding:12px;color:var(--dim);pointer-events:none}
+.cropinfo{display:flex;flex-wrap:wrap;gap:4px 14px;padding:6px 12px 0;min-height:24px}#cropWarn{color:var(--cand)}
+.cropfoot{display:flex;flex-wrap:wrap;gap:6px;padding:8px 12px 10px}
 .expgrp{margin:8px 0}.expgrp b{display:block;font-size:11px;color:var(--dim);font-weight:600;margin-bottom:2px}.expgrp label{display:block;color:var(--dim);margin:2px 0}
 .outlist div{display:flex;justify-content:space-between;gap:8px}
 #expBar{height:100%;width:0;background:var(--accent)}
@@ -312,6 +321,10 @@ kbd{font-family:var(--mono);font-size:10px;border:1px solid var(--line);border-r
           <div class="row" title="The picture the meteors are added onto for Base + meteors: your stacked master, your finished picture (any size, cropped or rotated, even a stretched JPEG/PNG: the meteors are lined up to it by its stars), or one chosen sub. Empty: the set's median reference"><input type="text" id="expBase" style="flex:1" placeholder="your finished picture, master or a sub (empty = the set's median reference)"><button id="btnBaseBrowse" title="Choose your stacked master as the base">Browse</button><button id="btnBaseSub" title="Use the sub-frame open in the viewer as the base instead of a master">Selected sub</button></div>
           <div class="msg" id="baseMsg" title="Any picture of the same sky works: another size, cropped, rotated, even a stretched JPEG or PNG. The meteors are lined up to it by its stars."></div>
         </div>
+        <div class="row" id="cropRow"><button id="btnCrop" title="Draw a box on the picture: the exported pictures are cut to it. Your files are not changed">Crop&hellip;</button><span class="hint" id="cropText" style="flex:1">Full picture</span><button id="btnCropReset" title="Back to the full picture" disabled>Reset</button></div>
+        <div id="cropOnlyRow" style="display:none;margin:0 0 6px"><label title="Cut only the stretched Base + meteors picture"><input type="checkbox" id="expCropOnly"> Crop the finished picture only</label>
+          <div class="hint">Keeps the other files full size, so they still fit a full-size master.</div></div>
+        <input type="hidden" id="expCrops">
         <details open><summary title="How the stretched pictures are brightened. The viewer can preview it live (Display > Stretch > Export stretch).">Shared stretch</summary>
           <div class="row" title="Black point on a 16-bit scale, whole numbers 0 to 65535 (0 to 255 would be far too coarse: in linear astro data the sky sits around 1% of full scale, a few hundred on this scale). One number is used for all channels; three separated by commas are R, G, B. Empty = automatic."><label>Black (0-65535)</label><input type="text" id="expBlack" style="width:130px" placeholder="auto"><button id="btnBlackPick" title="Click an empty patch of sky in the image to set the black point from it (Esc cancels)">Pick</button><button id="btnStrAuto" title="Automatic black point, sky brightness 20%">Auto</button></div>
           <div class="msg" id="pickMsg" style="margin:0 0 4px"></div>
@@ -406,6 +419,24 @@ kbd{font-family:var(--mono);font-size:10px;border:1px solid var(--line);border-r
   <div class="sec" style="display:flex;justify-content:flex-end;gap:6px;border:0"><span class="hint" style="flex:1" id="fbMsg"></span><button class="primary" id="fbChoose" style="display:none" title="Use the folder shown above">Choose this folder</button><button id="fbClose" title="Close without choosing">Cancel</button></div>
 </dialog>
 
+<dialog id="cropDlg" aria-label="Crop">
+  <div class="crophead"><h2>Crop</h2><span class="hint" id="cropName"></span></div>
+  <div class="croptools">
+    <div class="seg" id="cropShapes" role="radiogroup" aria-label="Shape of the box">
+      <label><input type="radio" name="cropShape" value="free" checked><span>Free</span></label>
+      <label title="The shape of the picture"><input type="radio" name="cropShape" value="orig"><span>Original</span></label>
+      <label><input type="radio" name="cropShape" value="1.5"><span>3:2</span></label>
+      <label><input type="radio" name="cropShape" value="1.7777778"><span>16:9</span></label>
+      <label><input type="radio" name="cropShape" value="0.8"><span>4:5</span></label>
+      <label><input type="radio" name="cropShape" value="1"><span>Square</span></label>
+    </div>
+    <button id="cropSwap" title="Turn the box between portrait and landscape">&#8646; Portrait / landscape</button>
+  </div>
+  <div id="cropStage"><canvas id="cropCv" tabindex="0" aria-label="Picture with the crop box. Drag the box or its handles; arrow keys move it."></canvas><div id="cropWait">Loading the picture&hellip;</div></div>
+  <div class="cropinfo"><span id="cropSize"></span><span id="cropWarn"></span></div>
+  <div class="cropfoot"><button id="cropTrim" title="Cut away the empty edges">Trim edges</button><button id="cropFull" title="Back to the full picture">Reset</button><span style="flex:1"></span><button id="cropCancel" title="Close and keep the crop as it was (Esc)">Cancel</button><button class="primary" id="cropApply" title="Use this crop (Enter)">Apply</button></div>
+</dialog>
+
 <dialog id="ask" style="width:520px">
   <div class="sec"><h3 id="askTitle"></h3><div id="askText" class="hint" style="display:none;margin-top:6px;font-size:13px;line-height:1.45"></div><div class="row" id="askRow" style="margin-top:6px"><input type="text" id="askVal" style="flex:1"><button id="askBrowse" title="Choose a folder">Browse</button></div></div>
   <div class="sec" style="display:flex;justify-content:flex-end;gap:6px;border:0"><button class="primary" id="askOk">OK</button><button id="askAlt" style="display:none">Alt</button><button id="askCancel">Cancel</button></div>
@@ -446,6 +477,8 @@ kbd{font-family:var(--mono);font-size:10px;border:1px solid var(--line);border-r
       <li><b>Colour (optional).</b> Open the <b>Colour</b> panel for the selected meteor. Choose <i>Manual</i> for sliders; the before/after preview shows the effect.</li>
       <li><b>Export.</b> Choose the output folder and what you want: <b>Finished picture</b>, <b>For editing</b> or <b>Everything</b> (single items are under <b>Advanced</b>). The base picture can be your master or a <i>Selected sub</i>. Set the <b>Shared stretch</b>: <i>Black</i> (use <i>Pick</i> on an empty patch of sky) and the <i>Sky brightness</i> slider; the viewer shows the result live. Then <b>Export all frames</b>.</li>
     </ol>
+    <h4>Crop</h4>
+    <p style="margin:4px 0">In <b>Export</b>, press <b>Crop&hellip;</b> and drag the box, its sides or corners. Pick a shape if you like, or press <b>Trim edges</b> to cut away empty borders. Arrow keys move the box (with Shift: 1 pixel), <kbd>Enter</kbd> applies, <kbd>Esc</kbd> cancels. The exported pictures are cut to the box; your own files are not changed. Cropped linear files do not fit a full-size master: tick <b>Crop the finished picture only</b> to keep the other files full size.</p>
     <h4>What the files are</h4>
     <ul>
       <li><b>Meteor layers</b>: one meteor-only picture per sub, on black.</li>
@@ -663,7 +696,7 @@ function renderFrames(){
     st.pendingStreaks = f.streaks.map(t => ({...t}));
     openPath(f.path);
   });
-  renderSession();
+  renderSession(); renderCrop();
 }
 function renderSession(){
   const S_ = st.sess;
@@ -985,6 +1018,9 @@ function expOptions(){
   const o = {};
   for (const [k,id] of Object.entries(EXP_BOOL)) o[k] = $('#'+id).checked;
   for (const [k,id] of Object.entries(EXP_VAL)){ const e = $('#'+id); o[k] = e.type==='number' ? +e.value : e.value; }
+  const cr = curCrop();
+  o.crop = cr ? {x:cr.x, y:cr.y, w:cr.w, h:cr.h, width:cr.width, height:cr.height} : null;
+  o.crop_finished_only = !!(cr && cr.only);
   o.black = parseBlack(); o.stretch = +$('#expStrength').value || null; o.sky = skyLegacy ? null : skyFrac(); o.overwrite = $('#expOver').checked;
   return o;
 }
@@ -1050,7 +1086,7 @@ function syncBaseOpt(){
   $('#oBaseLbl').title = off ? 'Off for a rolling-median scan: the subs are not registered and there is no master, so there is no common picture to add the meteors to. Export the layers and the meteors combined, or give a base file to turn it on.' : '';
   $('#oBaseLbl').style.opacity = off ? 0.45 : '';
 }
-function refreshEst(){ syncBaseOpt(); applyChoice(); clearTimeout(estTimer); estTimer = setTimeout(doEst, 300); }
+function refreshEst(){ syncBaseOpt(); applyChoice(); renderCrop(); clearTimeout(estTimer); estTimer = setTimeout(doEst, 300); }
 async function doEst(){
   const fr = st.batch && st.batch.frames ? st.batch.frames.filter(f => f.accepted) : [];
   if (!fr.length){ $('#expEst').textContent = ''; $('#expList').innerHTML = ''; return; }
@@ -1141,6 +1177,212 @@ document.querySelectorAll('#expSec input, #expSec select').forEach(e => e.addEve
   if (['expNeutral','expBase','expBlack','expSky','expSkyR','oStretched'].includes(e.id) || e.name === 'expChoice') loadHist();   // refreshes the estimate and the colour preview when done
   refreshEst();
 }));
+// ---- crop: remembered per folder (in the page's settings, so Factory reset clears it)
+const cropFolder = () => (st.sess && st.sess.folder) || (st.batch && st.batch.folder) || '';
+function cropStore(){ try { return JSON.parse($('#expCrops').value || '{}') || {}; } catch(e){ return {}; } }
+const curCrop = () => cropStore()[cropFolder()] || null;
+function saveCrop(c){
+  const f = cropFolder(); if (!f) return;
+  const m = cropStore(); delete m[f]; if (c) m[f] = c;
+  Object.keys(m).slice(0, -40).forEach(k => delete m[k]);       // only the last 40 folders
+  $('#expCrops').value = JSON.stringify(m); savePrefs();
+}
+function renderCrop(){
+  const c = curCrop();
+  $('#cropText').textContent = c ? `${c.w} \u00d7 ${c.h} px, ${pct(c.w*c.h, c.width*c.height)} of the picture` : 'Full picture';
+  $('#btnCropReset').disabled = !c;
+  $('#btnCrop').disabled = !(st.batch && st.batch.reference);
+  const others = ['oMeteors','oClean','oLayers','oRegMet','oRegAll','oMask'].some(id => $('#'+id).checked) || ($('#oBase').checked && $('#oLinear').checked);
+  $('#cropOnlyRow').style.display = c && others ? '' : 'none';
+  $('#expCropOnly').checked = !!(c && c.only);
+}
+const pct = (a, b) => { const p = 100*a/b; return (p > 99 && a < b ? 99 : Math.max(1, Math.round(p))) + '%'; };
+$('#expCropOnly').addEventListener('change', () => { const c = curCrop(); if (c) saveCrop({...c, only: $('#expCropOnly').checked}); refreshEst(); });
+$('#btnCropReset').onclick = () => { saveCrop(null); refreshEst(); };
+
+const CR = {on:false};            // box, in the picture's own pixels: CR.x, y, w, h; picture size CR.W, CR.H
+const cropCv = $('#cropCv'), cropDlg = $('#cropDlg');
+const clampN = (v, lo, hi) => Math.min(Math.max(v, lo), hi);
+const minW = () => Math.min(64, CR.W), minH = () => Math.min(64, CR.H);
+function cropRatio(){ const v = (document.querySelector('input[name=cropShape]:checked') || {}).value || 'free';
+  if (v === 'free') return null; const r = v === 'orig' ? CR.W/CR.H : +v; return CR.swap ? 1/r : r; }
+function setBox(x, y, w, h){
+  CR.w = clampN(w, minW(), CR.W); CR.h = clampN(h, minH(), CR.H);
+  CR.x = clampN(x, 0, CR.W - CR.w); CR.y = clampN(y, 0, CR.H - CR.h);
+  cropDraw();
+}
+// the box in whole pixels
+function intBox(){ const w = Math.round(CR.w), h = Math.round(CR.h);
+  return {x: clampN(Math.round(CR.x), 0, CR.W - w), y: clampN(Math.round(CR.y), 0, CR.H - h), w, h}; }
+// shape r around the middle of the box, about the same area
+function applyRatio(r, area){
+  if (!r){ cropDraw(); return; }
+  let w = Math.sqrt((area || CR.w*CR.h) * r), h = w / r;
+  const k = Math.min(1, CR.W/w, CR.H/h); w *= k; h *= k;
+  const grow = Math.max(1, minW()/w, minH()/h); w *= grow; h *= grow;
+  setBox(CR.x + CR.w/2 - w/2, CR.y + CR.h/2 - h/2, w, h);
+}
+function cropFit(){
+  const r = cropCv.getBoundingClientRect(), m = 14;
+  const s = Math.max(1e-6, Math.min((r.width - 2*m)/CR.W, (r.height - 2*m)/CR.H));
+  return {s, ox: (r.width - CR.W*s)/2, oy: (r.height - CR.H*s)/2, cw: r.width, ch: r.height};
+}
+const HANDLES = [['nw',0,0],['n',.5,0],['ne',1,0],['e',1,.5],['se',1,1],['s',.5,1],['sw',0,1],['w',0,.5]];
+function segCut(l){      // share of a meteor's line inside the box
+  const b = intBox(); let t0 = 0, t1 = 1;
+  for (const [p, d, lo, hi] of [[l[0], l[2]-l[0], b.x, b.x+b.w-1], [l[1], l[3]-l[1], b.y, b.y+b.h-1]]){
+    if (Math.abs(d) < 1e-9){ if (p < lo || p > hi) return 0; continue; }
+    let u = (lo-p)/d, v = (hi-p)/d; if (u > v) [u, v] = [v, u];
+    t0 = Math.max(t0, u); t1 = Math.min(t1, v);
+  }
+  return Math.max(t1 - t0, 0);
+}
+function cropDraw(){
+  if (!CR.on || !CR.img) return;
+  const f = cropFit(), d = devicePixelRatio || 1, g = cropCv.getContext('2d');
+  cropCv.width = Math.round(f.cw*d); cropCv.height = Math.round(f.ch*d); g.setTransform(d,0,0,d,0,0);
+  const accent = getComputedStyle(document.documentElement).getPropertyValue('--accent').trim();
+  g.drawImage(CR.img, f.ox, f.oy, CR.W*f.s, CR.H*f.s);
+  const x = f.ox + CR.x*f.s, y = f.oy + CR.y*f.s, w = CR.w*f.s, h = CR.h*f.s;
+  g.strokeStyle = accent; g.lineWidth = 2; g.lineCap = 'round';
+  CR.lines.forEach(l => { g.beginPath(); g.moveTo(f.ox+l[0]*f.s, f.oy+l[1]*f.s); g.lineTo(f.ox+l[2]*f.s, f.oy+l[3]*f.s); g.stroke(); });
+  g.fillStyle = 'rgba(0,0,0,.62)';
+  g.beginPath(); g.rect(f.ox, f.oy, CR.W*f.s, CR.H*f.s); g.rect(x, y, w, h); g.fill('evenodd');
+  g.strokeStyle = 'rgba(255,255,255,.35)'; g.lineWidth = 1; g.beginPath();
+  for (const k of [1,2]){ g.moveTo(x+w*k/3, y); g.lineTo(x+w*k/3, y+h); g.moveTo(x, y+h*k/3); g.lineTo(x+w, y+h*k/3); }
+  g.stroke();
+  g.strokeStyle = '#fff'; g.lineWidth = 1.5; g.strokeRect(x, y, w, h);
+  g.fillStyle = '#fff'; g.strokeStyle = '#000'; g.lineWidth = 1;
+  HANDLES.forEach(([n,hx,hy]) => { g.beginPath(); g.rect(x+w*hx-5, y+h*hy-5, 10, 10); g.fill(); g.stroke(); });
+  const b = intBox();
+  $('#cropSize').textContent = `${b.w} \u00d7 ${b.h} px \u00b7 ${pct(b.w*b.h, CR.W*CR.H)} of the picture`;
+  const share = CR.lines.map(segCut), out = share.filter(v => v <= 0).length, cut = share.filter(v => v > 0 && v < .999).length;
+  const say = [];
+  if (cut) say.push(`${cut} meteor${cut>1?'s are':' is'} cut by the edge`);
+  if (out) say.push(`${out} meteor${out>1?'s fall':' falls'} outside the box`);
+  $('#cropWarn').textContent = say.length ? '\u26a0 ' + say.join(', ') : '';
+}
+// what is under the pointer: a handle, the inside of the box, or outside
+function cropHit(px, py, touch){
+  const f = cropFit(), x = f.ox + CR.x*f.s, y = f.oy + CR.y*f.s, w = CR.w*f.s, h = CR.h*f.s, R = touch ? 26 : 14;
+  let best = null, bd = R;
+  HANDLES.forEach(([n,hx,hy]) => { const dd = Math.hypot(px - (x+w*hx), py - (y+h*hy)); if (dd <= bd){ bd = dd; best = n; } });
+  if (best) return best;
+  const E = R*0.6, inx = px > x-E && px < x+w+E, iny = py > y-E && py < y+h+E;      // anywhere along a side
+  if (iny && Math.abs(px-x) <= E) return 'w';
+  if (iny && Math.abs(px-(x+w)) <= E) return 'e';
+  if (inx && Math.abs(py-y) <= E) return 'n';
+  if (inx && Math.abs(py-(y+h)) <= E) return 's';
+  const full = CR.w >= CR.W - .5 && CR.h >= CR.H - .5;
+  return !full && px > x && px < x+w && py > y && py < y+h ? 'move' : 'new';
+}
+const cropPos = e => { const r = cropCv.getBoundingClientRect(); return [e.clientX - r.left, e.clientY - r.top]; };
+const toPic = (px, py) => { const f = cropFit(); return [clampN((px-f.ox)/f.s, 0, CR.W), clampN((py-f.oy)/f.s, 0, CR.H)]; };
+const CURSOR = {nw:'nwse-resize', se:'nwse-resize', ne:'nesw-resize', sw:'nesw-resize', n:'ns-resize', s:'ns-resize', e:'ew-resize', w:'ew-resize', move:'move', new:'crosshair'};
+cropCv.addEventListener('pointerdown', e => {
+  if (!CR.img || e.button > 0 || CR.drag) return;
+  e.preventDefault(); cropCv.focus({preventScroll:true}); cropCv.setPointerCapture(e.pointerId);
+  const [px,py] = cropPos(e), [ix,iy] = toPic(px,py);
+  CR.drag = {id: e.pointerId, part: cropHit(px, py, e.pointerType !== 'mouse'), px, py, ix, iy, box: {x:CR.x, y:CR.y, w:CR.w, h:CR.h}, moved: false};
+});
+cropCv.addEventListener('pointermove', e => {
+  if (!CR.img) return;
+  const [px,py] = cropPos(e), D = CR.drag;
+  if (!D){ cropCv.style.cursor = CURSOR[cropHit(px, py, false)]; return; }
+  if (e.pointerId !== D.id) return;
+  if (!D.moved && Math.hypot(px-D.px, py-D.py) < 3) return;
+  D.moved = true;
+  const [ix,iy] = toPic(px,py), B = D.box, r = cropRatio();
+  if (D.part === 'move'){ setBox(B.x + ix - D.ix, B.y + iy - D.iy, B.w, B.h); return; }
+  const P = D.part;
+  if (P === 'new' || P.length === 2){           // a corner: the opposite corner stays
+    const ax = P === 'new' ? D.ix : P.includes('w') ? B.x + B.w : B.x;
+    const ay = P === 'new' ? D.iy : P.includes('n') ? B.y + B.h : B.y;
+    let sx = P === 'new' ? (ix < ax ? -1 : 1) : P.includes('w') ? -1 : 1;
+    let sy = P === 'new' ? (iy < ay ? -1 : 1) : P.includes('n') ? -1 : 1;
+    const mw = Math.max(minW(), sx < 0 ? ax : CR.W - ax), mh = Math.max(minH(), sy < 0 ? ay : CR.H - ay);
+    let w = Math.max((ix-ax)*sx, minW()), h = Math.max((iy-ay)*sy, minH());
+    if (r){ w = Math.max(w, h*r); w = Math.min(w, mw, mh*r); w = Math.max(w, minW(), minH()*r); h = w/r; }
+    else { w = Math.min(w, mw); h = Math.min(h, mh); }
+    setBox(sx < 0 ? ax - w : ax, sy < 0 ? ay - h : ay, w, h);
+    return;
+  }
+  let x0 = B.x, y0 = B.y, x1 = B.x + B.w, y1 = B.y + B.h;       // a side
+  if (P === 'w') x0 = clampN(ix, 0, x1 - minW());
+  if (P === 'e') x1 = clampN(ix, x0 + minW(), CR.W);
+  if (P === 'n') y0 = clampN(iy, 0, y1 - minH());
+  if (P === 's') y1 = clampN(iy, y0 + minH(), CR.H);
+  let w = x1 - x0, h = y1 - y0;
+  if (r && (P === 'e' || P === 'w')){
+    w = Math.max(Math.min(w, CR.H*r), minW(), minH()*r); h = w/r;
+    setBox(P === 'w' ? x1 - w : x0, B.y + B.h/2 - h/2, w, h);
+  } else if (r){
+    h = Math.max(Math.min(h, CR.W/r), minH(), minW()/r); w = h*r;
+    setBox(B.x + B.w/2 - w/2, P === 'n' ? y1 - h : y0, w, h);
+  } else setBox(x0, y0, w, h);
+});
+['pointerup','pointercancel','lostpointercapture'].forEach(n => cropCv.addEventListener(n, e => { if (CR.drag && e.pointerId === CR.drag.id) CR.drag = null; }));
+function setShape(v){ document.querySelector(`input[name=cropShape][value="${v}"]`).checked = true; }
+document.querySelectorAll('input[name=cropShape]').forEach(e => e.addEventListener('change', () => { CR.swap = false; if (CR.img) applyRatio(cropRatio()); }));
+$('#cropSwap').onclick = () => {
+  if (!CR.img) return;
+  const cx = CR.x + CR.w/2, cy = CR.y + CR.h/2, area = CR.w*CR.h;
+  CR.swap = !CR.swap;
+  if (cropRatio()) return applyRatio(cropRatio(), area);
+  const k = Math.min(1, CR.W/CR.h, CR.H/CR.w), w = CR.h*k, h = CR.w*k;
+  setBox(cx - w/2, cy - h/2, w, h);
+};
+$('#cropTrim').onclick = () => { const t = CR.trim; if (!t) return; setShape('free'); CR.swap = false; setBox(t.x, t.y, t.w, t.h); };
+$('#cropFull').onclick = () => { if (!CR.img) return; setShape('free'); CR.swap = false; setBox(0, 0, CR.W, CR.H); };
+function cropApply(){
+  if (!CR.img) return;
+  const b = intBox();
+  saveCrop(b.w >= CR.W && b.h >= CR.H ? null : {...b, width: CR.W, height: CR.H, only: !!(curCrop() || {}).only,
+    shape: document.querySelector('input[name=cropShape]:checked').value, swap: !!CR.swap});
+  cropDlg.close(); refreshEst();
+}
+$('#cropApply').onclick = cropApply;
+$('#cropCancel').onclick = () => cropDlg.close();
+cropDlg.addEventListener('close', () => { CR.on = false; CR.img = null; CR.drag = null; });
+// its own keys only: nothing typed here reaches the app's shortcuts
+cropDlg.addEventListener('keydown', e => {
+  e.stopPropagation();
+  if (e.key === 'Escape'){ e.preventDefault(); cropDlg.close(); return; }
+  if (e.key === 'Enter' && e.target.tagName !== 'BUTTON'){ e.preventDefault(); cropApply(); return; }
+  const d = {ArrowLeft:[-1,0], ArrowRight:[1,0], ArrowUp:[0,-1], ArrowDown:[0,1]}[e.key];
+  if (d && CR.img){
+    e.preventDefault();
+    const sx = e.shiftKey ? 1 : Math.max(1, Math.round(CR.W/100)), sy = e.shiftKey ? 1 : Math.max(1, Math.round(CR.H/100));
+    setBox(CR.x + d[0]*sx, CR.y + d[1]*sy, CR.w, CR.h);
+  }
+});
+new ResizeObserver(() => cropDraw()).observe($('#cropStage'));
+$('#btnCrop').onclick = async () => {
+  if (CR.on) return;
+  const fr = ((st.batch && st.batch.frames) || []).filter(f => f.accepted);
+  CR.on = true; CR.img = null; CR.lines = []; CR.trim = null; CR.swap = false;
+  const g = cropCv.getContext('2d'); g.setTransform(1,0,0,1,0,0); g.clearRect(0, 0, cropCv.width, cropCv.height);
+  $('#cropWait').style.display = ''; $('#cropWait').textContent = 'Loading the picture\u2026';
+  $('#cropName').textContent = ''; $('#cropSize').textContent = ''; $('#cropWarn').textContent = '';
+  const ready = v => ['cropApply','cropTrim','cropFull','cropSwap'].forEach(id => $('#'+id).disabled = !v);
+  ready(false); setShape('free');
+  cropDlg.showModal(); cropCv.focus({preventScroll:true});
+  const token = CR.token = {};
+  try {
+    try { await histP; } catch(e){}
+    const r = await api('/api/crop_view', {frames: expFrames(fr), out_dir: $('#expDir').value, folder: st.sess ? st.sess.folder : '', options: expOptions()});
+    const img = new Image(); img.src = r.image; await img.decode();
+    if (!CR.on || CR.token !== token) return;
+    Object.assign(CR, {img, W: r.width, H: r.height, lines: r.lines, trim: r.trim});
+    const c = curCrop(), same = c && c.width === r.width && c.height === r.height;
+    Object.assign(CR, same ? {x:c.x, y:c.y, w:c.w, h:c.h, swap: !!c.swap} : {x:0, y:0, w:r.width, h:r.height});
+    if (same && c.shape) setShape(c.shape);
+    $('#cropName').textContent = `${r.name} \u00b7 ${r.width} \u00d7 ${r.height} px` +
+      (r.own ? ' \u00b7 its own size or framing: the crop is for Base + meteors only' : '') + (r.note ? ' \u00b7 ' + r.note : '') +
+      (c && !same ? ' \u00b7 your earlier crop was drawn on another picture size: draw it again' : '');
+    $('#cropWait').style.display = 'none'; ready(true); $('#cropTrim').disabled = !r.trim; cropDraw();
+  } catch(e){ if (CR.token === token) $('#cropWait').textContent = e.message; }
+};
 $('#btnBaseSub').onclick = () => { if (st.info){ $('#expBase').value = st.info.path; $('#expBase').dispatchEvent(new Event('change')); } };
 let fbTarget = null;
 let fbDir = false, fbCur = '';   // fbDir: folder-picking mode (a "Choose this folder" button, files are not selectable)
@@ -1203,7 +1445,7 @@ async function loadHist_(auto){
     ch.forEach(c => { g.fillStyle = col[c] + '66'; g.strokeStyle = col[c]; g.beginPath(); g.moveTo(0,H);
       h[c].forEach((v,i) => g.lineTo(i*W/(n-1), H - v/mx*(H-4))); g.lineTo(W,H); g.fill(); });
     g.globalCompositeOperation = 'source-over';
-    $('#histInfo').textContent = (sv.stretch > 0 ? 'Stretched' : 'Linear') + ' ' + (base ? 'base' : 'reference') +
+    $('#histInfo').textContent = (sv.stretch > 0 ? 'Stretched' : 'Linear') + ' ' + (h.judged_on || (base ? 'base' : 'reference')) +
       ` · median ${h.median.map(x=>x.toFixed(4)).join(' / ')} (${h.median.map(x=>Math.round(x*BL)).join(' / ')} of 65535) · clipped high ${(Math.max(...h.clipped_high)*100).toFixed(2)}%`;
     refreshEst(); schedulePreview();
     if (expTouched){ expTouched = false; expPreviewSoon(); } else if ($('#stretch').value === 'export') expPreviewSoon();
@@ -1930,7 +2172,7 @@ window.addEventListener('keydown', e => {
     if (e.key === 'Enter'){ fgClose(); return; }
   }
   if (e.key === 'Escape' && st.pickMode && !$('#fb').open && !$('#help').open && !$('#settings').open){ setPick(false); return; }
-  if (['INPUT','SELECT','TEXTAREA'].includes(document.activeElement.tagName) || $('#fb').open || $('#help').open || $('#settings').open) return;
+  if (['INPUT','SELECT','TEXTAREA'].includes(document.activeElement.tagName) || $('#fb').open || $('#help').open || $('#settings').open || $('#cropDlg').open) return;
   if (e.key === '?'){ e.preventDefault(); $('#help').showModal(); return; }
   if ((e.metaKey || e.ctrlKey) && !e.altKey){
     const k = e.key.toLowerCase();
@@ -2054,7 +2296,7 @@ function showSettings(d){
 }
 // ---- remembered settings: every box, tick and choice on the page is kept across restarts.
 // Kept on the server (the desktop window keeps no browser storage). A folder's own saved export settings still win when it is opened.
-const PREF_SKIP = new Set(['fbPath','askVal','savePath','saveOver','maskPath','cacheDir','cacheMove','expOver','batchForce','remImg',
+const PREF_SKIP = new Set(['expCropOnly','fbPath','askVal','savePath','saveOver','maskPath','cacheDir','cacheMove','expOver','batchForce','remImg',
   'expBlack','expStrength','fgOn','fgMargin','cMode','cGain','cSat','cSm','cCore']);   // dialogs, one-off ticks, per-data and per-meteor values
 const prefEls = () => [...document.querySelectorAll('input[id], select[id]')].filter(e => !PREF_SKIP.has(e.id) && !e.closest('#settings'));
 let prefTimer = null, prefReady = false;
