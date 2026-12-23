@@ -1,4 +1,4 @@
-"""The "All meteors" window's "Real look": the meteors blended onto the picture as the export writes them,
+"""The "Select Meteors" window's "Real look": the meteors blended onto the picture as the export writes them,
 at preview size.
 
 Each sub is read once, in the background.  What is kept of it is only the pixels of its meteor layer that
@@ -80,7 +80,7 @@ class Look:
                 al = align_mod.align_to_base(frame_ref, pic, meta, (*base_key, ref_id))
             if al is None or not al.ok:
                 pic, al, base_key = None, None, None
-                self.note = "Your base picture could not be lined up, so this shows the picture from your scan."
+                self.note = "Your substitute background could not be lined up, so this shows the picture from your scan."
             else:
                 if pic.shape[0] != C:
                     pic = np.repeat(pic, C, 0)

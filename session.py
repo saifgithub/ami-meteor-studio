@@ -273,8 +273,16 @@ class Session:
         with self.lock:
             rec = {**rec, "t": time.time()}
             self.dir.mkdir(parents=True, exist_ok=True)
+            line = json.dumps(rec) + "\n"
+            try:                       # a line cut short by a crash must not swallow this record
+                with open(self.scan_file, "rb") as f:
+                    f.seek(-1, os.SEEK_END)
+                    if f.read(1) != b"\n":
+                        line = "\n" + line
+            except OSError:
+                pass
             with open(self.scan_file, "a", encoding="utf-8") as f:
-                f.write(json.dumps(rec) + "\n")
+                f.write(line)
                 f.flush()
                 os.fsync(f.fileno())
             self.scan[rec["name"]] = rec

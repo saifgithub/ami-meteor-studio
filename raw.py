@@ -297,7 +297,7 @@ def load(path, algorithm: str = "AHD", srgb: bool = True, hot: bool = True) -> n
 
 
 # ======================================================================================
-# a raw file as an ordinary photo (for "Put it on a photo")
+# a raw file as an ordinary photo (for "Create Composite")
 # ======================================================================================
 _TURN = {3: 3, 5: 8, 6: 6}      # LibRaw "flip" -> EXIF orientation
 

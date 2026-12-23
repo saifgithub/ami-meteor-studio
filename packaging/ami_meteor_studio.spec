@@ -15,7 +15,7 @@ assert TARGET_ARCH in ("arm64", "x86_64"), TARGET_ARCH
 hidden = (
     collect_submodules("uvicorn")            # loops/protocols/lifespan are imported by name
     + collect_submodules("webview")
-    + ["app", "align", "scan", "reference", "register", "session", "detect", "colour", "export", "finish", "formats", "xisf",
+    + ["app", "align", "scan", "reference", "register", "session", "detect", "colour", "estimate", "export", "finish", "formats", "xisf",
        "meteor_layer", "meteor_view", "composite", "cutout", "PIL.ImageCms", "paths", "raw", "rawpy", "lz4.block", "lz4.frame", "zstandard"]
 )
 for opt in ("lz4", "zstandard", "rawpy"):      # optional: bundle them if the build venv has them

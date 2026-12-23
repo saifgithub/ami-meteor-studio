@@ -297,7 +297,7 @@ kbd{font-family:var(--mono);font-size:10px;border:1px solid var(--line);border-r
         <canvas id="profCv" title="Brightness along the selected streak. Put the ends (dashed lines) where the curve drops into the shaded noise band (±2 sigma); outside that it is only noise."></canvas>
       </div>
       <div class="sortrow"><label>Sort</label><select class="sortSel" title="Order the list by time of capture or by score (brightness, length and fit to the radiant)"><option value="time">time</option><option value="score">score</option></select></div>
-      <div class="sec"><div class="row" style="margin:0"><button id="btnMet2" style="flex:1" title="See every meteor of the folder on one picture and choose which ones to export" disabled>All meteors&hellip;</button></div></div>
+      <div class="sec"><div class="row" style="margin:0"><button id="btnMet2" style="flex:1" title="See every meteor of the folder on one picture and choose which ones to export" disabled>Select Meteors&hellip;</button></div></div>
       <div id="list" title="Streaks in this frame: click one to select it, tick to accept or reject"></div>
       <details class="sec" id="remDet"><summary title="Paint accepted streaks out of the image, for a single sub or a stack that kept a trail">Remove streaks from this image</summary>
         <div class="hint">Replaces pixels under accepted streaks with local background and matching noise, for single subs or a stack that kept a trail. Anything underneath, stars included, is replaced too.</div>
@@ -325,6 +325,8 @@ kbd{font-family:var(--mono);font-size:10px;border:1px solid var(--line);border-r
         <div class="row" title="Leave empty to use every image file in the folder; otherwise a pattern such as *.xisf"><label>Files</label><input type="text" id="batchPat" style="width:170px" title="Optional file pattern, for example *.fits or light_*.xisf" placeholder="all images, or e.g. *.fits"></div>
         <div class="row" title="Scan every frame again, even those already scanned with the same settings"><label>Rescan all</label><input type="checkbox" id="batchForce" title="Scan every frame again, even those already scanned with the same settings. If you edited frames, you are asked whether to keep those edits or start fresh."></div>
         <div class="row"><button class="primary" id="btnBatch" style="flex:1" title="Scan every frame in the folder for meteor streaks, using the chosen reference">Scan folder</button><button id="btnRescore" title="Re-rank and re-flag the saved scan with a radiant, without scanning again">Re-score</button><button id="btnBatchOpen" title="Load the saved session of this folder without scanning">Open folder</button><button class="danger" id="btnBatchStop" disabled title="Stop the running scan right now. Frames already finished are kept; frames being scanned are dropped.">Stop scan</button></div>
+        <div id="preBox" style="display:none;margin:0 0 6px"><div class="hint" id="preMsg"></div><div class="hint" id="preWarn" style="color:#f2a33e"></div>
+          <div class="row" id="tryRow" style="margin:4px 0 0"><button id="btnTry"></button><span class="hint" id="tryHint" style="flex:1"></span></div></div>
         <div class="bar"><div id="batchBar"></div></div>
         <div class="msg" id="batchMsg"></div>
         <div class="hint" id="sessInfo" style="margin-top:6px;word-break:break-all"></div>
@@ -353,17 +355,17 @@ kbd{font-family:var(--mono);font-size:10px;border:1px solid var(--line);border-r
           <label id="chCustomLbl" style="display:none" title="Your own ticks under Advanced"><input type="radio" name="expChoice" id="chCustom"><span>Custom</span></label>
         </div>
         <div class="hint" id="choiceDesc"></div>
-        <div class="sec" id="mopBox" style="border:1px solid var(--line,#2a2f36);border-radius:6px;padding:8px;margin:8px 0">
-          <b>Meteors on your picture</b>
-          <div class="hint">Leave this empty to use the master from your scan. Or give another picture of the same sky, for example your finished PixInsight picture, and the meteors go onto that.</div>
-          <div class="row" title="The picture the meteors are added onto for Base + meteors: your stacked master, your finished picture (any size, cropped or rotated, even a stretched JPEG/PNG: the meteors are lined up to it by its stars), or one chosen sub. Empty: the set's median reference"><input type="text" id="expBase" style="flex:1" placeholder="your finished picture, master or a sub (empty = the set's median reference)"><button id="btnBaseBrowse" title="Choose your stacked master as the base">Browse</button><button id="btnBaseSub" title="Use the sub-frame open in the viewer as the base instead of a master">Selected sub</button></div>
+        <details class="sec" id="mopBox" style="border:1px solid var(--line,#2a2f36);border-radius:6px;padding:4px 8px;margin:8px 0">
+          <summary title="Add the meteors to a picture you edited yourself"><b>Substitute Background</b> <span class="hint" id="mopOn" style="word-break:break-all"></span></summary>
+          <div class="hint">Already edited your master in PixInsight or Photoshop? Choose it here and the meteors are added to it. It must show the same sky. Otherwise leave this empty.</div>
+          <div class="row" title="The picture the meteors are added onto for Base + meteors: your stacked master, your finished picture (any size, cropped or rotated, even a stretched JPEG/PNG: the meteors are lined up to it by its stars), or one chosen sub. Empty: the master from your scan"><input type="text" id="expBase" style="flex:1" placeholder="your edited picture (usually empty)"><button id="btnBaseBrowse" title="Choose the picture the meteors are added to">Browse</button><button id="btnBaseSub" title="Use the sub-frame open in the viewer as the background">Selected sub</button></div>
           <div class="msg" id="baseMsg" title="Any picture of the same sky works: another size, cropped, rotated, even a stretched JPEG or PNG. The meteors are lined up to it by its stars."></div>
-        </div>
-        <div class="row"><button id="btnMet" title="See every meteor on your picture and choose which ones to export" disabled>All meteors&hellip;</button><span class="hint" id="metLeft" style="flex:1"></span></div>
+        </details>
+        <div class="row"><button id="btnMet" title="See every meteor on your picture and choose which ones to export" disabled>Select Meteors&hellip;</button><span class="hint" id="metLeft" style="flex:1"></span></div>
         <div class="row" id="cropRow"><button id="btnCrop" title="Draw a box on the picture: the stretched pictures are cut to it. Your files are not changed">Crop&hellip;</button><span class="hint" id="cropText" style="flex:1">Full picture</span><button id="btnCropReset" title="Back to the full picture" disabled>Reset</button></div>
         <div id="cropLinRow" style="display:none;margin:0 0 6px"><label title="Off: only the stretched pictures are cropped. On: the linear files and the mask are cut to the same box"><input type="checkbox" id="expCropLin"> Crop the linear files too</label>
           <div class="hint">Leave this off if you will use them with a full-size master.</div></div>
-        <div class="row"><button id="btnComp" title="Lay the finished meteor picture over a completely different photo: a rock, a person, a night landscape" disabled>Put it on a photo&hellip;</button><span class="hint" id="compWhy" style="flex:1"></span></div>
+        <div class="row"><button id="btnComp" title="Lay the finished meteor picture over a completely different photo: a rock, a person, a night landscape" disabled>Create Composite&hellip;</button><span class="hint" id="compWhy" style="flex:1"></span></div>
         <input type="hidden" id="expCrops"><input type="hidden" id="expComp">
         <details open><summary title="How the stretched pictures are brightened. The viewer can preview it live (Display > Stretch > Export stretch).">Shared stretch</summary>
           <div class="row" title="Black point on a 16-bit scale, whole numbers 0 to 65535 (0 to 255 would be far too coarse: in linear astro data the sky sits around 1% of full scale, a few hundred on this scale). One number is used for all channels; three separated by commas are R, G, B. Empty = automatic."><label>Black (0-65535)</label><input type="text" id="expBlack" style="width:130px" placeholder="auto"><button id="btnBlackPick" title="Click an empty patch of sky in the image to set the black point from it (Esc cancels)">Pick</button><button id="btnStrAuto" title="Automatic black point, sky brightness 20%">Auto</button></div>
@@ -371,7 +373,7 @@ kbd{font-family:var(--mono);font-size:10px;border:1px solid var(--line);border-r
           <div class="row" title="How bright the sky background becomes in the stretched pictures. The stretch factor is solved from this and the black point."><label>Sky brightness</label><input type="range" id="expSkyR" title="Drag to set how bright the sky background becomes in stretched pictures (typically 15-30%)" min="5" max="50" step="1" value="20" style="flex:1"><input type="number" id="expSky" title="Sky brightness in percent (typically 15-30)" min="1" max="90" step="1" value="20" style="width:56px"><span class="hint">%</span></div>
           <input type="hidden" id="expStrength">
           <div class="hint" id="strInfo" style="margin:-2px 0 6px">stretch factor: -</div>
-          <canvas id="hist" title="Histogram of the base image with the black point marked" width="300" height="90" style="width:100%;height:90px;background:#0b0d10;border:1px solid var(--line);border-radius:4px"></canvas>
+          <canvas id="hist" title="Histogram of the picture, with the black point marked" width="300" height="90" style="width:100%;height:90px;background:#0b0d10;border:1px solid var(--line);border-radius:4px"></canvas>
           <div class="hint" id="histInfo"></div>
         </details>
         <input type="hidden" id="expFinish">
@@ -400,7 +402,7 @@ kbd{font-family:var(--mono);font-size:10px;border:1px solid var(--line);border-r
           <label><input type="checkbox" id="oRecipe" title="Write a text file with step-by-step PixelMath instructions to add the meteors onto your master"> PixelMath recipe</label>
         </div>
         <div class="row"><label>Linear format</label><select id="expLin" title="File type for the linear outputs. XISF is best for PixInsight; FITS and 32-bit TIFF open in most programs."><option value="xisf">XISF</option><option value="fits">FITS</option><option value="tiff">TIFF (32-bit)</option></select></div>
-        <div class="row" title="Lossless compression: smaller files, a little slower to write"><label>Compress layers</label><input type="checkbox" id="expCompL" checked title="Compress the per-frame layer files (they are mostly black, so they shrink a lot)"><label style="flex:none">composites</label><input type="checkbox" id="expCompC" title="Also compress the combined, base, clean master and lined-up sub files (smaller, slower to write and open)"></div>
+        <div class="row" title="Lossless compression: smaller files, a little slower to write"><label>Compress layers</label><input type="checkbox" id="expCompL" checked title="Compress the per-frame layer files (they are mostly black, so they shrink a lot)"><label style="flex:none">big pictures</label><input type="checkbox" id="expCompC" title="Also compress the full-size pictures: combined meteors, base with meteors, clean master and lined-up subs (smaller, slower to write and open)"></div>
         <div class="row"><label>Stretched format</label><select id="expStr" title="File type for stretched pictures: JPEG is small and easy to share; 16-bit PNG or TIFF keep more tonal detail for further editing"><option value="jpeg">JPEG</option><option value="png16">PNG 16-bit</option><option value="tiff16">TIFF 16-bit</option></select></div>
         <div class="row" title="Stretched pictures only: equalise the sky background and make the stars white before stretching. Linear files are never changed"><label>Neutral background/white balance</label><input type="checkbox" id="expNeutral" checked></div>
         <div class="row"><label>Colour</label><select id="expColour" title="Meteor colour in the exports. None keeps the raw data; Auto balances the colour using the sky; Auto + manual also applies the per-meteor settings from the Colour panel in the Meteors tab."><option value="none">None (raw)</option><option value="auto">Auto</option><option value="manual" selected>Auto + manual</option></select></div>
@@ -461,8 +463,8 @@ kbd{font-family:var(--mono);font-size:10px;border:1px solid var(--line);border-r
   <div class="sec" style="display:flex;justify-content:flex-end;gap:6px;border:0"><span class="hint" style="flex:1" id="fbMsg"></span><button class="primary" id="fbChoose" style="display:none" title="Use the folder shown above">Choose this folder</button><button id="fbClose" title="Close without choosing">Cancel</button></div>
 </dialog>
 
-<dialog id="compDlg" aria-label="Put it on a photo">
-  <div class="crophead"><h2>Put it on a photo</h2><span class="hint" id="compPhotoName" style="flex:1"></span><button id="compClose" title="Close (Esc). Your placing is remembered">Close</button></div>
+<dialog id="compDlg" aria-label="Create Composite">
+  <div class="crophead"><h2>Create Composite</h2><span class="hint" id="compPhotoName" style="flex:1"></span><button id="compClose" title="Close (Esc). Your placing is remembered">Close</button></div>
   <div class="compbody">
     <div id="compStage"><canvas id="compCv" tabindex="0" aria-label="The photo with the meteor picture on it. Drag the picture to move it, a corner to resize, the round handle to turn. Arrow keys move it."></canvas>
       <div id="compWait"><span id="compWaitText"></span></div></div>
@@ -532,8 +534,8 @@ kbd{font-family:var(--mono);font-size:10px;border:1px solid var(--line);border-r
   <div class="cropfoot"><button id="cropTrim" title="Cut away the empty edges">Trim edges</button><button id="cropFull" title="Back to the full picture">Reset</button><span style="flex:1"></span><button id="cropCancel" title="Close and keep the crop as it was (Esc)">Cancel</button><button class="primary" id="cropApply" title="Use this crop (Enter)">Apply</button></div>
 </dialog>
 
-<dialog id="metDlg" aria-label="All meteors">
-  <div class="crophead"><h2>All meteors</h2><span class="hint" id="metName"></span></div>
+<dialog id="metDlg" aria-label="Select Meteors">
+  <div class="crophead"><h2>Select Meteors</h2><span class="hint" id="metName"></span></div>
   <div class="croptools">
     <div class="seg" role="radiogroup" aria-label="How to show the meteors">
       <label title="Where each meteor is"><input type="radio" name="metMode" value="lines" checked><span>Lines</span></label>
@@ -587,19 +589,19 @@ kbd{font-family:var(--mono);font-size:10px;border:1px solid var(--line);border-r
     <p>XISF, FITS, TIFF and camera raw files (ARW, CR2, CR3, NEF, DNG, RAF, ORF, RW2) are accepted; raw subs are lined up by the app, and stay untouched. In PixInsight's WBPP, the registered output (for example the <code>_c_d_r</code> files) is what you want; any file names work.</p>
     <h4>Getting started</h4>
     <ol>
-      <li><b>Batch.</b> <i>Browse</i> to the folder of subs. Choose the <b>Reference</b>: <b>Median</b> (the app makes it from your subs) or <b>Master</b> (your own stacked master). Press <b>Scan folder</b>, or <b>Open folder</b> to reload a saved scan.</li>
+      <li><b>Batch.</b> <i>Browse</i> to the folder of subs. Choose the <b>Reference</b>: <b>Median</b> (the app makes it from your subs) or <b>Master</b> (your own stacked master). Press <b>Scan folder</b>, or <b>Open folder</b> to reload a saved scan. The line under the buttons says how long it will take and what it needs. A stopped scan (Stop, quit, power cut) carries on where it was at the next <b>Scan folder</b>.</li>
       <li><b>Review.</b> Click a frame in the list. In <b>Meteors</b>, go through each streak: <kbd>A</kbd> accept, <kbd>R</kbd> reject, drag the round end handles or press <kbd>E</kbd> to fit the ends, <kbd>D</kbd> to draw one that was missed. The profile shows brightness along the line: put the ends where the curve drops into the shaded noise band.</li>
       <li><b>Colour (optional).</b> Open the <b>Colour</b> panel for the selected meteor. Choose <i>Manual</i> for sliders; the before/after preview shows the effect.</li>
-      <li><b>Export.</b> Choose the output folder and what you want: <b>Finished picture</b>, <b>For editing</b> or <b>Everything</b> (single items are under <b>Advanced</b>). The base picture can be your master or a <i>Selected sub</i>. Set the <b>Shared stretch</b>: <i>Black</i> (use <i>Pick</i> on an empty patch of sky) and the <i>Sky brightness</i> slider; the viewer shows the result live. Then <b>Export all frames</b>.</li>
+      <li><b>Export.</b> Choose the output folder and what you want: <b>Finished picture</b>, <b>For editing</b> or <b>Everything</b> (single items are under <b>Advanced</b>). To add the meteors to a picture you edited yourself, open <b>Substitute Background</b> (otherwise leave it closed). Set the <b>Shared stretch</b>: <i>Black</i> (use <i>Pick</i> on an empty patch of sky) and the <i>Sky brightness</i> slider; the viewer shows the result live. Then <b>Export all frames</b>.</li>
     </ol>
     <h4>Crop</h4>
     <p style="margin:4px 0">In <b>Export</b>, press <b>Crop&hellip;</b> and drag the box, its sides or corners. Pick a shape if you like, or press <b>Trim edges</b> to cut away empty borders. Arrow keys move the box (with Shift: 1 pixel), <kbd>Enter</kbd> applies, <kbd>Esc</kbd> cancels. The stretched pictures are cut to the box; your own files are not changed. Linear files stay full size, so they fit a full-size master: tick <b>Crop the linear files too</b> if you want them cut as well.</p>
-    <h4>Put it on a photo</h4>
-    <p style="margin:4px 0">In <b>Export</b>, press <b>Put it on a photo&hellip;</b> to lay your finished meteor picture over a completely different photo (JPEG, PNG, TIFF, raw, or HEIC on a Mac). Drag the picture to move it, a corner to resize it, the round handle to turn it (<kbd>Shift</kbd>: steps of 15&deg;). Drag outside it, or hold <kbd>Space</kbd>, to move the view; scroll or pinch to zoom. <b>Brightness</b>, <b>Warmth</b>, <b>Saturation</b> and <b>Night</b> change the photo. Then <b>Crop&hellip;</b> if you like, and <b>Save picture</b>: <code>stretched/composite</code> in your export folder. <b>Blend</b> suits photos with a dark, empty sky. <b>Cut-out</b> replaces the photo's sky: the app makes a first guess, and you correct it with <b>Paint</b>: brush <b>Sky</b> or <b>Keep photo</b> (size: <kbd>[</kbd> <kbd>]</kbd>; undo: <kbd>Cmd</kbd>/<kbd>Ctrl</kbd>+<kbd>Z</kbd>; move the view: right-drag or hold <kbd>Space</kbd>). <b>Show mask</b> tints the sky part, <b>Soft edge</b> softens the join, <b>Guess again</b> starts over. Fine hair and thin branches will not be perfect.</p>
-    <h4>All meteors</h4>
-    <p style="margin:4px 0">In <b>Export</b> or <b>Meteors</b>, press <b>All meteors&hellip;</b> to see every accepted meteor on your picture. Click a meteor, or its tick in the list, to leave it out of the export; click again to take it back. It stays accepted, and your choice is remembered for the folder. <b>Real look</b> shows the meteors as the export will write them. Scroll or pinch to zoom, drag to move, <b>Fit</b> to see it all. <kbd>&uarr;</kbd><kbd>&darr;</kbd> move in the list, <kbd>Space</kbd> ticks, <kbd>Esc</kbd> closes. <b>Open sub</b> takes you to that sub.</p>
+    <h4>Create Composite</h4>
+    <p style="margin:4px 0">In <b>Export</b>, press <b>Create Composite&hellip;</b> to lay your finished meteor picture over a completely different photo (JPEG, PNG, TIFF, raw, or HEIC on a Mac). Drag the picture to move it, a corner to resize it, the round handle to turn it (<kbd>Shift</kbd>: steps of 15&deg;). Drag outside it, or hold <kbd>Space</kbd>, to move the view; scroll or pinch to zoom. <b>Brightness</b>, <b>Warmth</b>, <b>Saturation</b> and <b>Night</b> change the photo. Then <b>Crop&hellip;</b> if you like, and <b>Save picture</b>: <code>stretched/composite</code> in your export folder. <b>Blend</b> suits photos with a dark, empty sky. <b>Cut-out</b> replaces the photo's sky: the app makes a first guess, and you correct it with <b>Paint</b>: brush <b>Sky</b> or <b>Keep photo</b> (size: <kbd>[</kbd> <kbd>]</kbd>; undo: <kbd>Cmd</kbd>/<kbd>Ctrl</kbd>+<kbd>Z</kbd>; move the view: right-drag or hold <kbd>Space</kbd>). <b>Show mask</b> tints the sky part, <b>Soft edge</b> softens the join, <b>Guess again</b> starts over. Fine hair and thin branches will not be perfect.</p>
+    <h4>Select Meteors</h4>
+    <p style="margin:4px 0">In <b>Export</b> or <b>Meteors</b>, press <b>Select Meteors&hellip;</b> to see every accepted meteor on your picture. Click a meteor, or its tick in the list, to leave it out of the export; click again to take it back. It stays accepted, and your choice is remembered for the folder. <b>Real look</b> shows the meteors as the export will write them. Scroll or pinch to zoom, drag to move, <b>Fit</b> to see it all. <kbd>&uarr;</kbd><kbd>&darr;</kbd> move in the list, <kbd>Space</kbd> ticks, <kbd>Esc</kbd> closes. <b>Open sub</b> takes you to that sub.</p>
     <h4>Finishing touches</h4>
-    <p style="margin:4px 0">In <b>Export</b>, open <b>Finishing touches</b> to set the colour strength (<b>Saturation</b>) and the brightness <b>curve</b> of the finished picture. Click the curve to add a point, drag to move it, double-click or <kbd>Delete</kbd> to remove it; arrow keys nudge. Or pick a preset. To watch it, press <b>See it on the picture&hellip;</b> (All meteors, Real look) and hold <b>Before</b> to compare. It changes the stretched <b>Base + meteors</b> only. Remembered for each folder.</p>
+    <p style="margin:4px 0">In <b>Export</b>, open <b>Finishing touches</b> to set the colour strength (<b>Saturation</b>) and the brightness <b>curve</b> of the finished picture. Click the curve to add a point, drag to move it, double-click or <kbd>Delete</kbd> to remove it; arrow keys nudge. Or pick a preset. To watch it, press <b>See it on the picture&hellip;</b> (Select Meteors, Real look) and hold <b>Before</b> to compare. It changes the stretched <b>Base + meteors</b> only. Remembered for each folder.</p>
     <h4>What the files are</h4>
     <ul>
       <li><b>Meteor layers</b>: one meteor-only picture per sub, on black.</li>
@@ -1011,9 +1013,9 @@ async function pollBatch(){
     const running = B.state === 'running';
     $('#btnBatch').disabled = running; $('#btnBatchStop').disabled = !running;
     $('#hdrStop').classList.toggle('on', running); $('#hdrScan').style.display = running ? '' : 'none';
-    if (running) $('#hdrScan').textContent = `Scanning ${Math.round((B.progress||0)*100)}%`;
+    if (running){ $('#hdrScan').textContent = `Scanning ${Math.round((B.progress||0)*100)}%` + (B.left ? ` · ${B.left}` : ''); preRes = null; renderPre(); }
     const el = B.started && running ? ` · ${Math.round(Date.now()/1000 - B.started)} s` : '';
-    msg('#batchMsg', (B.message||'') + el + (B.using ? ` · ${B.using}` : ''), B.state==='error'?'err':(B.state==='done'?'ok':''));
+    msg('#batchMsg', (B.message||'') + el + (running && B.carry ? ` · ${B.carry}` : '') + (running && B.left ? ` · ${B.left}` : '') + (B.using ? ` · ${B.using}` : ''), B.state==='error'?'err':(B.state==='done'?'ok':''));
     if (B.session) applySessionInfo(B.session);
     if (B.default_workers) $('#workersHint').textContent = `auto = ${B.default_workers}` + (B.workers ? ` · used ${B.workers}` : '');
     showOrientation(B);
@@ -1036,8 +1038,42 @@ function batchBody(extra){
   savePrefs();
   return {folder: $('#batchDir').value, pattern: $('#batchPat').value.trim(), force: $('#batchForce').checked,
     reference: refMode(), master: refMode()==='master' ? $('#batchMaster').value.trim() : '', workers: w > 0 ? w : null,
-    flip: $('#batchFlip').checked, register: $('#lineUp').checked ? 'auto' : 'off', ...(extra||{})};
+    flip: $('#batchFlip').checked, register: $('#lineUp').checked ? 'auto' : 'off', limit: tryFor === $('#batchDir').value.trim() ? tryLimit : 0, ...(extra||{})};
 }
+// ---- "before you start": how long, how much memory and cache space. Only a guide, it never stops a scan.
+let tryLimit = 0, tryFor = '', preKey = '', preSeen = '', preRes = null, preOffer = 100;
+function renderPre(){
+  const r = preRes, running = st.batch && st.batch.state === 'running';
+  const on = !running && r && r.lines && r.lines.length;
+  $('#preBox').style.display = on ? '' : 'none';
+  if (!on) return;
+  $('#preMsg').innerHTML = r.lines.map(esc).join('<br>');
+  $('#preWarn').textContent = (r.warnings || []).join(' ');
+  $('#tryRow').style.display = r.try || r.trying ? '' : 'none';
+  if (r.try){ preOffer = r.try.n; $('#btnTry').textContent = `Try ${r.try.n} subs first`; $('#tryHint').textContent = 'From the middle of the set, to see if you like the result.'; }
+  if (r.trying){ $('#btnTry').textContent = `Use all ${r.trying.of.toLocaleString('en-US')} subs`; $('#tryHint').textContent = 'Scan folder now does the try only.'; }
+}
+async function checkEstimate(){
+  const d = $('#batchDir').value.trim(), running = st.batch && st.batch.state === 'running';
+  if (tryLimit && tryFor !== d) tryLimit = 0;
+  if (!d || running){ preSeen = preKey = ''; preRes = null; renderPre(); return; }
+  const body = {folder: d, pattern: $('#batchPat').value.trim(), reference: refMode(), master: refMode() === 'master' ? $('#batchMaster').value.trim() : '',
+    workers: parseInt($('#batchWorkers').value, 10) > 0 ? parseInt($('#batchWorkers').value, 10) : null, flip: $('#batchFlip').checked,
+    force: $('#batchForce').checked, register: $('#lineUp').checked ? 'auto' : 'off', limit: tryLimit};
+  const key = JSON.stringify([body, lineRes && lineRes.register, st.batch && st.batch.folder, st.batch && st.batch.state]);
+  if (key !== preSeen){ preSeen = key; return; }     // wait until it stops changing
+  if (key === preKey || (lineRes && lineRes.message === 'Checking whether the subs are lined up…')) return;
+  preKey = key;
+  let r = null;
+  try { r = await api('/api/batch/estimate', body); } catch(e){}
+  if (key !== preKey) return;
+  preRes = r; renderPre();
+}
+setInterval(checkEstimate, 600);
+$('#btnTry').onclick = () => {
+  if (tryLimit) tryLimit = 0; else { tryLimit = preOffer; tryFor = $('#batchDir').value.trim(); }
+  preRes = null; preKey = preSeen = ''; renderPre(); checkEstimate(); checkEstimate();
+};
 // ---- one line under the reference choice: are the subs of this folder lined up?
 let lineKey = '', lineSeen = '', lineRes = null;
 function renderLineUp(){
@@ -1194,8 +1230,8 @@ function showChoice(){
   $('#chCustomLbl').style.display = id === 'chCustom' ? '' : 'none';
   let t = id === 'chCustom' ? 'Your own ticks (see Advanced).' : CHOICES[id].text;
   if (rollingNoBase() && id !== 'chCustom') t += id === 'chFinished'
-    ? ' This rolling-median scan has no common picture, so instead of the finished picture you get the meteors combined on black, and the sheet. Give a base picture below to get the finished one.'
-    : ' This rolling-median scan has no common picture: Base + meteors needs a base picture below.';
+    ? ' This rolling-median scan has no common picture, so instead of the finished picture you get the meteors combined on black, and the sheet. Choose a Substitute Background below to get the finished one.'
+    : ' This rolling-median scan has no common picture: Base + meteors needs a Substitute Background below.';
   $('#choiceDesc').textContent = t;
 }
 function applyChoice(){
@@ -1207,11 +1243,24 @@ function expFrames(frames){ return frames.map(f => ({path:f.path, name:f.name, t
 function gb(n){ return n >= 1e9 ? (n/1e9).toFixed(2)+' GB' : (n/1e6).toFixed(1)+' MB'; }
 let estTimer = null, lastEst = null;
 // Rolling median: the subs share no frame and there is no master, so Base + meteors is off unless you give a base file.
+// "Substitute Background" is closed until it is needed: it opens when a picture is chosen there, and after a
+// rolling-median scan (there is no common picture without one). Its title names the picture in use.
+let mopSeen = '', mopRolled = false, mopBad = '';      // mopBad: the chosen picture that did not match
+function syncMop(){
+  const v = $('#expBase').value.trim(), box = $('#mopBox');
+  $('#mopOn').textContent = v ? `· ${v === mopBad ? 'does not match' : 'in use'}: ${baseOf(v)}` : '';
+  if (v && v !== mopSeen) box.open = true;
+  mopSeen = v;
+  const rolled = rollingNoBase();
+  if (rolled && !mopRolled) box.open = true;
+  mopRolled = rolled || (mopRolled && !!v);
+}
 function syncBaseOpt(){
+  syncMop();
   const R = st.batch && st.batch.reference, off = !!(R && R.kind === 'rolling') && !$('#expBase').value.trim();
   const b = $('#oBase'); b.disabled = off; if (off) b.checked = false;
   $('#oBaseSt').disabled = off;
-  $('#oBaseLbl').title = off ? 'Off for a rolling-median scan: the subs are not registered and there is no master, so there is no common picture to add the meteors to. Export the layers and the meteors combined, or give a base file to turn it on.' : '';
+  $('#oBaseLbl').title = off ? 'Off for a rolling-median scan: the subs are not registered and there is no master, so there is no common picture to add the meteors to. Export the layers and the meteors combined, or choose a Substitute Background to turn it on.' : '';
   $('#oBaseLbl').style.opacity = off ? 0.45 : '';
 }
 function renderLeft(){
@@ -1307,6 +1356,7 @@ document.querySelectorAll('#expSec input, #expSec select').forEach(e => e.addEve
   if (e.id === 'expColour') updateColourPanel();
   else if (['expPad','expExt','expFeather'].includes(e.id)) schedulePreview();
   if (['expBlack','expSky','expSkyR'].includes(e.id)) skyLegacy = false;
+  if (e.id === 'expBase') syncMop();
   if (e.id === 'expBase'){ if (e.value.trim() && !$('#oBase').disabled) $('#oBase').checked = true; if (!e.value.trim()){ baseChecked = ''; msg('#baseMsg', ''); } else baseChecked = ''; }
   if (['expNeutral','expBase','expBlack','expSky','expSkyR'].includes(e.id)) expTouched = true;
   if (e.name === 'expChoice') applyChoice();
@@ -1529,7 +1579,7 @@ $('#btnCrop').onclick = () => openCrop({get: curCrop,
       name: `${r.name} \u00b7 ${r.width} \u00d7 ${r.height} px`,
       more: (r.own ? ' \u00b7 its own size or framing: the crop is for Base + meteors only' : '') + (r.note ? ' \u00b7 ' + r.note : '')};
   }});
-// ---- "Put it on a photo": the finished picture laid over a completely different photo.  The photo is the frame and
+// ---- "Create Composite": the finished picture laid over a completely different photo.  The photo is the frame and
 // never moves; the sky picture is placed, sized and turned on it.  Remembered per folder, like the crop.
 // The sums are composite.py's, done here on the previews: change both together.
 const COMP = {on:false, mode:'blend', matte:null};      // matte: the cut-out mask (see "cut-out" below)
@@ -1550,8 +1600,8 @@ function compWhy(){      // why there is no finished picture to put anywhere
   if (st.batch.state === 'running') return 'Wait until the scan has finished.';
   const fr = st.batch.frames || [];
   if (!fr.some(f => f.accepted)) return 'Accept at least one meteor first.';
-  if (!fr.some(f => f.accepted > (f.left_out || []).length)) return 'Every meteor is left out: tick one in All meteors.';
-  if (rollingNoBase()) return 'No finished picture: this rolling median scan needs a base picture (above).';
+  if (!fr.some(f => f.accepted > (f.left_out || []).length)) return 'Every meteor is left out: tick one in Select Meteors.';
+  if (rollingNoBase()) return 'No finished picture: this rolling median scan needs a Substitute Background (above).';
   return '';
 }
 function renderComp(){ const why = compWhy(); $('#btnComp').disabled = !!why; $('#compWhy').textContent = why; }
@@ -2142,7 +2192,7 @@ compDlg.addEventListener('keydown', e => {
 });
 compDlg.addEventListener('keyup', e => { if (e.key === ' ' && COMP.space){ e.preventDefault(); COMP.space = false; if (compPainting()) compCv.style.cursor = 'none'; compRedraw(); } });
 new ResizeObserver(() => { if (COMP.on && COMP.photo){ if (COMP.fitted) compFit(); else compDraw(); } }).observe($('#compStage'));
-// ---- "All meteors": every accepted meteor on the picture; tick the ones to export
+// ---- "Select Meteors": every accepted meteor on the picture; tick the ones to export
 const MV = {on:false};
 const metDlg = $('#metDlg'), metCv = $('#metCv'), metList = $('#metList');
 const metColor = n => getComputedStyle(document.documentElement).getPropertyValue(n).trim();
@@ -2400,7 +2450,7 @@ metDlg.addEventListener('keydown', e => {
 });
 new ResizeObserver(() => { if (MV.on && MV.img){ if (MV.fitted) metFitView(); else metDraw(); } }).observe($('#metStage'));
 // ---- "Finishing touches": saturation and a brightness curve for the finished picture only.  One box, shown in
-// the Export tab and (moved there) in "All meteors" with Real look.  Remembered per folder, like the crop.
+// the Export tab and (moved there) in "Select Meteors" with Real look.  Remembered per folder, like the crop.
 // The maths is finish.py's, done here on the preview: change both together.
 const FIN_N = 4096, FIN_SKY_WEIGHT = 0.15, FIN_SKY_RAMP = 0.35, FIN_GAP = 0.02;
 const FIN_PRESETS = {
@@ -2427,7 +2477,7 @@ function saveFin(f){
 }
 function finWhy(){
   if (!(st.batch && st.batch.reference)) return 'Scan a folder first.';
-  if (rollingNoBase()) return 'This rolling median scan has no common picture. Give a base picture above, to get Base + meteors.';
+  if (rollingNoBase()) return 'This rolling median scan has no common picture. Choose a Substitute Background above, to get Base + meteors.';
   if (!$('#oStretched').checked) return 'Tick Stretched under Advanced: this changes the stretched Base + meteors only.';
   if (!$('#oBase').checked) return 'Tick Base + meteors under Advanced: this changes that picture only.';
   if (lastEst && lastEst.base_st === false) return "Tick 'Base + meteors, stretched copy too' under Advanced.";
@@ -2551,7 +2601,7 @@ finBox.innerHTML = `<summary title="Colour strength and a brightness curve for t
     <canvas class="fincv" data-fin="cv" tabindex="0" aria-label="Brightness curve. Click to add a point, drag to move it, double-click or Delete to remove it, arrow keys nudge it." title="Brightness curve: click adds a point, drag moves it, double-click or Delete removes it, arrow keys nudge it"></canvas>
     <div class="finpre">${Object.entries(FIN_PRESETS).map(([k, v]) => `<button data-p="${k}">${v[0]}</button>`).join('')}</div>
   </div>
-  <button class="fin-tab" data-fin="see" style="width:100%;margin:2px 0 6px" title="Open All meteors with Real look, to watch the change">See it on the picture&hellip;</button>`;
+  <button class="fin-tab" data-fin="see" style="width:100%;margin:2px 0 6px" title="Open Select Meteors with Real look, to watch the change">See it on the picture&hellip;</button>`;
 $('#finHome').appendChild(finBox);
 const finEl = n => finBox.querySelector(`[data-fin="${n}"]`);
 const finCv = finEl('cv');
@@ -2700,6 +2750,7 @@ async function checkBase(base){
   try {
     const r = await api('/api/base_align?path=' + encodeURIComponent(base));
     if (my !== baseSeq) return;
+    mopBad = r.ok ? '' : base; syncMop();
     msg('#baseMsg', r.message, r.ok ? 'ok' : 'err');
   } catch(e){
     if (my !== baseSeq) return;
@@ -3324,7 +3375,7 @@ function renderList(){
   $('#list').innerHTML = ord.map(i => { const t = st.streaks[i], lk = isLocked(t, mm); return `
     <div class="st ${i===st.sel?'sel':''} ${t.accepted&&!lk?'':'rej'} ${lk?'locked':''}" data-i="${i}">
       <div class="id">#${t.id}</div>
-      <div><div class="main"><span class="dot" style="background:${t.accepted?'var(--accent)':'var(--cand)'}"></span>${swatchHtml(t)}${Math.round(t.length)} px @ ${Math.round(((t.angle%180)+180)%180)}°${t.manual?' <span class="tag">manual</span>':''}${lk?(isMsk(t)?' <span class="tag mis" title="Inside the foreground mask: not accepted, not exported">masked</span>':' <span class="tag mis" title="This sub does not line up with the reference: not accepted, not exported">misaligned</span>'):''}${t.edited?' <span class="tag ed" title="Endpoints dragged by hand: a rescan will not move this streak">edited</span>':''}${streakTags(t)}${t.accepted&&!lk&&lo.includes(t.id)?' <span class="tag" title="Accepted, but left out of the export (All meteors window)">not exported</span>':''}${t.colour_mode?` <span class="tag col" title="Per-meteor colour mode: ${esc(t.colour_mode)}">colour: ${esc(t.colour_mode)}</span>`:''}${t.score?` <span class="tag" title="Score: brightness, length and radiant fit">score ${Math.round(t.score)}</span>`:''}</div>
+      <div><div class="main"><span class="dot" style="background:${t.accepted?'var(--accent)':'var(--cand)'}"></span>${swatchHtml(t)}${Math.round(t.length)} px @ ${Math.round(((t.angle%180)+180)%180)}°${t.manual?' <span class="tag">manual</span>':''}${lk?(isMsk(t)?' <span class="tag mis" title="Inside the foreground mask: not accepted, not exported">masked</span>':' <span class="tag mis" title="This sub does not line up with the reference: not accepted, not exported">misaligned</span>'):''}${t.edited?' <span class="tag ed" title="Endpoints dragged by hand: a rescan will not move this streak">edited</span>':''}${streakTags(t)}${t.accepted&&!lk&&lo.includes(t.id)?' <span class="tag" title="Accepted, but left out of the export (Select Meteors window)">not exported</span>':''}${t.colour_mode?` <span class="tag col" title="Per-meteor colour mode: ${esc(t.colour_mode)}">colour: ${esc(t.colour_mode)}</span>`:''}${t.score?` <span class="tag" title="Score: brightness, length and radiant fit">score ${Math.round(t.score)}</span>`:''}</div>
         <div class="m">(${Math.round(t.x1)}, ${Math.round(t.y1)}) → (${Math.round(t.x2)}, ${Math.round(t.y2)})${t.manual?'':` · SNR ${t.line_snr.toFixed(0)}`}</div>${t.note?`<div class="note">${t.note}</div>`:''}</div>
       <button class="chk ${t.accepted&&!lk?'yes':''}" data-a="${i}" title="${lk?'Cannot be accepted: '+(isMsk(t)?'inside the foreground mask':'this sub does not line up with the reference'):'Accept or reject this streak (A / R)'}">${t.accepted&&!lk?'✓':''}</button>
     </div>`; }).join('') || `<div class="sec hint">${mm ? 'No streaks shown. Press D and drag on the image to mark one by hand.' : 'No streaks yet. Run detection, or press D and drag on the image to mark one by hand.'}</div>`;

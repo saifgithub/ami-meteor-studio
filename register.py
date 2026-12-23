@@ -22,6 +22,8 @@ import numpy as np
 from scipy.spatial import cKDTree
 
 import align
+import estimate
+import paths as app_paths
 import raw
 
 VERSION = 1
@@ -33,6 +35,8 @@ MIN_PAIRS = 15           # matched stars needed to accept a sub
 MAX_ERROR_PX = 1.0       # median residual above this: not a good fit
 MIN_MATCH_FRAC = 0.2     # matched share of the stars that could match (guards against chance matches)
 MIN_OVERLAP = 0.4        # share of the output frame the sub must cover
+CHECK_SUBS = 12          # subs looked at by the quick check, spread over the night
+CHECK_THREADS = 4        # at most this many of them are held in memory at once
 STRIP = 64
 GRID = 32                # the polynomial is evaluated every GRID px, linear in between
 THREADS = 2
@@ -307,13 +311,46 @@ def _stars_of(path, flip: bool, n: int):
     return align.find_stars(data, n), tuple(data.shape)
 
 
+def _stars_file(path, flip: bool) -> Path:
+    """Where the star list of this very file is kept (its size and time, the row order, the app)."""
+    st = Path(path).stat()
+    key = f"{app_paths.APP_VERSION}|{VERSION}|{raw.VERSION}|{NSTARS}|{bool(flip)}|{_path_key(path)}|{st.st_size}|{st.st_mtime_ns}"
+    return app_paths.cache_dir() / "lineup" / (hashlib.sha1(key.encode()).hexdigest()[:20] + ".npz")
+
+
+def stars_cached(path, flip: bool) -> bool:
+    try:
+        return _stars_file(path, flip).is_file()
+    except OSError:
+        return False
+
+
+def _load_stars(f: Path):
+    try:
+        with np.load(f) as z:
+            s, shp = z["stars"], tuple(int(v) for v in z["shape"])
+        return (s, shp) if s.ndim == 2 and s.shape[1] == 2 and len(shp) == 2 else None
+    except Exception:  # noqa: BLE001  missing or damaged: found again
+        return None
+
+
+def _save_stars(f: Path, s: np.ndarray, shp):
+    try:
+        f.parent.mkdir(parents=True, exist_ok=True)
+        tmp = f.with_name(f"{f.stem}.{threading.get_ident()}.tmp.npz")
+        np.savez(tmp, stars=s, shape=np.asarray(shp))
+        tmp.replace(f)
+    except OSError:
+        pass             # only a convenience (disk full)
+
+
 def _px(v: float) -> str:
     return f"{v:.1f}" if v < 10 else f"{v:.0f}"
 
 
-def check_registered(paths, master=None, flip: bool = False, cancel=None) -> dict:
+def check_registered(paths, master=None, flip: bool = False, cancel=None, subs: int | None = None) -> dict:
     """Are the subs already lined up (with each other, or with the master when given)? Looks at up to
-    5 subs spread over the set, first, middle and last among them. Returns
+    CHECK_SUBS subs spread over the set, first, middle and last among them. Returns
     {lined_up, matched, movement, mirrored, checked, message, register}."""
     paths = [Path(p) for p in paths]
     if paths and any(raw.is_raw(p) for p in paths):       # nothing to look at: a camera does not line subs up
@@ -323,17 +360,20 @@ def check_registered(paths, master=None, flip: bool = False, cancel=None) -> dic
     if not paths:
         return {"lined_up": True, "matched": False, "movement": None, "mirrored": False, "checked": 0,
                 "register": False, "message": "No subs found."}
-    idx = sorted(set(np.linspace(0, len(paths) - 1, min(5, len(paths))).round().astype(int).tolist()))
+    idx = sorted(set(np.linspace(0, len(paths) - 1, min(subs or CHECK_SUBS, len(paths))).round().astype(int).tolist()))
     sample = [paths[i] for i in idx]
     if master is not None:
         sample = [Path(master)] + sample
-    stars, shapes = [], []
-    for p in sample:
+    def look(p):
         if cancel is not None and cancel():
             raise InterruptedError("cancelled")
-        s, shp = _stars_of(p, flip, CHECK_STARS)
-        stars.append(s)
-        shapes.append(shp)
+        return _stars_of(p, flip, CHECK_STARS)
+
+    from scan import _free_ram          # here: scan imports this module
+    threads = max(1, min(CHECK_THREADS, int(_free_ram() / 3e9)))      # each needs about 1 GB
+    with cf.ThreadPoolExecutor(threads) as ex:
+        found = list(ex.map(look, sample))
+    stars, shapes = [s for s, _ in found], [shp for _, shp in found]
     usable = [i for i, s in enumerate(stars) if len(s) >= align.MIN_INLIERS]
     out = {"lined_up": True, "matched": False, "movement": None, "mirrored": False, "checked": len(sample),
            "register": False, "message": ""}
@@ -374,10 +414,12 @@ def check_registered(paths, master=None, flip: bool = False, cancel=None) -> dic
     out["mirrored"] = mirrored
     out["matched"] = bool(moves)
     out["movement"] = round(max(moves), 2) if moves else None
-    out["lined_up"] = len(moves) > unmatched and max(moves) < LINED_UP_PX     # one odd (cloudy) sub does not count
+    # one odd (cloudy) sub does not decide; more that do not match are a part of the night that moved
+    allowed = max(1, (len(usable) - 1) // 8)
+    out["lined_up"] = len(moves) > unmatched and unmatched <= allowed and max(moves) < LINED_UP_PX
     out["register"] = not out["lined_up"] and not out["mirrored"]
     what = "These subs are not lined up with the master" if master is not None else "These subs are not lined up"
-    if master is None and moves and np.sort(moves)[len(moves) // 2] < LINED_UP_PX <= max(moves):
+    if master is None and moves and np.sort(moves)[len(moves) // 2] < LINED_UP_PX and (max(moves) >= LINED_UP_PX or unmatched > allowed):
         what = "Some of these subs are not lined up"
     to = " to it" if master is not None else ""
     if out["lined_up"]:
@@ -424,25 +466,51 @@ def compute_registration(paths, target=None, flip: bool = False, progress=None, 
     n = len(order)
     stars, shapes, reasons = {}, {}, {}
 
+    def take(p, s, shp):
+        stars[p], shapes[p] = s, shp[-2:]
+        if len(s) < MIN_PAIRS:
+            reasons[p] = "too few stars in this sub (cloud?)"
+
     def one(p):
         stop()
-        return _stars_of(p, flip, NSTARS)
+        try:
+            f = _stars_file(p, flip)        # before reading: a file changed meanwhile is found again next time
+        except OSError:
+            f = None
+        s, shp = _stars_of(p, flip, NSTARS)
+        if f is not None:
+            _save_stars(f, s, shp[-2:])
+        return s, shp
 
+    for p in order:          # found by an earlier run (stopped, or a try with a part of the set)
+        try:
+            got = _load_stars(_stars_file(p, flip))
+        except OSError:
+            got = None
+        if got:
+            take(p, *got)
+    todo = [p for p in order if p not in stars]
+    had = n - len(todo)
+    if had and todo:
+        first = order.index(todo[0])
+        estimate.carry(f"Carrying on from sub {had + 1} of {n}" if had - first <= THREADS
+                       else f"The stars of {had} of the {n} subs were found before")
+    if todo:
+        estimate.tick("stars", 0, len(todo))
     with cf.ThreadPoolExecutor(THREADS) as ex:
-        futs = {ex.submit(one, p): p for p in order}
+        futs = {ex.submit(one, p): p for p in todo}
         for k, fu in enumerate(cf.as_completed(futs), 1):
             p = futs[fu]
             try:
-                s, shp = fu.result()
-                stars[p], shapes[p] = s, shp[-2:]
-                if len(s) < MIN_PAIRS:
-                    reasons[p] = "too few stars in this sub (cloud?)"
+                take(p, *fu.result())
             except InterruptedError:
                 raise
             except Exception as e:  # noqa: BLE001
                 reasons[p] = f"cannot be read: {type(e).__name__}: {e}"
-            progress(0.85 * k / n, f"Lining up: finding stars {k}/{n}")
+            progress(0.85 * (had + k) / n, f"Lining up: finding stars {had + k}/{n}")
+            estimate.tick("stars", k, len(todo))
     stop()
+    estimate.tick("match", 0, n)
     progress(0.86, "Lining up: matching the stars")
     good = [p for p in order if p not in reasons]
     ref_name = None

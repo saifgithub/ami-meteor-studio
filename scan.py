@@ -55,6 +55,7 @@ try:
 except ImportError:  # pragma: no cover
     from xisf import open_xisf as open_image
 
+import estimate
 import raw
 import reference as _ref
 import register
@@ -783,8 +784,26 @@ def rescore(session: Session, radiant=None, opts: ScanOpts | None = None, names=
 # ----------------------------------------------------------------------------
 # reference preparation and the scan driver
 # ----------------------------------------------------------------------------
+def _windows_free_ram() -> float:
+    import ctypes
+
+    class MemoryStatus(ctypes.Structure):           # MEMORYSTATUSEX
+        _fields_ = [("dwLength", ctypes.c_uint32), ("dwMemoryLoad", ctypes.c_uint32)] + \
+            [(k, ctypes.c_ulonglong) for k in ("ullTotalPhys", "ullAvailPhys", "ullTotalPageFile", "ullAvailPageFile",
+                                                "ullTotalVirtual", "ullAvailVirtual", "ullAvailExtendedVirtual")]
+
+    m = MemoryStatus()
+    m.dwLength = ctypes.sizeof(m)
+    if not ctypes.windll.kernel32.GlobalMemoryStatusEx(ctypes.byref(m)):
+        raise OSError("GlobalMemoryStatusEx failed")
+    return float(m.ullAvailPhys)
+
+
 def _free_ram() -> float:
+    """Memory that can be had now, in bytes (no extra packages)."""
     try:
+        if sys.platform.startswith("win"):
+            return _windows_free_ram()
         if sys.platform == "darwin":
             import subprocess
             out = subprocess.run(["vm_stat"], capture_output=True, text=True, timeout=5).stdout
@@ -800,7 +819,10 @@ def _free_ram() -> float:
                     return float(line.split()[1]) * 1024
     except Exception:
         pass
-    return float(os.sysconf("SC_PAGE_SIZE") * os.sysconf("SC_PHYS_PAGES")) / 2
+    try:
+        return float(os.sysconf("SC_PAGE_SIZE") * os.sysconf("SC_PHYS_PAGES")) / 2
+    except (AttributeError, OSError, ValueError):
+        return 8e9
 
 
 def default_workers() -> int:
@@ -880,7 +902,10 @@ def _prepare_reference(files: list[Path], master, opts: ScanOpts, progress, stop
     mpath, kpath, spath = CACHE / f"master_{okey}.npy", CACHE / f"mask_{okey}.npy", CACHE / f"stars_{okey}.npz"
     if not (mpath.exists() and kpath.exists() and spath.exists()):
         progress(0.1, "Preparing master: star mask and PSF stars")
-        m = np.ascontiguousarray(_interruptible(src, stop_check), dtype=np.float32)
+        # our own master stops by itself between two subs (it saves its sums first): no thread to leave behind
+        m = np.ascontiguousarray(src() if lineup and master is None else _interruptible(src, stop_check),
+                                 dtype=np.float32)
+        estimate.tick("prep", 0, 1)
         mask, stars = _interruptible(prepare_master, stop_check, m, sig, opts)
         for path, arr in ((mpath, m), (kpath, mask)):
             tmp = path.with_suffix(".tmp.npy")
@@ -892,6 +917,21 @@ def _prepare_reference(files: list[Path], master, opts: ScanOpts, progress, stop
         tmp.replace(spath)
         del m
     return {"mode": mode, "master": str(mpath), "mask": str(kpath), "stars": str(spath)}, desc, ident
+
+
+def scan_key(mode: str, ident: str, params: dict | None, flip: bool, lineup: str) -> str:
+    """The key a frame's record is stored under: the same key means the result still holds."""
+    dp, opts, dp_median = split_params(params)
+    scan_fields = {k: v for k, v in asdict(opts).items() if not k.startswith(("recur_", "cont_"))}
+    kd = {"detect": asdict(dp if mode == "master" else dp_median), "opts": scan_fields, "mode": mode,
+          # a median's identity changes with any frame; keying on it would rescan the whole set
+          "reference": ident if ident.startswith("master:") else ident.split(":")[0],
+          "engine": ENGINE_VERSION}
+    if flip:
+        kd["flip"] = True
+    if lineup:                      # only when lining up, so earlier sessions keep their key
+        kd["registration"] = lineup
+    return params_key(kd)
 
 
 def summarize(session: Session, files: list[Path]) -> dict:
@@ -1005,16 +1045,7 @@ def run_scan(folder, files, session: Session, master=None, params: dict | None =
                                               lineup=lineup)
     mode = cfg_ref["mode"]
     use_dp = dp if mode == "master" else dp_median
-    scan_fields = {k: v for k, v in asdict(opts).items() if not k.startswith(("recur_", "cont_"))}
-    kd = {"detect": asdict(use_dp), "opts": scan_fields, "mode": mode,
-          # a median's identity changes with any frame; keying on it would rescan the whole set
-          "reference": ident if ident.startswith("master:") else ident.split(":")[0],
-          "engine": ENGINE_VERSION}
-    if flip:
-        kd["flip"] = True
-    if lineup:                      # only when lining up, so earlier sessions keep their key
-        kd["registration"] = lineup
-    key = params_key(kd)
+    key = scan_key(mode, ident, params, flip, lineup)
     todo = [f for f in files if force or session.needs_scan(f, key) is not None]
     summary["skipped"] = len(files) - len(todo)
     for f in left:                  # listed with the reason; not scanned and not an error
@@ -1035,7 +1066,13 @@ def run_scan(folder, files, session: Session, master=None, params: dict | None =
                       **({"order": [f.name for f in files]} if mode == "rolling" else {}))   # neighbours for export and previews
     rss = 0.0
     sec = []
+    if todo and summary["skipped"] and not force:
+        done = summary["skipped"]
+        estimate.carry(f"Carrying on from sub {done + 1} of {len(files)}" if todo == files[done:]
+                       else f"{done} of {len(files)} subs were scanned before")
+    step = "roll" if mode == "rolling" else "scan"
     if todo:
+        estimate.tick(step, 0, len(todo))
         progress(0.15, f"Scanning {len(todo)} frames with {nw} workers ({desc})")
         ctx = mp.get_context("spawn")
         done_n = 0
@@ -1063,6 +1100,7 @@ def run_scan(folder, files, session: Session, master=None, params: dict | None =
                     done_n += 1
                     summary["scanned"] += 1
                     summary["errors"] += rec["status"] == "error"
+                    estimate.tick(step, done_n, len(todo))
                     _progress(0.15 + 0.8 * done_n / len(todo), f"Scanned {done_n}/{len(todo)}: {rec['name']}")
 
             while True:
@@ -1087,6 +1125,8 @@ def run_scan(folder, files, session: Session, master=None, params: dict | None =
     if summary["cancelled"]:
         cross = None          # skip the cross-frame pass; the next scan or Re-score does it
     else:
+        if todo:
+            estimate.tick("finish", 0, len(files))
         _progress(0.96, "Cross-frame pass: recurrence, continuation, radiant")
         cross = rescore(session, radiant=radiant, opts=opts, names={f.name for f in files})
         _progress(1.0, "Done")

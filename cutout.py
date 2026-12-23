@@ -1,4 +1,4 @@
-"""Cut-out for "Put it on a photo": which part of the photo is sky, and a soft mask that follows its edges.
+"""Cut-out for "Create Composite": which part of the photo is sky, and a soft mask that follows its edges.
 
 guess_sky()  a first guess, on a reduced copy.
 Matte        the mask being worked on.  It lives at the size of the preview picture:

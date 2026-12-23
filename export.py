@@ -260,12 +260,12 @@ def _crop_notes(boxes: dict, frames: list[dict], lay: dict, opts: "ExportOptions
     if not (lay["base_st"] or (lay["base_lin"] and boxes["base_lin"]) or (boxes["st"] and opts.stretched and some)
             or (boxes["lin"] and ((opts.linear and some) or opts.mask))):
         notes.append("Nothing is cropped: " + (
-            "the crop was drawn on your base picture, and this export has no Base + meteors to crop."
+            "the crop was drawn on your substitute background, and this export has no Base + meteors to crop."
             if boxes["own"] and not lay["base_lin"] else
             "the crop is for stretched pictures and this export has none. Tick 'Crop the linear files too' to crop these."))
         return notes
     if boxes["own"]:
-        notes.append("The crop was drawn on your base picture, which has its own size or framing: only "
+        notes.append("The crop was drawn on your substitute background, which has its own size or framing: only "
                      "Base + meteors is cropped, the other files are full size.")
     if boxes["own"] and M is None:        # not lined up yet: where the meteors fall is not known
         return notes
@@ -784,7 +784,7 @@ def _recipe(opts: ExportOptions, summary: dict, files: dict[str, str], stretch: 
         f"Colour mode: {opts.colour_mode}" + ("  (per-meteor overrides are in the .meteors.json / Meteor:Streaks data)"
                                                if opts.colour_mode != 'none' else ""),
         "",
-        *([f"NOTE: the base picture was lined up to the frames by its stars ({summary['align_note']}).",
+        *([f"NOTE: the Substitute Background was lined up to the frames by its stars ({summary['align_note']}).",
            "Base + meteors in this export is in the picture's own geometry; the recipe below applies to frame geometry.", ""]
           if summary.get("align_note") else []),
         *([f"NOTE: the linear files in this export are CROPPED to {summary['cropped']}. They do not fit a full-size",
@@ -973,7 +973,7 @@ def run_export(frames: list[dict], reference: np.ndarray | tuple | None, out_dir
     FITS/TIFF subs flipped vertically.  Returns the summary dict.
 
     `sink`: write nothing at all; hand the finished stretched Base + meteors (C, H, W), before the
-    crop, to sink() instead ("Put it on a photo").  Of the options only those that change that picture
+    crop, to sink() instead ("Create Composite").  Of the options only those that change that picture
     count."""
     t0 = time.time()
     opts = ExportOptions.from_dict(options)
@@ -1059,10 +1059,10 @@ def run_export(frames: list[dict], reference: np.ndarray | tuple | None, out_dir
         try:
             pic, bmeta = read_base_picture(base_path, opts.base_image)
         except Exception as e:
-            raise ExportError(f"Cannot read the base picture {base_path.name}: {type(e).__name__}: {e}")
+            raise ExportError(f"Cannot read the substitute background {base_path.name}: {type(e).__name__}: {e}")
         base_kws = list(bmeta.get("keywords") or [])
         if pic.shape[0] not in (1, C):
-            raise ExportError(f"The base picture has {pic.shape[0]} channel(s) but your frames have {C}")
+            raise ExportError(f"The substitute background has {pic.shape[0]} channel(s) but your frames have {C}")
         prog(0.01, "Matching stars")
         try:
             akey = (str(base_path.resolve()), base_path.stat().st_mtime, opts.base_image, ref_id) if ref_id is not None else None
@@ -1074,7 +1074,7 @@ def run_export(frames: list[dict], reference: np.ndarray | tuple | None, out_dir
         if not al.ok:
             if opts.base_composite:
                 raise ExportError(align_mod.FAIL_TEXT, "align")
-            notes.append("The base picture could not be lined up with the frames, so the stretch is judged on "
+            notes.append("The substitute background could not be lined up with the frames, so the stretch is judged on "
                          "the frames' reference instead. " + align_mod.FAIL_TEXT)
             pic, al, base_kws = None, None, None
         else:
@@ -1087,15 +1087,15 @@ def run_export(frames: list[dict], reference: np.ndarray | tuple | None, out_dir
         if al is None:
             base_arr = reference
     elif ref_for is not None and opts.base_composite:
-        raise ExportError("Base + meteors in a rolling median scan needs a base file (your master, or a chosen sub)")
+        raise ExportError("Base + meteors in a rolling median scan needs a substitute background (your master, or a chosen sub)")
     if pic is not None:
         own_geom, pic = True, None
     gc.collect()        # an XISF / TIFF base read above is only freed by this
     if own_geom and al.stretched:
         if not opts.stretched and opts.base_composite:
-            raise ExportError("This base is a stretched picture, so Base + meteors can only be written stretched: tick Stretched.")
+            raise ExportError("This substitute background is a stretched picture, so Base + meteors can only be written stretched: tick Stretched.")
         if opts.base_composite and opts.linear:
-            notes.append("The base is a stretched picture: base_plus_meteors was written as a stretched picture only "
+            notes.append("The substitute background is a stretched picture: base_plus_meteors was written as a stretched picture only "
                          "(the meteors are screen-blended onto it); no linear base_plus_meteors.")
     base_label = str(base_path) if base_path is not None else ""
     need_stretch = (opts.stretched and (opts.meteors_composite or opts.base_composite or opts.layers
@@ -1365,11 +1365,11 @@ def run_export(frames: list[dict], reference: np.ndarray | tuple | None, out_dir
                 if al.aligned:
                     total, combo = combo, None
                 else:
-                    prog(0.92, "Lining the meteors up with the base picture")
+                    prog(0.92, "Lining the meteors up with the Substitute Background")
                     total = align_mod.warp_to_base(combo, al.M(), tuple(pic.shape[-2:]), channels=C)
                     combo = None
                 if al.stretched:       # stretch the meteors on their own, then screen-blend onto the picture
-                    prog(0.93, "Blending the meteors onto the base picture")
+                    prog(0.93, "Blending the meteors onto the Substitute Background")
                     st = arcsinh_stretch(total, 0.0, stretch["stretch"], gains=stretch.get("gains"))
                     del total
                     total = screen_blend(st, pic)
@@ -1379,7 +1379,7 @@ def run_export(frames: list[dict], reference: np.ndarray | tuple | None, out_dir
                     if opts.linear:
                         p = out_dir / "linear" / ("base_plus_meteors" + lext)
                         _write_linear(p, total, opts.linear_format, lc, tpl, info,
-                                      dpath + f" (linear), in the base picture's own geometry. ALIGN: {al.summary()}",
+                                      dpath + f" (linear), in the Substitute Background's own size and framing. ALIGN: {al.summary()}",
                                       len(all_streaks), box=box_lin, size=total.shape[-2:],
                                       M=None if al.aligned else al.M())
                         note("base_plus_meteors", p)

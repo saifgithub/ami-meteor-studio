@@ -8,6 +8,7 @@ import sys
 from pathlib import Path
 
 APP_NAME = "AMI Meteor Studio"
+APP_VERSION = "0.2.0"     # keep equal to pyproject.toml: saved half-done work is not carried over to another version
 
 
 EXAMPLE_ABS_DIR = r"D:\Astro\meteor_layers" if sys.platform.startswith("win") else "/Volumes/.../meteor_layers"
@@ -127,7 +128,7 @@ def cache_dir() -> Path:
 
 
 # Files the app itself writes into the cache folder (and only these are ever moved or deleted).
-_CACHE_GLOBS = ("refc_*.npy", "refc_*.tmp.npy")
+_CACHE_GLOBS = ("refc_*.npy", "refc_*.tmp.npy", "ckpt_own_*.npz")     # ckpt_: a half-made master
 _SCAN_GLOBS = ("master_*.npy", "mask_*.npy", "stars_*.npz", "master_*.tmp.npy", "mask_*.tmp.npy", "stars_*.tmp.npz")
 
 
@@ -148,6 +149,11 @@ def _own_files(root: Path, include_sessions: bool):
             for f in rd.glob(g):
                 if plain(f):
                     yield f
+    ld = root / "lineup"        # star lists of subs, kept so that a stopped line-up can carry on
+    if ld.is_dir() and not ld.is_symlink():
+        for f in ld.glob("*.npz"):
+            if plain(f):
+                yield f
     hd = root / "heic"          # copies of HEIC photos (composite.py): removed at once, unless the app was stopped
     if hd.is_dir() and not hd.is_symlink():
         for f in hd.glob("sips_*.png"):
@@ -213,7 +219,7 @@ def clear_cache(root: Path) -> int:
             n += 1
         except OSError:
             pass
-    _prune(root, ["scan", "rawtmp", "heic"])
+    _prune(root, ["scan", "rawtmp", "lineup", "heic"])
     return n
 
 
@@ -232,7 +238,7 @@ def move_cache(src: Path, dst: Path) -> int:
         else:
             shutil.move(str(f), str(t))
         n += 1
-    rels = ["scan", "rawtmp", "heic"]
+    rels = ["scan", "rawtmp", "lineup", "heic"]
     if (src / "sessions").is_dir():
         rels += [f"sessions/{d.name}" for d in (src / "sessions").iterdir() if d.is_dir()] + ["sessions"]
     _prune(src, rels)

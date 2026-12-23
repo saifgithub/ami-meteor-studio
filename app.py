@@ -31,6 +31,7 @@ from scipy import ndimage as ndi
 
 from detect import DetectParams, Streak, detect, radiant, reference_params, streak_mask
 from formats import BASE_EXTS, IMAGE_EXTS, SUB_EXTS, check_orientation, open_image, pick_subs, read_base_picture
+import estimate
 import raw
 from reference import _key as ref_key, build_reference, build_rolling_reference, neighbour_indices, own_master_path
 import register
@@ -736,6 +737,7 @@ class BatchReq(BaseModel):
     radiant_y: float | None = None
     # "register" in requests: line up the subs, auto (when their stars say they are not) | on | off
     lineup: str = Field("auto", alias="register")
+    limit: int = 0              # try first: only this many subs, one after the other from the middle (0: all)
 
 
 def _frame_set(folder: Path, pattern: str) -> list[Path]:
@@ -936,11 +938,79 @@ def _load_reference(folder: Path, files: list[Path], sess: Session) -> bool:
     return False
 
 
+LINE_SEEN: dict = {}      # what the quick line-up check last said: (folder, pattern, master, flip) -> line up?
+
+
+def _line_key(folder, pattern: str, master, flip) -> tuple:
+    return str(folder), pattern, str(master or ""), bool(flip)
+
+
+def _listing(folder: Path, pattern: str, master: Path | None = None) -> list[Path]:
+    """The subs of a folder by their names only (nothing is opened)."""
+    cand = sorted(folder.glob(pattern)) if pattern else sorted(folder.iterdir())
+    files = [x for x in cand if x.is_file() and not x.name.startswith(".") and x.suffix.lower() in SUB_EXTS
+             and (master is None or x.resolve() != master.resolve())]
+    return files if pattern else pick_subs(files)[0]
+
+
+@app.post("/api/batch/estimate")
+def batch_estimate(req: BatchReq):
+    """"Before you start": how many subs, how long, how much memory and cache space.  Writes nothing."""
+    none = {"lines": [], "warnings": []}
+    try:
+        folder = _folder_of(req.folder)
+        if not req.folder.strip() or S.batch.get("state") == "running":
+            return none
+        master = None
+        if req.reference == "master":
+            master = Path(req.master).expanduser()
+            if not req.master or not master.is_file() or master.suffix.lower() not in IMAGE_EXTS:
+                return none
+        files = _listing(folder, req.pattern, master)
+        if len(files) < (1 if master else 3):
+            return none
+        total = len(files)
+        files = estimate.middle(files, req.limit)
+        sess = get_session(folder) if _session_exists_on_disk(folder) else None
+        lineup = req.lineup == "on"
+        if req.lineup == "auto" and req.reference != "rolling":
+            seen = LINE_SEEN.get(_line_key(folder, req.pattern, master, req.flip))
+            if any(raw.is_raw(f) for f in files):
+                lineup = True
+            elif seen is not None:
+                lineup = seen
+            elif sess is not None:
+                lineup = register.reusable(register.load(sess.dir), files, master, req.flip)
+        p = estimate.plan(files, req.reference, master, req.flip, lineup, sess, req.workers, req.force)
+        out = estimate.describe(p, scan_mod._free_ram(), estimate.free_disk(), total)
+        if p["kind"] == "raw" and total > estimate.TRY_OVER and len(files) == total:
+            out["try"] = {"n": estimate.TRY_N, "of": total}
+        if len(files) < total:
+            out["trying"] = {"n": len(files), "of": total}
+        return out
+    except Exception as e:  # noqa: BLE001  only a guide: a scan will say what is wrong
+        return {**none, "error": f"{type(e).__name__}: {e}"}
+
+
+def _plan_tracker(files, req: BatchReq, master, line_up: bool, sess: Session):
+    try:
+        estimate.TRACK = estimate.Tracker(estimate.plan(files, req.reference, master, bool(req.flip), line_up, sess,
+                                                        req.workers, req.force))
+    except Exception:  # noqa: BLE001  no time left is shown; the scan goes on
+        import traceback
+        traceback.print_exc()
+        estimate.TRACK = None
+
+
 def _batch_run(folder: Path, req: BatchReq):
     B = S.batch
     pattern, force = req.pattern, req.force
+    finished = False
     try:
         files = _frame_set(folder, pattern)
+        aside = _left_aside(folder, pattern, files) if files else ""
+        total = len(files)
+        files = estimate.middle(files, req.limit)
         master_mode = req.reference == "master"
         rolling_mode = req.reference == "rolling"
         master = None
@@ -958,7 +1028,8 @@ def _batch_run(folder: Path, req: BatchReq):
         ui = {"mode": "master" if master_mode else ("rolling" if rolling_mode else "median"), "master": str(master) if master else "",
               "workers": req.workers, "flip": bool(req.flip), "pattern": pattern, "register": req.lineup}
         B.update(total=len(files), files=[str(f) for f in files], message="Preparing the reference", ui=ui,
-                 using=f"{len(files)} files like {files[0].name}" + _left_aside(folder, pattern, files))
+                 using=(f"{len(files)} of {total} subs (a try, from the middle)" if len(files) < total
+                        else f"{len(files)} files like {files[0].name}") + aside)
         sess.set_setup(ui=ui, pattern=pattern)
         flip = bool(req.flip)
 
@@ -975,6 +1046,7 @@ def _batch_run(folder: Path, req: BatchReq):
                 chk = register.check_registered(files, master, flip, cancel=BATCH_CANCEL.is_set)
                 B["lined_up"] = chk
                 line_up = chk["register"] or (chk["lined_up"] is None and usable)
+            _plan_tracker(files, req, master, line_up, sess)
             if line_up:
                 if usable:
                     reg = saved
@@ -1025,6 +1097,9 @@ def _batch_run(folder: Path, req: BatchReq):
         def prog(f, m):
             B.update(progress=round(done_before + (1 - done_before) * float(f), 4), message=m)
 
+        if estimate.TRACK is None:
+            _plan_tracker(files, req, master, False, sess)
+
         if req.reset_decisions:
             n, keep = sess.reset_decisions()
             B.update(reset=n, reset_backup=keep)
@@ -1033,6 +1108,10 @@ def _batch_run(folder: Path, req: BatchReq):
         res = scan_mod.run_scan(folder, files, sess, master=master, workers=req.workers, progress=prog,
                                 cancel=BATCH_CANCEL, force=force, radiant=rad, flip=flip,
                                 rolling=rolling_mode, registration=reg)
+        finished = True
+        T = estimate.TRACK
+        if T is not None and res.get("sec_per_frame") and res.get("scanned", 0) >= 3:
+            estimate.remember("roll" if rolling_mode else "scan", T.kind, res["sec_per_frame"] / T.mp)
         sess.prune_left_out()
         S.ref = S.ref_info = S.roll = None
         loaded = _load_reference(folder, files, sess)
@@ -1042,7 +1121,8 @@ def _batch_run(folder: Path, req: BatchReq):
                  workers=res.get("workers"))
         if res.get("cancelled"):
             B.update(state="cancelled", message=f"Stopped after {res['scanned']} frame{'s' if res['scanned'] != 1 else ''}"
-                     + (f" ({res['frames'] - res['scanned'] - res['skipped']} not scanned)" if res.get("frames") else ""))
+                     + (f" ({res['frames'] - res['scanned'] - res['skipped']} not scanned)" if res.get("frames") else "")
+                     + ". Scan folder carries on from here.")
         else:
             B.update(state="done", progress=1.0,
                      message=f"Done: {len(files)} frames ({note}); {res['accepted']} accepted"
@@ -1052,11 +1132,16 @@ def _batch_run(folder: Path, req: BatchReq):
     except _NeedFlip as e:
         B.update(state="orientation", message=str(e), orientation={**e.check, "can_flip": e.can_flip})
     except InterruptedError:
-        B.update(state="cancelled", message="Stopped before any frame was scanned")
+        B.update(state="cancelled",
+                 message="Stopped before any frame was scanned. The work so far is kept: Scan folder carries on.")
     except Exception as e:
         import traceback
         traceback.print_exc()
         B.update(state="error", message=f"{type(e).__name__}: {e}" if not isinstance(e, ValueError) else str(e))
+    finally:
+        T, estimate.TRACK = estimate.TRACK, None
+        if T is not None:
+            T.finish(finished)
 
 
 class _NeedFlip(Exception):
@@ -1081,6 +1166,7 @@ def batch_start(req: BatchReq):
     if _comp_running():
         raise HTTPException(409, "A composite picture is being made: wait until it finishes")
     BATCH_CANCEL.clear()
+    estimate.TRACK = None
     _look_stop()
     S.batch = {"state": "running", "folder": str(folder), "progress": 0.0, "message": "Reading headers",
                "total": 0, "files": [], "started": time.time()}
@@ -1105,6 +1191,14 @@ def batch_status():
     out["frames"] = _frames_for(S.batch)
     out["reference"] = S.ref_info
     out["default_workers"] = scan_mod.default_workers()
+    T = estimate.TRACK
+    if T is not None and out.get("state") == "running":
+        left = T.left()
+        if left is not None and time.time() - S.batch.get("started", 0) >= 8 \
+                and sum(n * p for _, n, p in T.plan) >= 30:
+            out["left"] = estimate.about(left) + " left"
+        if T.carry:
+            out["carry"] = T.carry
     if S.batch.get("folder"):
         out["session"] = get_session(S.batch["folder"]).summary()
     return JSONResponse(out)
@@ -1128,17 +1222,15 @@ def registration_check(folder: str, pattern: str = "", master: str = "", flip: b
         if S.batch.get("state") == "running":
             return {"message": ""}
         try:
-            cand = sorted(f.glob(pattern)) if pattern else sorted(f.iterdir())
             m = Path(master).expanduser() if master.strip() else None
             if m is not None and not (m.is_file() and m.suffix.lower() in IMAGE_EXTS):
                 m = None
-            files = [x for x in cand if x.is_file() and not x.name.startswith(".") and x.suffix.lower() in SUB_EXTS
-                     and (m is None or x.resolve() != m.resolve())]
-            if not pattern:
-                files = pick_subs(files)[0]
+            files = _listing(f, pattern, m)
             if len(files) < (1 if m else 2):
                 return {"message": ""}
-            return register.check_registered(files, m, flip, cancel=stale)
+            out = register.check_registered(files, m, flip, cancel=stale)
+            LINE_SEEN[_line_key(f, pattern, m, flip)] = bool(out["register"])
+            return out
         except InterruptedError:
             return {"stale": True}
         except Exception as e:  # noqa: BLE001
@@ -1396,7 +1488,7 @@ def _none_to_export(frames: list[dict]) -> str:
     if not n:
         return "No accepted streaks to export"
     what = "The meteor here is" if n == 1 else f"All {n} meteors here are"
-    return f"{what} left out of the export. Tick at least one in All meteors\u2026"
+    return f"{what} left out of the export. Tick at least one in Select Meteors\u2026"
 
 
 def _req_session(req: ExportReq) -> Session | None:
@@ -1497,7 +1589,7 @@ def _export_context(req: ExportReq, o) -> dict | None:
 
 def _reference_args(sess: Session | None, roll: dict | None, ref_id) -> dict:
     """run_export's arguments that say what the subs are compared with.  The export and the sky picture
-    of "Put it on a photo" both use these."""
+    of "Create Composite" both use these."""
     extra = {"ref_id": ref_id}
     if sess is not None and str(sess.data.get("setup", {}).get("reference_ident", "")).startswith("own:"):
         extra["ref_label"] = "our own stacked master"
@@ -1701,7 +1793,7 @@ def _jpeg_url(arr: np.ndarray, quality: int, **kw) -> str:
 
 
 def _view_picture(o, max_px: int) -> dict:
-    """The picture the crop window and "All meteors" show: the base picture if given, else the scan's
+    """The picture the crop window and "Select Meteors" show: the base picture if given, else the scan's
     reference, small and with the shared stretch."""
     ref = _stretch_ref()
     pic, al, note, name = None, None, "", "the picture from your scan"
@@ -1712,12 +1804,12 @@ def _view_picture(o, max_px: int) -> dict:
         try:
             pic, meta = read_base_picture(p, o.base_image)
         except Exception as e:
-            raise HTTPException(400, f"Cannot read the base picture: {e}")
+            raise HTTPException(400, f"Cannot read the substitute background: {e}")
         if pic.shape[0] in (1, ref.shape[0]):
             al = align_mod.align_to_base(ref, pic, meta, (str(p.resolve()), p.stat().st_mtime, o.base_image, _align_ref_id()))
         if al is None or not al.ok:
             pic, al = None, None
-            note = "Your base picture could not be lined up, so this shows the picture from your scan."
+            note = "Your substitute background could not be lined up, so this shows the picture from your scan."
         else:
             name = p.name
     src = pic if pic is not None else ref
@@ -1754,7 +1846,7 @@ def finish_histogram(req: ExportReq):
     return finish_mod.histogram(_view_picture(o, 800)["small"])
 
 
-# ---------------------------------------------------------------- "All meteors" window
+# ---------------------------------------------------------------- "Select Meteors" window
 METEORS_PREVIEW = 2000
 
 
@@ -1772,7 +1864,7 @@ def _window_subs(req: ExportReq) -> list[tuple]:
 
 @app.post("/api/meteors_view")
 def meteors_view(req: ExportReq):
-    """The picture of the "All meteors" window and every meteor on it, left out or not."""
+    """The picture of the "Select Meteors" window and every meteor on it, left out or not."""
     if not _have_ref():
         raise HTTPException(400, "No picture yet: scan the subs folder first (Batch tab)")
     try:
@@ -1920,7 +2012,7 @@ def look_stop():
     return {"ok": True}
 
 
-# ---------------------------------------------------------------- "Put it on a photo"
+# ---------------------------------------------------------------- "Create Composite"
 COMP_PREVIEW = 2000                  # long side of the two preview pictures
 COMP: dict = {"state": "idle"}       # the one job: "sky" (the finished picture) or "save"
 COMP_CANCEL = threading.Event()
@@ -2300,7 +2392,7 @@ def _hist_source(path: str, image: int):
         return ("ref", "roll", id(S.roll)), np.ascontiguousarray(r[:, ::4, ::4]), r, None
     if S.ref is not None:
         return ("ref", id(S.ref)), np.ascontiguousarray(S.ref[:, ::4, ::4]), S.ref, None
-    raise HTTPException(400, "No image: scan a folder or give a base file")
+    raise HTTPException(400, "No image: scan a folder or choose a Substitute Background")
 
 
 def _neutral_for(key, data, full, p, image: int):
@@ -2406,7 +2498,11 @@ def api_base_align(path: str, image: int = 0):
     del pic
     msg = res.summary()
     if res.ok and res.stretched:
-        msg = msg.rstrip(".") + ". Stretched picture: meteors will be screen-blended, stretched output only."
+        msg = msg.rstrip(".") + (". This picture is stretched: the meteors are blended onto it (screen) and you get "
+                                 "a stretched picture, no linear file.")
+    elif res.ok:
+        msg = msg.rstrip(".") + (". This picture is linear (not stretched): you get it with the meteors added, as a "
+                                 "linear file and as a stretched picture, as far as you ask for both.")
     d = {k: getattr(res, k) for k in ("ok", "aligned", "matched", "inliers", "rms", "scale", "rotation", "flipped",
                                        "affine", "stretched", "sky", "stars_ref", "stars_base")}
     d["message"] = msg

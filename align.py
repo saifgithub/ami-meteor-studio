@@ -20,7 +20,8 @@ from scipy import ndimage as ndi
 from scipy.spatial import cKDTree
 
 FAIL_TEXT = ("Couldn't find the same stars in this picture. "
-             "It must show the same part of the sky as your frames.")
+             "It must show the same part of the sky as your frames. "
+             "To put the meteors on a different photo, use Create Composite.")
 MIN_INLIERS = 12            # stars that must agree for a match to count
 MAX_RMS = 1.5               # base pixels
 SAME_PX = 0.3               # a transform that moves no pixel by more than this is "already aligned"
