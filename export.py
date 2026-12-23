@@ -686,15 +686,17 @@ def _write_linear(path: Path, arr: np.ndarray, fmt: str, compress: bool, keyword
     tmp.replace(side)
 
 
-def _write_stretched(path: Path, arr: np.ndarray, fmt: str, quality: int, compress: bool):
+def _write_stretched(path: Path, arr: np.ndarray, fmt: str, quality: int, compress: bool,
+                     description: str | None = None):
     path.parent.mkdir(parents=True, exist_ok=True)
     tmp = path.with_name(path.name + ".tmp" + path.suffix)   # keep the extension for Pillow
     if fmt == "jpeg":
-        write_jpeg(tmp, arr, quality)
+        write_jpeg(tmp, arr, quality, description)
     elif fmt == "png16":
-        write_png16(tmp, arr)
+        write_png16(tmp, arr, description)
     else:
-        write_tiff(tmp, arr, 16, "Stretched picture (arcsinh), not for further processing", compress=compress)
+        write_tiff(tmp, arr, 16, description or "Stretched picture (arcsinh), not for further processing",
+                   compress=compress)
     tmp.replace(path)
 
 
@@ -955,7 +957,8 @@ def run_export(frames: list[dict], reference: np.ndarray | tuple | None, out_dir
                options: Any, session=None, progress: Callable[[float, str], None] | None = None,
                cancel=None, fits: dict | None = None, ref_for: Callable[[dict], np.ndarray] | None = None,
                stretch_ref: Callable[[], np.ndarray] | None = None, shape: tuple | None = None,
-               ref_id=None, ref_label: str = "", ctx: dict | None = None, flip: bool = False) -> dict:
+               ref_id=None, ref_label: str = "", ctx: dict | None = None, flip: bool = False,
+               sink: Callable[[np.ndarray], None] | None = None) -> dict:
     """Write the selected outputs. frames = [{path, name, streaks, time}]; only accepted streaks
     are exported.  `reference` is the (C,H,W) array used for differencing (median or master);
     a tuple (array, info) is accepted too.  `fits` ({frame name: scan 'match' dict}) is for a
@@ -967,9 +970,18 @@ def run_export(frames: list[dict], reference: np.ndarray | tuple | None, out_dir
     hashable identity of the reference, used to cache the match).  ref_label names the reference in the
     descriptions when it is not a median (our own stacked master).  `ctx` (see _layout) says what is
     known about the whole set: needed for a clean master and lined-up subs.  `flip`: the scan read
-    FITS/TIFF subs flipped vertically.  Returns the summary dict."""
+    FITS/TIFF subs flipped vertically.  Returns the summary dict.
+
+    `sink`: write nothing at all; hand the finished stretched Base + meteors (C, H, W), before the
+    crop, to sink() instead ("Put it on a photo").  Of the options only those that change that picture
+    count."""
     t0 = time.time()
     opts = ExportOptions.from_dict(options)
+    if sink is not None:
+        opts = dataclasses.replace(opts, base_composite=True, stretched=True, base_stretched_copy=True,
+                                   linear=False, crop=None, layers=False, meteors_composite=False,
+                                   clean_master=False, registered_subs=False, registered_all=False,
+                                   mask=False, recipe=False, sheet=False, csv=False)
     if isinstance(reference, tuple):
         reference = reference[0]
     if ref_for is not None:
@@ -981,7 +993,7 @@ def run_export(frames: list[dict], reference: np.ndarray | tuple | None, out_dir
     else:
         shape = tuple(reference.shape)
     out_dir = Path(out_dir).expanduser()
-    if not out_dir.is_absolute():
+    if sink is None and not out_dir.is_absolute():
         raise ExportError(f"Give the output folder as a full path, e.g. {paths.EXAMPLE_ABS_DIR}")
     frames = [f for f in frames if _accepted(f)]
     if not frames:
@@ -1006,8 +1018,8 @@ def run_export(frames: list[dict], reference: np.ndarray | tuple | None, out_dir
         if not base_path.is_file():
             raise ExportError(f"Base image not found: {base_path}")
         sources.add(base_path.resolve())
-    plan = plan_outputs(frames, opts, out_dir, ctx)
-    if not plan:
+    plan = [] if sink is not None else plan_outputs(frames, opts, out_dir, ctx)
+    if not plan and sink is None:
         raise ExportError("Nothing would be written. " + " ".join(lay["notes"] or
                           ["Choose linear, stretched or both under 'Write as'."]))
     for kind, p in plan:
@@ -1017,13 +1029,14 @@ def run_export(frames: list[dict], reference: np.ndarray | tuple | None, out_dir
     if clash and not opts.overwrite:
         names = ", ".join(p.name for p in clash[:4]) + (f" and {len(clash) - 4} more" if len(clash) > 4 else "")
         raise ExportError(f"{names} already exists in {out_dir} (tick 'Replace existing')", "exists")
-    if opts.check_space:
+    if opts.check_space and sink is None:
         est = estimate_export(frames, opts, out_dir, (C, H, W), ctx)
         if not est["ok"]:
             raise ExportError(
                 f"Not enough free space: about {est['bytes_estimate'] / 1e9:.2f} GB needed, "
                 f"{est['free_bytes'] / 1e9:.2f} GB free (keeping a {SPACE_MARGIN / 1e9:.0f} GB margin)", "space")
-    out_dir.mkdir(parents=True, exist_ok=True)
+    if sink is None:
+        out_dir.mkdir(parents=True, exist_ok=True)
 
     def prog(f: float, msg: str):
         if progress:
@@ -1380,9 +1393,12 @@ def run_export(frames: list[dict], reference: np.ndarray | tuple | None, out_dir
                     finished = opts.finish
                 st = _view(st, box_st)
                 total = None
-                p = out_dir / "stretched" / ("base_plus_meteors" + STRETCH_EXT[opts.stretched_format])
-                _write_stretched(p, st, opts.stretched_format, opts.jpeg_quality, lc)
-                note("base_plus_meteors_stretched", p)
+                if sink is not None:
+                    sink(st)
+                else:
+                    p = out_dir / "stretched" / ("base_plus_meteors" + STRETCH_EXT[opts.stretched_format])
+                    _write_stretched(p, st, opts.stretched_format, opts.jpeg_quality, lc)
+                    note("base_plus_meteors_stretched", p)
             del st, total
         if mask_all is not None:
             prog(0.96, "Writing combined mask")

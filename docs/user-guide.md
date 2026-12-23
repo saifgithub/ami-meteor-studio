@@ -109,6 +109,20 @@ Open **Finishing touches** in the **Export** tab to give the finished picture a 
 
 It changes the stretched *Base + meteors* picture only. Linear files, layers, the clean master, lined-up subs and the sheet are never touched. With your own base picture it changes the whole picture. A crop does not change the look. Your choice is remembered for each folder.
 
+## Put it on a photo
+
+Press **Put it on a photo…** in the **Export** tab to lay your finished meteor picture over a completely different photo: a rock, a person, a night landscape. It needs a finished picture, so scan and review first. What goes on the photo is *Base + meteors* as **Real look** shows it: meteors you left out are left out, and finishing touches are on it.
+
+1. **Choose photo…**: JPEG, PNG, TIFF or camera raw (DNG and the like). It is turned upright by itself. **HEIC** (what iPhones save) is not supported: export it as JPEG first, which works.
+2. **Place the meteor picture.** Drag it to move it, drag a corner to resize it (its shape never changes), drag the round handle to turn it (Shift: steps of 15°). Or type **Size %**, **Turn**, **Across %** and **Down %**. **Fill the photo**, **Turn 90°** and **Reset** are shortcuts; arrow keys move it. Drag outside it, or hold Space, to move your view; scroll or pinch to zoom.
+3. **Light of the photo.** **Brightness**, **Warmth** and **Saturation** change the photo only. **Night** makes it darker and cooler; **As shot** undoes that. Hold **Before** to see the photo as it was.
+4. **Crop…** if you like, as in the Export tab.
+5. **Save picture** writes `composite.jpg` (or PNG / TIFF, your stretched format) into `stretched/` in the export folder. **Long side** makes it smaller; it is never enlarged.
+
+The two are joined by **Blend** (like *Screen* in a photo editor): light is added where the meteor picture is bright. It suits photos with a **dark, empty sky**. In a daylight photo the meteors barely show, and a photo with its own stars will show two sets of stars. A warning appears when the meteor picture is enlarged so much that it looks soft.
+
+Your placing is remembered for each folder. Your photo and your other files are never changed. The saved picture says in its file information that it is a composite; the photo's own file information (place, date, camera) is not copied into it.
+
 ## Subs that don't line up
 
 If some subs don't line up with the reference (their stars don't cancel), the Batch tab shows a warning above the frame list and marks those frames *misaligned*. Their detections are only star residues, not meteors, so they are hidden, count as zero meteors in the totals and are never exported. Opening such a frame shows a banner instead of its streaks; **Show anyway** reveals them (flagged, and they can't be accepted), and streaks you draw by hand still work. This usually means the subs were registered in separate runs, each to a different reference frame, or that the master isn't the one they were registered to. Register all subs in one run, use that run's master, then **Rescan all**. With a master the check uses how well the master's stars fit each sub; with the median reference it compares each sub's stars with the median's (scans made before this check existed only have it in master mode until rescanned).

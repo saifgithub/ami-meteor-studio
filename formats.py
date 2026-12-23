@@ -851,7 +851,9 @@ def write_tiff(path: str | Path, data: np.ndarray, bits: int = 32, description: 
     def encode(s: int) -> bytes:
         a, b = s * rps, min((s + 1) * rps, hgt)
         blk = d[:, a:b]
-        if bits == 16:
+        if bits == 16 and blk.dtype == np.uint16:
+            arr = blk.astype("<u2")
+        elif bits == 16:
             arr = np.rint(np.clip(blk, 0.0, 1.0) * np.float32(65535.0)).astype("<u2")
         else:
             arr = np.asarray(blk, np.float32).astype("<f4")
@@ -945,8 +947,8 @@ def _png_chunk(tag: bytes, body: bytes) -> bytes:
     return struct.pack(">I", len(body)) + tag + body + struct.pack(">I", zlib.crc32(tag + body) & 0xFFFFFFFF)
 
 
-def write_png16(path: str | Path, data: np.ndarray) -> None:
-    """16-bit RGB or grayscale PNG from float [0,1] data (C,H,W) or (H,W)."""
+def write_png16(path: str | Path, data: np.ndarray, description: str | None = None) -> None:
+    """16-bit RGB or grayscale PNG from float [0,1] data (C,H,W) or (H,W), or uint16 as it is."""
     d = _as_chw(data)
     c, hgt, wid = d.shape
     if c not in (1, 3):
@@ -957,11 +959,15 @@ def write_png16(path: str | Path, data: np.ndarray) -> None:
     with open(tmp, "wb") as f:
         f.write(b"\x89PNG\r\n\x1a\n")
         f.write(_png_chunk(b"IHDR", struct.pack(">IIBBBBB", wid, hgt, 16, 2 if c == 3 else 0, 0, 0, 0)))
+        if description:
+            f.write(_png_chunk(b"tEXt", b"Description\0" + description.encode("latin-1", "replace")))
+            f.write(_png_chunk(b"tEXt", b"Software\0AMI Meteor Studio"))
         prev = np.zeros(wid * c * 2, np.uint8)
         pending = b""
         for a in range(0, hgt, 128):
             b = min(a + 128, hgt)
-            u = np.rint(np.clip(d[:, a:b], 0.0, 1.0) * np.float32(65535.0)).astype(">u2")
+            u = d[:, a:b].astype(">u2") if d.dtype == np.uint16 else \
+                np.rint(np.clip(d[:, a:b], 0.0, 1.0) * np.float32(65535.0)).astype(">u2")
             rows = np.ascontiguousarray(u.transpose(1, 2, 0)).view(np.uint8).reshape(b - a, wid * c * 2)
             filt = np.empty((b - a, 1 + rows.shape[1]), np.uint8)
             filt[:, 0] = 2  # "Up" filter
@@ -979,11 +985,11 @@ def write_png16(path: str | Path, data: np.ndarray) -> None:
     tmp.replace(path)
 
 
-def write_jpeg(path: str | Path, data: np.ndarray, quality: int = 92) -> None:
-    """8-bit JPEG from float [0,1] data (C,H,W) or (H,W) via Pillow."""
+def write_jpeg(path: str | Path, data: np.ndarray, quality: int = 92, description: str | None = None) -> None:
+    """8-bit JPEG from float [0,1] data (C,H,W) or (H,W), or uint8 as it is, via Pillow."""
     from PIL import Image
     d = _as_chw(data)
-    u = np.rint(np.clip(d, 0.0, 1.0) * np.float32(255.0)).astype(np.uint8)
+    u = d if d.dtype == np.uint8 else np.rint(np.clip(d, 0.0, 1.0) * np.float32(255.0)).astype(np.uint8)
     if u.shape[0] == 1:
         im = Image.fromarray(u[0], "L")
     elif u.shape[0] == 3:
@@ -994,7 +1000,12 @@ def write_jpeg(path: str | Path, data: np.ndarray, quality: int = 92) -> None:
     # optimize=True encodes in one block; a noisy full-size image at subsampling=0 can exceed Pillow's
     # default block (width*height bytes) and fail with "Suspension not allowed here". Allow up to raw size.
     ImageFile.MAXBLOCK = max(ImageFile.MAXBLOCK, u.size + (1 << 20))
-    im.save(path, "JPEG", quality=int(quality), subsampling=0, optimize=True)
+    more = {}
+    if description:
+        exif = Image.Exif()
+        exif[270], exif[305] = description, "AMI Meteor Studio"      # ImageDescription, Software
+        more = {"comment": description.encode("utf-8"), "exif": exif}
+    im.save(path, "JPEG", quality=int(quality), subsampling=0, optimize=True, **more)
 
 
 # ======================================================================================

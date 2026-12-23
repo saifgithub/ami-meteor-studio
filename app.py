@@ -41,6 +41,7 @@ from xisf import FITSKeyword, XISFFile, open_xisf
 import align as align_mod
 import colour as colour_mod
 import meteor_view
+import composite as composite_mod
 import export as export_mod
 import finish as finish_mod
 
@@ -232,7 +233,7 @@ def _drives() -> list[str]:
 
 
 @app.get("/api/browse")
-def browse(path: str = "", pictures: bool = False):
+def browse(path: str = "", pictures: bool = False, photos: bool = False):
     if path == DRIVES_TOKEN and os.name == "nt":
         return {"path": "", "parent": "", "dirs": _drives(), "files": [], "roots": True, "sep": os.sep}
     p = Path(path).expanduser() if path else (S.doc.path.parent if S.doc else Path.cwd())
@@ -248,7 +249,8 @@ def browse(path: str = "", pictures: bool = False):
             try:
                 if e.is_dir():
                     dirs.append(e.name)
-                elif e.suffix.lower() in (BASE_EXTS if pictures else SUB_EXTS):
+                elif e.suffix.lower() in (composite_mod.PHOTO_EXTS | composite_mod.HEIC_EXTS if photos   # HEIC: to say why not
+                                          else BASE_EXTS if pictures else SUB_EXTS):
                     files.append({"name": e.name, "size": e.stat().st_size})
             except OSError:
                 continue
@@ -1074,6 +1076,8 @@ def batch_start(req: BatchReq):
         raise HTTPException(400, "register must be 'auto', 'on' or 'off'")
     if S.export.get("state") == "running" and register.active():
         raise HTTPException(409, "An export is running: wait until it finishes")
+    if _comp_running():
+        raise HTTPException(409, "A composite picture is being made: wait until it finishes")
     BATCH_CANCEL.clear()
     _look_stop()
     S.batch = {"state": "running", "folder": str(folder), "progress": 0.0, "message": "Reading headers",
@@ -1489,6 +1493,19 @@ def _export_context(req: ExportReq, o) -> dict | None:
             "user_master": str(setup.get("reference_ident", "")).startswith("master:")}
 
 
+def _reference_args(sess: Session | None, roll: dict | None, ref_id) -> dict:
+    """run_export's arguments that say what the subs are compared with.  The export and the sky picture
+    of "Put it on a photo" both use these."""
+    extra = {"ref_id": ref_id}
+    if sess is not None and str(sess.data.get("setup", {}).get("reference_ident", "")).startswith("own:"):
+        extra["ref_label"] = "our own stacked master"
+    if roll is not None:      # a reference per sub, built one at a time
+        extra = {"ref_for": lambda fr: _roll_ref(roll, fr["path"]), "stretch_ref": lambda: _stretch_ref(roll),
+                 "shape": tuple(roll["shape"])}
+    extra["flip"] = bool(sess is not None and (sess.data.get("setup", {}).get("ui") or {}).get("flip"))
+    return extra
+
+
 def _export_run(req: ExportReq, opts: dict, ref: np.ndarray | None, fits: dict | None = None, roll: dict | None = None,
                 ref_id=None, ctx: dict | None = None):
     folder = req.folder or str(Path(req.frames[0].path).parent)
@@ -1501,15 +1518,9 @@ def _export_run(req: ExportReq, opts: dict, ref: np.ndarray | None, fits: dict |
         S.export.update(progress=round(f, 3), message=msg)
 
     try:
-        extra = {"ref_id": ref_id}
-        if sess is not None and str(sess.data.get("setup", {}).get("reference_ident", "")).startswith("own:"):
-            extra["ref_label"] = "our own stacked master"
-        if roll is not None:      # a reference per sub, built one at a time
-            extra = {"ref_for": lambda fr: _roll_ref(roll, fr["path"]), "stretch_ref": lambda: _stretch_ref(roll),
-                     "shape": tuple(roll["shape"])}
         res = export_mod.run_export(_export_frames(req), ref, req.out_dir, opts, session=sess,
                                     progress=prog, cancel=EXPORT_CANCEL, fits=fits, ctx=ctx,
-                                    flip=bool(sess is not None and (sess.data.get("setup", {}).get("ui") or {}).get("flip")), **extra)
+                                    **_reference_args(sess, roll, ref_id))
         S.export.update(state="cancelled" if res["cancelled"] else "done", result=res,
                         message="Cancelled" if res["cancelled"] else
                         f"Wrote {res['n_files']} files, {res['bytes'] / 1e6:.1f} MB in {res['seconds']} s")
@@ -1540,6 +1551,8 @@ def export_start(req: ExportReq):
         raise HTTPException(400, "No colour reference: scan the subs folder first (Batch tab)")
     if S.export.get("state") == "running":
         raise HTTPException(409, "An export is already running")
+    if _comp_running():
+        raise HTTPException(409, "A composite picture is being made: wait until it finishes")
     opts = _export_options(req)
     try:  # fail fast on the checks that do not need the pixels
         o = export_mod.ExportOptions.from_dict(opts)
@@ -1905,6 +1918,250 @@ def look_stop():
     return {"ok": True}
 
 
+# ---------------------------------------------------------------- "Put it on a photo"
+COMP_PREVIEW = 2000                  # long side of the two preview pictures
+COMP: dict = {"state": "idle"}       # the one job: "sky" (the finished picture) or "save"
+COMP_CANCEL = threading.Event()
+COMP_PHOTO: dict = {}                # the last photo read: {key, data}
+COMP_SKY: dict = {}                  # the last finished picture: {key, data (C, H, W) uint16, notes}
+COMP_THREAD: threading.Thread | None = None
+
+
+def _comp_running() -> bool:
+    return COMP.get("state") == "running"
+
+
+class CompReq(ExportReq):
+    photo: str = ""
+    place: dict = {}
+    light: dict = {}
+    box: dict | None = None          # the photo's crop: {x, y, w, h, width, height} in photo pixels
+    long_side: int = 0               # 0: the photo's own pixels
+    mode: str = "blend"
+    replace: bool = False
+
+
+class PhotoReq(BaseModel):
+    path: str
+
+
+def _comp_photo(path: str) -> np.ndarray:
+    p = Path(path).expanduser()
+    if not path or not p.is_file():
+        raise HTTPException(404, f"The photo is not there any more: {path or '(none)'}. It may have been moved or "
+                                 "renamed. Choose it again.")
+    st = p.stat()
+    key = (str(p.resolve()), st.st_size, st.st_mtime_ns)
+    if COMP_PHOTO.get("key") != key:
+        COMP_PHOTO.clear()
+        try:
+            data = composite_mod.load_photo(p)
+        except (ValueError, OSError) as e:
+            raise HTTPException(400, str(e))
+        COMP_PHOTO.update(key=key, data=data)
+    return COMP_PHOTO["data"]
+
+
+@app.post("/api/composite/photo")
+def composite_photo(req: PhotoReq):
+    data = _comp_photo(req.path)
+    H, W = data.shape[:2]
+    im = Image.fromarray(data)
+    im.thumbnail((COMP_PREVIEW, COMP_PREVIEW), Image.LANCZOS)
+    buf = io.BytesIO()
+    im.save(buf, "JPEG", quality=95, subsampling=0)
+    return {"width": W, "height": H, "name": Path(req.path).name,
+            "image": "data:image/jpeg;base64," + base64.b64encode(buf.getvalue()).decode()}
+
+
+def _sky_key(req: ExportReq, frames: list[dict]) -> str:
+    """Changes whenever the finished picture would."""
+    o = export_mod.ExportOptions.from_dict(_export_options(req))
+    def stamp(p):
+        try:
+            st = Path(p).expanduser().stat()
+            return [str(p), st.st_size, st.st_mtime_ns]
+        except OSError:
+            return [str(p)]
+    return json.dumps([[[stamp(f["path"]), export_mod._accepted(f)] for f in frames if export_mod._accepted(f)],
+                       [o.combine, o.pad, o.extend, o.feather, o.base_image, o.black, o.stretch, o.neutral,
+                        o.colour_mode, o.finish], stamp(o.base_path) if o.base_path else "",
+                       req.folder, _align_ref_id()], sort_keys=True, default=str)
+
+
+def _finished_sky(req: ExportReq, progress) -> dict:
+    """The finished stretched Base + meteors, made by the export's own code, before the crop."""
+    frames = _export_frames(req)
+    if not any(export_mod._accepted(f) for f in frames):
+        raise export_mod.ExportError(_none_to_export(frames))
+    key = _sky_key(req, frames)
+    if COMP_SKY.get("key") != key:
+        COMP_SKY.clear()
+        sess, got = _req_session(req), {}
+
+        def sink(st):
+            u = np.empty(st.shape, np.uint16)
+            for y in range(0, st.shape[1], 256):
+                u[:, y:y + 256] = np.rint(np.clip(st[:, y:y + 256], 0, 1) * np.float32(65535))
+            got["data"] = u
+
+        res = export_mod.run_export(frames, S.ref, req.out_dir or ".", _export_options(req), progress=progress,
+                                    cancel=COMP_CANCEL, fits=_export_fits(req), sink=sink,
+                                    **_reference_args(sess, S.roll, _align_ref_id()))
+        if res["cancelled"]:
+            raise export_mod.ExportCancelled
+        notes = res["notes"] + [f"Skipped {s['frame']}: {s['reason']}" for s in res["skipped"]]
+        COMP_SKY.update(key=key, data=got["data"], notes=notes)
+    return COMP_SKY
+
+
+def _comp_start(kind: str, work):
+    global COMP, COMP_THREAD
+    COMP_CANCEL.clear()
+    _look_stop()
+    job = {"state": "running", "kind": kind, "progress": 0.0, "message": "Starting", "started": time.time()}
+    COMP = job
+
+    def run():
+        try:
+            job.update(work(job))
+            job.update(state="done", progress=1.0)
+        except export_mod.ExportCancelled:
+            job.update(state="cancelled", message="Cancelled")
+        except export_mod.ExportError as e:
+            job.update(state="error", message=str(e))
+        except HTTPException as e:
+            job.update(state="error", message=str(e.detail))
+        except Exception as e:  # noqa: BLE001
+            import traceback
+            traceback.print_exc()
+            job.update(state="error", message=f"{type(e).__name__}: {e}")
+
+    COMP_THREAD = threading.Thread(target=run, daemon=True)
+    COMP_THREAD.start()
+    return dict(job)
+
+
+def _comp_check():
+    if not _have_ref():
+        raise HTTPException(400, "No finished picture yet: scan the subs folder first (Batch tab)")
+    why = _busy_reason()
+    if why:
+        raise HTTPException(409, f"{why}: wait until it finishes")
+
+
+@app.post("/api/composite/sky")
+def composite_sky(req: ExportReq):
+    """Make the finished picture (a job); poll GET /api/composite."""
+    # a window that was closed and opened again: its old job is stopped first
+    if _comp_running() and (COMP.get("kind") == "sky" or COMP_CANCEL.is_set()):
+        COMP_CANCEL.set()
+        COMP_THREAD.join(timeout=60)
+    _comp_check()
+
+    def work(job):
+        sky = _finished_sky(req, lambda f, m: job.update(progress=round(f, 3), message=m))
+        a = sky["data"]
+        C, H, W = a.shape
+        u = [Image.fromarray(np.ascontiguousarray(a[c].astype(np.float32) / 65535.0)) for c in range(C)]
+        k = min(1.0, COMP_PREVIEW / max(H, W))
+        size = (max(1, round(W * k)), max(1, round(H * k)))
+        small = np.stack([np.asarray(im.resize(size, Image.LANCZOS), np.float32) for im in u])
+        return {"sky": {"width": W, "height": H, "image": _jpeg_url(small, 95, subsampling=0)}, "notes": sky["notes"]}
+
+    return _comp_start("sky", work)
+
+
+@app.post("/api/composite/save")
+def composite_save(req: CompReq):
+    """Write stretched/composite.<format> in the export folder (a job); poll GET /api/composite."""
+    _comp_check()
+    try:
+        o = export_mod.ExportOptions.from_dict(_export_options(req))
+        out_dir = Path(req.out_dir).expanduser()
+        if not out_dir.is_absolute():
+            raise export_mod.ExportError(f"Give the output folder (Export tab) as a full path, e.g. {paths.EXAMPLE_ABS_DIR}")
+        photo = _comp_photo(req.photo)
+        PH, PW = photo.shape[:2]
+        place = composite_mod.normalize_place(req.place)
+        light = composite_mod.normalize_light(req.light)
+        if req.mode != "blend":
+            raise export_mod.ExportError("Cut-out needs a mask")
+        box = None
+        if req.box:
+            box, note = export_mod.resolve_crop({k: int(req.box[k]) for k in ("x", "y", "w", "h", "width", "height")},
+                                                (PH, PW))
+            if note:
+                raise export_mod.ExportError("The crop was drawn on a photo of another size: press Crop… and set it again.")
+        out = out_dir / "stretched" / ("composite" + export_mod.STRETCH_EXT[o.stretched_format])
+        frames = _export_frames(req)
+        sources = [req.photo, o.base_path, *(f["path"] for f in frames)]
+        if any(s and Path(s).expanduser().resolve() == out.resolve() for s in sources):
+            raise export_mod.ExportError(f"Refusing to write over a source file: {out}", "source")
+        if out.exists() and not req.replace:
+            raise export_mod.ExportError(f"{out.name} already exists in {out.parent} (tick 'Replace existing')", "exists")
+        _, (w, h), _ = composite_mod.output_frame((PW, PH), box, max(req.long_side, 0))
+        need = w * h * (2 if o.stretched_format == "jpeg" else 6) + 200 * 10 ** 6
+        free = export_mod.free_bytes(out_dir)
+        if free is not None and free < need:
+            raise export_mod.ExportError(f"Not enough free space: about {need / 1e9:.2f} GB needed, "
+                                         f"{free / 1e9:.2f} GB free", "space")
+    except export_mod.ExportError as e:
+        raise HTTPException(409 if e.code in ("exists", "space") else 400, str(e))
+    except (ValueError, KeyError, TypeError) as e:
+        raise HTTPException(400, str(e))
+
+    def work(job):
+        def stop_check():
+            if COMP_CANCEL.is_set():
+                raise export_mod.ExportCancelled
+
+        def sky_prog(f, m):
+            job.update(progress=round(0.6 * f, 3), message=m)
+
+        sky = _finished_sky(req, sky_prog)
+        start = job["progress"]
+
+        def prog(f):
+            stop_check()
+            job.update(progress=round(start + (0.9 - start) * f, 3), message="Putting the picture together")
+
+        kind = np.uint8 if o.stretched_format == "jpeg" else np.uint16
+        a = composite_mod.composite(photo, sky["data"], place, light, req.mode, None, box, max(req.long_side, 0),
+                                    dtype=kind, progress=prog)
+        stop_check()
+        job.update(progress=0.92, message=f"Writing {out.name}")
+        export_mod._write_stretched(out, a, o.stretched_format, o.jpeg_quality, o.compress_composites,
+                                    composite_mod.NOTE)
+        return {"result": {"path": str(out), "width": int(a.shape[2]), "height": int(a.shape[1]),
+                           "bytes": out.stat().st_size, "seconds": round(time.time() - job["started"], 1)},
+                "notes": sky["notes"], "message": "Saved"}
+
+    return _comp_start("save", work)
+
+
+@app.get("/api/composite")
+def composite_status():
+    return dict(COMP)
+
+
+@app.post("/api/composite/cancel")
+def composite_cancel():
+    COMP_CANCEL.set()
+    return {"ok": True}
+
+
+@app.post("/api/composite/close")
+def composite_close():
+    """The window was closed: let the photo go.  The finished picture stays (about 120 MB), so that opening
+    the window again is quick; _sky_key() tells when it is out of date."""
+    global COMP
+    if not _comp_running():
+        COMP = {"state": "idle"}
+        COMP_PHOTO.clear()
+    return {"ok": True}
+
+
 NEU_CACHE: dict = {}
 
 
@@ -2216,6 +2473,8 @@ def _busy_reason() -> str | None:
         return "A scan is running"
     if S.export.get("state") == "running":
         return "An export is running"
+    if _comp_running():
+        return "A composite picture is being made"
     return None
 
 

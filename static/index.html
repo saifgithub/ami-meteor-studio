@@ -59,6 +59,17 @@ aside{background:var(--panel);overflow:auto;border-right:1px solid var(--line)}
 #cropWait{position:absolute;inset:0;display:flex;align-items:center;justify-content:center;text-align:center;padding:12px;color:var(--dim);pointer-events:none}
 .cropinfo{display:flex;flex-wrap:wrap;gap:4px 14px;padding:6px 12px 0;min-height:24px}#cropWarn{color:var(--cand)}
 .cropfoot{display:flex;flex-wrap:wrap;gap:6px;padding:8px 12px 10px}
+#compDlg{width:min(1300px,96vw);height:92vh;max-width:96vw;max-height:92vh;padding:0}
+#compDlg[open]{display:flex;flex-direction:column;overflow:auto}
+.compbody{flex:1 1 auto;min-height:0;display:grid;grid-template-columns:minmax(0,1fr) 300px;grid-template-rows:minmax(0,1fr);gap:10px;padding:8px 12px 12px}
+#compStage{position:relative;min-height:0;background:#050607;border:1px solid var(--line);border-radius:4px;overflow:hidden}
+#compCv{position:absolute;inset:0;width:100%;height:100%;touch-action:none;user-select:none;outline:none}
+#compWait{position:absolute;inset:0;display:flex;align-items:center;justify-content:center;text-align:center;padding:12px;color:var(--dim);pointer-events:none}
+.compside{min-height:0;overflow:auto;padding-right:4px}.compside h4{margin:12px 0 4px;font-size:11px;text-transform:uppercase;letter-spacing:.8px;color:var(--accent)}.compside input[type=range]{flex:1;min-width:0}.compside .row label{flex:0 0 84px}.compside .row label:has(input){flex:1}
+.compval{width:40px;text-align:right;font:11px var(--mono);color:var(--dim)}
+.compnums{display:grid;grid-template-columns:1fr 1fr;gap:4px 8px}.compnums label{display:flex;flex-direction:column;font-size:11px;color:var(--dim)}.compnums input{width:100%}
+.compside button:disabled,.compside input:disabled{opacity:.45;cursor:default}
+@media (max-width:800px){.compbody{display:flex;flex-direction:column;flex:0 0 auto}#compStage{flex:0 0 auto;height:50vh;min-height:260px}.compside{flex:0 0 auto;overflow:visible}}
 #metDlg{width:min(1300px,96vw);height:92vh;max-width:96vw;max-height:92vh;padding:0}
 #metDlg[open]{display:flex;flex-direction:column;overflow:auto}
 #metDlg .seg{flex:0 1 240px;margin:4px 0}
@@ -352,7 +363,8 @@ kbd{font-family:var(--mono);font-size:10px;border:1px solid var(--line);border-r
         <div class="row" id="cropRow"><button id="btnCrop" title="Draw a box on the picture: the stretched pictures are cut to it. Your files are not changed">Crop&hellip;</button><span class="hint" id="cropText" style="flex:1">Full picture</span><button id="btnCropReset" title="Back to the full picture" disabled>Reset</button></div>
         <div id="cropLinRow" style="display:none;margin:0 0 6px"><label title="Off: only the stretched pictures are cropped. On: the linear files and the mask are cut to the same box"><input type="checkbox" id="expCropLin"> Crop the linear files too</label>
           <div class="hint">Leave this off if you will use them with a full-size master.</div></div>
-        <input type="hidden" id="expCrops">
+        <div class="row"><button id="btnComp" title="Lay the finished meteor picture over a completely different photo: a rock, a person, a night landscape" disabled>Put it on a photo&hellip;</button><span class="hint" id="compWhy" style="flex:1"></span></div>
+        <input type="hidden" id="expCrops"><input type="hidden" id="expComp">
         <details open><summary title="How the stretched pictures are brightened. The viewer can preview it live (Display > Stretch > Export stretch).">Shared stretch</summary>
           <div class="row" title="Black point on a 16-bit scale, whole numbers 0 to 65535 (0 to 255 would be far too coarse: in linear astro data the sky sits around 1% of full scale, a few hundred on this scale). One number is used for all channels; three separated by commas are R, G, B. Empty = automatic."><label>Black (0-65535)</label><input type="text" id="expBlack" style="width:130px" placeholder="auto"><button id="btnBlackPick" title="Click an empty patch of sky in the image to set the black point from it (Esc cancels)">Pick</button><button id="btnStrAuto" title="Automatic black point, sky brightness 20%">Auto</button></div>
           <div class="msg" id="pickMsg" style="margin:0 0 4px"></div>
@@ -449,6 +461,45 @@ kbd{font-family:var(--mono);font-size:10px;border:1px solid var(--line);border-r
   <div class="sec" style="display:flex;justify-content:flex-end;gap:6px;border:0"><span class="hint" style="flex:1" id="fbMsg"></span><button class="primary" id="fbChoose" style="display:none" title="Use the folder shown above">Choose this folder</button><button id="fbClose" title="Close without choosing">Cancel</button></div>
 </dialog>
 
+<dialog id="compDlg" aria-label="Put it on a photo">
+  <div class="crophead"><h2>Put it on a photo</h2><span class="hint" id="compPhotoName" style="flex:1"></span><button id="compClose" title="Close (Esc). Your placing is remembered">Close</button></div>
+  <div class="compbody">
+    <div id="compStage"><canvas id="compCv" tabindex="0" aria-label="The photo with the meteor picture on it. Drag the picture to move it, a corner to resize, the round handle to turn. Arrow keys move it."></canvas>
+      <div id="compWait"><span id="compWaitText"></span></div></div>
+    <div class="compside">
+      <div class="row"><button class="primary" id="compChoose" title="JPEG, PNG, TIFF or camera raw (DNG and the like)">Choose photo&hellip;</button><button id="compBefore" data-need title="Hold to see the photo on its own, as it was">Before</button><button id="compFitView" data-need title="Show the whole photo">Fit</button></div>
+      <div class="hint" id="compSkyState" style="color:var(--cand)"></div>
+      <div class="msg" id="compStatus"></div>
+      <div class="hint">Blend suits photos with a dark, empty sky: it adds light, so the photo's own stars, clouds or daylight stay.</div>
+      <div class="seg" id="compModes" role="radiogroup" aria-label="How the two are joined" style="display:none">
+        <label><input type="radio" name="compMode" value="blend" checked><span>Blend</span></label><label><input type="radio" name="compMode" value="cut"><span>Cut-out</span></label></div>
+      <h4>Place the meteor picture</h4>
+      <div class="compnums"><label>Size %<input type="number" id="compSize" data-need min="2" max="4000" step="1" title="Width of the meteor picture: 100% = as wide as the photo"></label>
+        <label>Turn &deg;<input type="number" id="compRot" data-need step="1" title="Degrees, clockwise"></label>
+        <label>Across %<input type="number" id="compX" data-need step="1" title="Where its middle is, from the left of the photo"></label>
+        <label>Down %<input type="number" id="compY" data-need step="1" title="Where its middle is, from the top of the photo"></label></div>
+      <div class="row"><button id="compFill" data-need title="Make it just big enough to cover the whole photo">Fill the photo</button><button id="compTurn" data-need title="Turn a quarter turn">Turn 90&deg;</button><button id="compReset" data-need title="Back to the start: as wide as the photo, at the top">Reset</button></div>
+      <div class="msg" id="compWarn" style="color:var(--cand)"></div>
+      <div class="hint" id="compInfo"></div>
+      <h4>Light of the photo</h4>
+      <div class="row"><label>Brightness</label><input type="range" id="compBright" data-need min="-100" max="100" step="1" aria-label="Photo brightness"><span class="compval" id="compBrightN"></span></div>
+      <div class="row"><label>Warmth</label><input type="range" id="compWarm" data-need min="-100" max="100" step="1" aria-label="Photo warmth"><span class="compval" id="compWarmN"></span></div>
+      <div class="row"><label>Saturation</label><input type="range" id="compSat" data-need min="0" max="200" step="1" aria-label="Photo saturation"><span class="compval" id="compSatN"></span></div>
+      <div class="row"><button id="compNight" data-need title="A darker, cooler look, as at night">Night</button><button id="compAsShot" data-need title="The photo's own light">As shot</button></div>
+      <h4>Crop and save</h4>
+      <div class="row"><button id="compCrop" data-need title="Cut the finished picture to a box">Crop&hellip;</button><span class="hint" id="compCropText" style="flex:1"></span><button id="compCropReset" data-need title="Back to the whole photo">Reset</button></div>
+      <div class="row" title="Longest side of the saved picture in pixels. Empty: the photo's own pixels. Never enlarged."><label>Long side, px</label><input type="number" id="compLong" data-need min="64" step="100" style="width:90px"></div>
+      <div class="hint" id="compOut"></div>
+      <div class="row"><label title="Save over an earlier composite picture in the export folder"><input type="checkbox" id="compReplace"> Replace existing</label></div>
+      <div class="row"><button class="primary" id="compSave" data-need title="Write composite.jpg (or your stretched format) into stretched/ in the export folder">Save picture</button><button id="compStop" disabled title="Stop saving">Cancel</button></div>
+      <div class="bar"><div id="compBar"></div></div>
+      <div class="msg" id="compSaveMsg" style="word-break:break-all"></div>
+      <div class="hint" id="compNotes"></div>
+      <input type="hidden" id="compPick">
+    </div>
+  </div>
+</dialog>
+
 <dialog id="cropDlg" aria-label="Crop">
   <div class="crophead"><h2>Crop</h2><span class="hint" id="cropName"></span></div>
   <div class="croptools">
@@ -529,6 +580,8 @@ kbd{font-family:var(--mono);font-size:10px;border:1px solid var(--line);border-r
     </ol>
     <h4>Crop</h4>
     <p style="margin:4px 0">In <b>Export</b>, press <b>Crop&hellip;</b> and drag the box, its sides or corners. Pick a shape if you like, or press <b>Trim edges</b> to cut away empty borders. Arrow keys move the box (with Shift: 1 pixel), <kbd>Enter</kbd> applies, <kbd>Esc</kbd> cancels. The stretched pictures are cut to the box; your own files are not changed. Linear files stay full size, so they fit a full-size master: tick <b>Crop the linear files too</b> if you want them cut as well.</p>
+    <h4>Put it on a photo</h4>
+    <p style="margin:4px 0">In <b>Export</b>, press <b>Put it on a photo&hellip;</b> to lay your finished meteor picture over a completely different photo (JPEG, PNG, TIFF or raw; not HEIC, export that as JPEG first). Drag the picture to move it, a corner to resize it, the round handle to turn it (<kbd>Shift</kbd>: steps of 15&deg;). Drag outside it, or hold <kbd>Space</kbd>, to move the view; scroll or pinch to zoom. <b>Brightness</b>, <b>Warmth</b>, <b>Saturation</b> and <b>Night</b> change the photo. Then <b>Crop&hellip;</b> if you like, and <b>Save picture</b>: <code>stretched/composite</code> in your export folder. Blend suits photos with a dark, empty sky.</p>
     <h4>All meteors</h4>
     <p style="margin:4px 0">In <b>Export</b> or <b>Meteors</b>, press <b>All meteors&hellip;</b> to see every accepted meteor on your picture. Click a meteor, or its tick in the list, to leave it out of the export; click again to take it back. It stays accepted, and your choice is remembered for the folder. <b>Real look</b> shows the meteors as the export will write them. Scroll or pinch to zoom, drag to move, <b>Fit</b> to see it all. <kbd>&uarr;</kbd><kbd>&darr;</kbd> move in the list, <kbd>Space</kbd> ticks, <kbd>Esc</kbd> closes. <b>Open sub</b> takes you to that sub.</p>
     <h4>Finishing touches</h4>
@@ -1153,8 +1206,9 @@ function renderLeft(){
   $('#metLeft').textContent = n ? `${n} meteor${n === 1 ? '' : 's'} left out` : '';
   const off = !(st.batch && st.batch.reference && st.batch.state !== 'running' && st.sess && fr.some(f => f.accepted));
   $('#btnMet').disabled = $('#btnMet2').disabled = off;
+  renderComp();
 }
-function refreshEst(){ syncBaseOpt(); applyChoice(); renderCrop(); renderLeft(); renderFin(); clearTimeout(estTimer); estTimer = setTimeout(doEst, 300); }
+function refreshEst(){ syncBaseOpt(); applyChoice(); renderCrop(); renderLeft(); renderComp(); renderFin(); clearTimeout(estTimer); estTimer = setTimeout(doEst, 300); }
 async function doEst(){
   const fr = st.batch && st.batch.frames ? st.batch.frames.filter(f => f.accepted) : [];
   if (!fr.length){ $('#expEst').textContent = ''; $('#expList').innerHTML = ''; return; }
@@ -1407,9 +1461,9 @@ $('#cropFull').onclick = () => { if (!CR.img) return; setShape('free'); CR.swap 
 function cropApply(){
   if (!CR.img) return;
   const b = intBox();
-  saveCrop(b.w >= CR.W && b.h >= CR.H ? null : {...b, width: CR.W, height: CR.H, linear: !!(curCrop() || {}).linear, nolin: CR.nolin,
+  CR.src.set(b.w >= CR.W && b.h >= CR.H ? null : {...b, width: CR.W, height: CR.H,
     shape: document.querySelector('input[name=cropShape]:checked').value, swap: !!CR.swap});
-  cropDlg.close(); refreshEst();
+  cropDlg.close();
 }
 $('#cropApply').onclick = cropApply;
 $('#cropCancel').onclick = () => cropDlg.close();
@@ -1427,32 +1481,444 @@ cropDlg.addEventListener('keydown', e => {
   }
 });
 new ResizeObserver(() => cropDraw()).observe($('#cropStage'));
-$('#btnCrop').onclick = async () => {
+// src: get() the crop now, set(crop or null) on Apply, load() -> {img, W, H, lines, trim, nolin, name, more, note}
+async function openCrop(src){
   if (CR.on) return;
-  const fr = ((st.batch && st.batch.frames) || []).filter(f => f.accepted);
-  CR.on = true; CR.img = null; CR.lines = []; CR.trim = null; CR.swap = false;
+  CR.on = true; CR.src = src; CR.img = null; CR.lines = []; CR.trim = null; CR.swap = false;
   const g = cropCv.getContext('2d'); g.setTransform(1,0,0,1,0,0); g.clearRect(0, 0, cropCv.width, cropCv.height);
   $('#cropWait').style.display = ''; $('#cropWait').textContent = 'Loading the picture\u2026';
   $('#cropName').textContent = ''; $('#cropSize').textContent = ''; $('#cropWarn').textContent = '';
   const ready = v => ['cropApply','cropTrim','cropFull','cropSwap'].forEach(id => $('#'+id).disabled = !v);
-  ready(false); setShape('free');
+  ready(false); setShape('free'); $('#cropTrim').style.display = src.trimming === false ? 'none' : '';
   cropDlg.showModal(); cropCv.focus({preventScroll:true});
   const token = CR.token = {};
   try {
+    const r = await src.load();
+    if (!CR.on || CR.token !== token) return;
+    Object.assign(CR, {img: r.img, W: r.W, H: r.H, lines: r.lines, trim: r.trim, nolin: r.nolin});
+    const c = src.get(), same = c && c.width === r.W && c.height === r.H;
+    Object.assign(CR, same ? {x:c.x, y:c.y, w:c.w, h:c.h, swap: !!c.swap} : {x:0, y:0, w:r.W, h:r.H});
+    if (same && c.shape) setShape(c.shape);
+    $('#cropName').textContent = r.name + (r.more || '') + (c && !same ? ' \u00b7 your earlier crop was drawn on another picture size: draw it again' : '');
+    $('#cropWait').style.display = 'none'; ready(true); $('#cropTrim').disabled = !r.trim; cropDraw();
+  } catch(e){ if (CR.token === token) $('#cropWait').textContent = e.message; }
+}
+// the Export tab's crop, on the picture the finished one is based on
+$('#btnCrop').onclick = () => openCrop({get: curCrop,
+  set: c => { saveCrop(c && {...c, linear: !!(curCrop() || {}).linear, nolin: CR.nolin}); refreshEst(); },
+  load: async () => {
+    const fr = ((st.batch && st.batch.frames) || []).filter(f => f.accepted);
     try { await histP; } catch(e){}
     const r = await api('/api/crop_view', {frames: expFrames(fr), out_dir: $('#expDir').value, folder: st.sess ? st.sess.folder : '', options: expOptions()});
     const img = new Image(); img.src = r.image; await img.decode();
-    if (!CR.on || CR.token !== token) return;
-    Object.assign(CR, {img, W: r.width, H: r.height, lines: r.lines, trim: r.trim, nolin: !!(r.own && r.stretched)});   // no linear file to crop then
-    const c = curCrop(), same = c && c.width === r.width && c.height === r.height;
-    Object.assign(CR, same ? {x:c.x, y:c.y, w:c.w, h:c.h, swap: !!c.swap} : {x:0, y:0, w:r.width, h:r.height});
-    if (same && c.shape) setShape(c.shape);
-    $('#cropName').textContent = `${r.name} \u00b7 ${r.width} \u00d7 ${r.height} px` +
-      (r.own ? ' \u00b7 its own size or framing: the crop is for Base + meteors only' : '') + (r.note ? ' \u00b7 ' + r.note : '') +
-      (c && !same ? ' \u00b7 your earlier crop was drawn on another picture size: draw it again' : '');
-    $('#cropWait').style.display = 'none'; ready(true); $('#cropTrim').disabled = !r.trim; cropDraw();
-  } catch(e){ if (CR.token === token) $('#cropWait').textContent = e.message; }
+    return {img, W: r.width, H: r.height, lines: r.lines, trim: r.trim, nolin: !!(r.own && r.stretched),      // no linear file to crop then
+      name: `${r.name} \u00b7 ${r.width} \u00d7 ${r.height} px`,
+      more: (r.own ? ' \u00b7 its own size or framing: the crop is for Base + meteors only' : '') + (r.note ? ' \u00b7 ' + r.note : '')};
+  }});
+// ---- "Put it on a photo": the finished picture laid over a completely different photo.  The photo is the frame and
+// never moves; the sky picture is placed, sized and turned on it.  Remembered per folder, like the crop.
+// The sums are composite.py's, done here on the previews: change both together.
+const COMP = {on:false, mask:null};      // mask: set by the cut-out step; the Blend | Cut-out choice shows only then
+const compDlg = $('#compDlg'), compCv = $('#compCv');
+const COMP_FEATHER = 0.18, COMP_NIGHT = {brightness:-0.45, warmth:-0.35, saturation:0.7}, COMP_ASSHOT = {brightness:0, warmth:0, saturation:1};
+function compStore(){ try { return JSON.parse($('#expComp').value || '{}') || {}; } catch(e){ return {}; } }
+const curComp = () => compStore()[cropFolder()] || {};
+function compKeep(){
+  const f = COMP.folder; if (!f || !COMP.photo || !COMP.place) return;    // not before it has been set up: that would forget it
+  const m = compStore(); delete m[f];
+  m[f] = {photo: COMP.photo.path, W: COMP.photo.W, H: COMP.photo.H, place: COMP.place, light: COMP.light, box: COMP.box, long: COMP.long};
+  Object.keys(m).slice(0, -40).forEach(k => delete m[k]);       // only the last 40 folders
+  $('#expComp').value = JSON.stringify(m); savePrefs();
+}
+function compWhy(){      // why there is no finished picture to put anywhere
+  if (!(st.batch && st.batch.reference && st.sess)) return 'Scan a folder first.';
+  if (st.batch.state === 'running') return 'Wait until the scan has finished.';
+  const fr = st.batch.frames || [];
+  if (!fr.some(f => f.accepted)) return 'Accept at least one meteor first.';
+  if (!fr.some(f => f.accepted > (f.left_out || []).length)) return 'Every meteor is left out: tick one in All meteors.';
+  if (rollingNoBase()) return 'No finished picture: this rolling median scan needs a base picture (above).';
+  return '';
+}
+function renderComp(){ const why = compWhy(); $('#btnComp').disabled = !!why; $('#compWhy').textContent = why; }
+// --- geometry, all in the photo's own pixels
+const compWrap = a => { a = ((a % 360) + 360) % 360; return a > 180 ? a - 360 : a; };
+const compScale = (p = COMP.place) => p.scale * COMP.photo.W / COMP.sky.W;        // photo px per sky px
+function compTurn(p = COMP.place){ const t = p.rotation*Math.PI/180; let c = Math.cos(t), s = Math.sin(t);
+  if (Math.abs(c - Math.round(c)) < 1e-12) c = Math.round(c); if (Math.abs(s - Math.round(s)) < 1e-12) s = Math.round(s); return [c, s]; }
+function compToPhoto(u, v){ const p = COMP.place, s = compScale(), [c, n] = compTurn(), x = (u - COMP.sky.W/2)*s, y = (v - COMP.sky.H/2)*s;
+  return [p.cx*COMP.photo.W + c*x - n*y, p.cy*COMP.photo.H + n*x + c*y]; }
+function compToSky(X, Y){ const p = COMP.place, s = compScale(), [c, n] = compTurn(), x = X - p.cx*COMP.photo.W, y = Y - p.cy*COMP.photo.H;
+  return [(c*x + n*y)/s + COMP.sky.W/2, (-n*x + c*y)/s + COMP.sky.H/2]; }
+function compSoft(){      // width of the soft edge on each side, in sky pixels: only where that side lies inside the photo
+  const {W, H} = COMP.photo, sw = COMP.sky.W, sh = COMP.sky.H, q = [[0,0],[W,0],[0,H],[W,H]].map(p => compToSky(p[0], p[1]));
+  const us = q.map(p => p[0]), vs = q.map(p => p[1]), f = COMP_FEATHER*Math.min(sw, sh);
+  return [-Math.min(...us), Math.max(...us) - sw, -Math.min(...vs), Math.max(...vs) - sh].map(e => Math.min(f, Math.max(e, 0)));
+}
+function compDefault(){ const s = COMP.photo.W/COMP.sky.W; return {cx:0.5, cy: COMP.sky.H*s/2/COMP.photo.H, scale:1, rotation:0}; }
+function compFill(rotation){
+  const {W, H} = COMP.photo, [c, n] = compTurn({rotation}).map(Math.abs);
+  const s = Math.max((W*c + H*n)/COMP.sky.W, (W*n + H*c)/COMP.sky.H);
+  return {cx:0.5, cy:0.5, scale: s*COMP.sky.W/W, rotation};
+}
+function compFrame(){     // the crop, the size of the saved picture and its pixels per photo pixel, as composite.output_frame
+  const {W, H} = COMP.photo, b = COMP.box && COMP.box.width === W && COMP.box.height === H ? COMP.box : {x:0, y:0, w:W, h:H};
+  const k = COMP.long > 0 ? Math.min(1, COMP.long/Math.max(b.w, b.h)) : 1;
+  return {x:b.x, y:b.y, w:b.w, h:b.h, k, ow: Math.max(1, Math.floor(b.w*k + 1e-6)), oh: Math.max(1, Math.floor(b.h*k + 1e-6))};
+}
+// --- pictures
+function compCanvas(img, w, h){ const c = document.createElement('canvas'); c.width = w; c.height = h;
+  const g = c.getContext('2d'); g.imageSmoothingQuality = 'high'; g.drawImage(img, 0, 0, w, h); return c; }
+function compMip(list, want){     // the smallest halved copy that is still at least `want` pixels wide
+  let i = 0;
+  while (list[i].width/2 >= want && list[i].width > 32){
+    if (!list[i+1]) list[i+1] = compCanvas(list[i], Math.max(1, Math.round(list[i].width/2)), Math.max(1, Math.round(list[i].height/2)));
+    i++;
+  }
+  return list[i];
+}
+function compLit(){       // the photo's preview with its brightness, warmth and saturation
+  const L = COMP.light, key = JSON.stringify([L, COMP.photo.path]);
+  if (COMP.lit && COMP.lit.key === key) return COMP.lit.mips;
+  const P = COMP.photo;
+  if (L.brightness === 0 && L.warmth === 0 && L.saturation === 1){ COMP.lit = {key, mips: [P.base]}; return COMP.lit.mips; }
+  if (!P.px) P.px = P.base.getContext('2d').getImageData(0, 0, P.base.width, P.base.height).data;
+  const px = P.px, out = new ImageData(P.base.width, P.base.height), o = out.data;
+  const b = L.brightness, sat = L.saturation, lut = [0.25, 0.02, -0.25].map(k => {
+    const t = new Float32Array(256);
+    for (let i = 0; i < 256; i++){
+      let v = clampN(i/255*(1 + k*L.warmth), 0, 1);
+      if (b < 0) v *= Math.pow(2, 1.6*b); else if (b > 0) v = 1 - Math.pow(1 - v, 1 + 1.5*b);
+      t[i] = v*255;
+    }
+    return t; });
+  const [lr, lg, lb] = lut;
+  for (let j = 0; j < px.length; j += 4){
+    let r = lr[px[j]], g = lg[px[j+1]], u = lb[px[j+2]];
+    if (sat !== 1){ const y = 0.2126*r + 0.7152*g + 0.0722*u; r = y + (r-y)*sat; g = y + (g-y)*sat; u = y + (u-y)*sat; }
+    o[j] = r; o[j+1] = g; o[j+2] = u; o[j+3] = 255;      // the array rounds and clamps
+  }
+  const c = document.createElement('canvas'); c.width = P.base.width; c.height = P.base.height;
+  c.getContext('2d').putImageData(out, 0, 0);
+  COMP.lit = {key, mips: [c]}; return COMP.lit.mips;
+}
+function compLayer(want, outPerSky){     // the sky picture with its soft edge, `want` pixels wide or a little more
+  const src = compMip(COMP.sky.mips, want), w = src.width, h = src.height, soft = compSoft();
+  const sig = JSON.stringify([w, soft.map(v => v*outPerSky > 1 ? Math.round(v) : 0)]);
+  if (COMP.layer && COMP.layer.sig === sig) return COMP.layer.cv;
+  const c = COMP.layer ? COMP.layer.cv : document.createElement('canvas'); c.width = w; c.height = h;
+  const g = c.getContext('2d'); g.globalCompositeOperation = 'copy'; g.drawImage(src, 0, 0); g.globalCompositeOperation = 'destination-in';
+  const kx = w/COMP.sky.W, ky = h/COMP.sky.H;
+  soft.forEach((v, i) => {
+    if (v*outPerSky <= 1) return;
+    const gr = [() => g.createLinearGradient(0, 0, v*kx, 0), () => g.createLinearGradient(w, 0, w - v*kx, 0),
+                () => g.createLinearGradient(0, 0, 0, v*ky), () => g.createLinearGradient(0, h, 0, h - v*ky)][i]();
+    for (let n = 0; n <= 16; n++){ const t = n/16; gr.addColorStop(t, `rgba(0,0,0,${t*t*(3 - 2*t)})`); }
+    g.fillStyle = gr; g.fillRect(0, 0, w, h);
+  });
+  COMP.layer = {sig, cv: c}; return c;
+}
+// Draws the picture with photo pixel (X, Y) at (ox + X*s, oy + Y*s) of g's canvas; dpr: device pixels per unit.
+function compPaint(g, s, ox, oy, dpr, before){
+  const {W, H} = COMP.photo;
+  g.save(); g.beginPath(); g.rect(ox, oy, W*s, H*s); g.clip();
+  g.imageSmoothingEnabled = true; g.imageSmoothingQuality = 'high';
+  g.drawImage(before ? COMP.photo.base : compMip(compLit(), W*s*dpr), ox, oy, W*s, H*s);
+  if (!before && COMP.sky){
+    const k = compScale(), per = k*s*dpr, cv = compLayer(COMP.sky.W*per, per);
+    g.globalCompositeOperation = 'screen';
+    g.translate(ox + COMP.place.cx*W*s, oy + COMP.place.cy*H*s); g.rotate(COMP.place.rotation*Math.PI/180);
+    g.drawImage(cv, -COMP.sky.W*k*s/2, -COMP.sky.H*k*s/2, COMP.sky.W*k*s, COMP.sky.H*k*s);
+  }
+  g.restore();
+}
+// the saved picture, made from the previews at w x h (its frame: compFrame)
+function compRender(w, h, box){
+  const c = document.createElement('canvas'); c.width = w; c.height = h;
+  const b = box || compFrame(), s = w/b.w;
+  compPaint(c.getContext('2d'), s, -b.x*s, -b.y*s, 1, false);
+  return c;
+}
+// --- the view
+const COMP_PAD = 40;
+function compFit(){
+  const r = compCv.getBoundingClientRect(), {W, H} = COMP.photo;
+  const s = Math.max(1e-6, Math.min((r.width - 2*COMP_PAD)/W, (r.height - 2*COMP_PAD)/H));
+  COMP.view = {s, ox: (r.width - W*s)/2, oy: (r.height - H*s)/2}; COMP.fitted = true; compDraw();
+}
+function compZoom(k, px, py){
+  const r = compCv.getBoundingClientRect(), v = COMP.view, {W, H} = COMP.photo;
+  const fit = Math.min((r.width - 2*COMP_PAD)/W, (r.height - 2*COMP_PAD)/H), s = clampN(v.s*k, fit*0.15, Math.max(8, fit*8));
+  k = s/v.s; COMP.view = {s, ox: px - (px - v.ox)*k, oy: py - (py - v.oy)*k}; COMP.fitted = false; compKeepView(); compDraw();
+}
+function compKeepView(){
+  const r = compCv.getBoundingClientRect(), v = COMP.view;
+  v.ox = clampN(v.ox, r.width/2 - COMP.photo.W*v.s*1.5, r.width/2 + COMP.photo.W*v.s*0.5);
+  v.oy = clampN(v.oy, r.height/2 - COMP.photo.H*v.s*1.5, r.height/2 + COMP.photo.H*v.s*0.5);
+}
+function compHandles(){     // on the screen: four corners and the turning handle
+  const v = COMP.view, at = (u, w) => { const p = compToPhoto(u, w); return [v.ox + p[0]*v.s, v.oy + p[1]*v.s]; };
+  const sw = COMP.sky.W, sh = COMP.sky.H, q = [at(0,0), at(sw,0), at(sw,sh), at(0,sh)], top = at(sw/2, 0), [c, n] = compTurn();
+  const r = compCv.getBoundingClientRect();
+  let turn = [top[0] + n*28, top[1] - c*28];
+  if (turn[0] < 8 || turn[1] < 8 || turn[0] > r.width - 8 || turn[1] > r.height - 8) turn = [top[0] - n*28, top[1] + c*28];   // off the view: inwards
+  return {q, top, turn};
+}
+function compDraw(){
+  if (!COMP.on || !COMP.photo) return;
+  const r = compCv.getBoundingClientRect(), d = devicePixelRatio || 1, g = compCv.getContext('2d'), v = COMP.view;
+  if (compCv.width !== Math.round(r.width*d) || compCv.height !== Math.round(r.height*d)){ compCv.width = Math.round(r.width*d); compCv.height = Math.round(r.height*d); }
+  g.setTransform(d,0,0,d,0,0); g.clearRect(0, 0, r.width, r.height);
+  compPaint(g, v.s, v.ox, v.oy, d, COMP.before);
+  const f = compFrame(), {W, H} = COMP.photo;
+  if (f.w < W || f.h < H){       // outside the crop: dimmed
+    g.fillStyle = 'rgba(0,0,0,.6)'; g.beginPath(); g.rect(v.ox, v.oy, W*v.s, H*v.s); g.rect(v.ox + f.x*v.s, v.oy + f.y*v.s, f.w*v.s, f.h*v.s); g.fill('evenodd');
+    g.strokeStyle = '#fff'; g.lineWidth = 1; g.strokeRect(v.ox + f.x*v.s, v.oy + f.y*v.s, f.w*v.s, f.h*v.s);
+  }
+  if (!COMP.sky || COMP.before) return;
+  const {q, top, turn} = compHandles();
+  g.strokeStyle = metColor('--accent'); g.lineWidth = 1.5;
+  g.beginPath(); q.forEach((p, i) => i ? g.lineTo(p[0], p[1]) : g.moveTo(p[0], p[1])); g.closePath(); g.moveTo(top[0], top[1]); g.lineTo(turn[0], turn[1]); g.stroke();
+  g.fillStyle = '#fff'; g.strokeStyle = '#000'; g.lineWidth = 1;
+  q.forEach(p => { g.beginPath(); g.rect(p[0]-6, p[1]-6, 12, 12); g.fill(); g.stroke(); });
+  g.beginPath(); g.arc(turn[0], turn[1], 7, 0, 7); g.fill(); g.stroke();
+}
+function compRedraw(){ if (COMP.raf) return; COMP.raf = requestAnimationFrame(() => { COMP.raf = 0; compDraw(); }); }
+// --- the side panel
+const COMP_NUM = [['compSize', p => p.scale*100, v => ({scale: clampN(v/100, 0.02, 40)}), 1],
+  ['compRot', p => p.rotation, v => ({rotation: compWrap(v)}), 1],
+  ['compX', p => p.cx*100, v => ({cx: clampN(v/100, -20, 20)}), 1],
+  ['compY', p => p.cy*100, v => ({cy: clampN(v/100, -20, 20)}), 1]];
+const COMP_SLIDERS = [['compBright', 'brightness', 100], ['compWarm', 'warmth', 100], ['compSat', 'saturation', 100]];
+function compSync(){      // boxes, sliders, warnings
+  const ready = !!(COMP.photo && COMP.sky);
+  compDlg.querySelectorAll('[data-need]').forEach(e => e.disabled = !ready || !!COMP.saving);
+  $('#compChoose').disabled = !!COMP.saving;
+  $('#compModes').style.display = COMP.mask ? '' : 'none';
+  $('#compPhotoName').textContent = COMP.photo ? `${COMP.photo.name} \u00b7 ${COMP.photo.W} \u00d7 ${COMP.photo.H} px` : '';
+  if (!ready){ $('#compWarn').textContent = ''; $('#compInfo').textContent = ''; $('#compOut').textContent = ''; return; }
+  for (const [id, get] of COMP_NUM) if (document.activeElement !== $('#'+id)) $('#'+id).value = +get(COMP.place).toFixed(1);
+  for (const [id, key, k] of COMP_SLIDERS){ $('#'+id).value = Math.round(COMP.light[key]*k); $('#'+id+'N').textContent = Math.round(COMP.light[key]*k) + (key === 'saturation' ? '%' : ''); }
+  if (document.activeElement !== $('#compLong')) $('#compLong').value = COMP.long || '';
+  const f = compFrame(), big = compScale()*f.k;
+  $('#compLong').placeholder = String(Math.max(f.w, f.h));
+  $('#compOut').textContent = `Saved picture: ${f.ow} \u00d7 ${f.oh} px`;
+  $('#compCropText').textContent = f.w < COMP.photo.W || f.h < COMP.photo.H ? `${f.w} \u00d7 ${f.h} px of the photo` : 'Whole photo';
+  $('#compCropReset').disabled = !COMP.box || !!COMP.saving;
+  $('#compWarn').textContent = big > 1.3 ? `\u26a0 The sky picture is enlarged to ${Math.round(big*100)}%, so it will look soft. Make it smaller, or give a smaller Long side.` : '';
+  const gap = [[f.x, f.y], [f.x+f.w, f.y], [f.x, f.y+f.h], [f.x+f.w, f.y+f.h]].some(p => { const [u, w] = compToSky(p[0], p[1]); return u < -1 || w < -1 || u > COMP.sky.W+1 || w > COMP.sky.H+1; });
+  $('#compInfo').textContent = gap ? 'The sky picture does not cover the whole photo. Outside it the photo stays as it is.' : '';
+}
+function compChanged(change){
+  if (change) Object.assign(COMP.place, change);
+  compSync(); compRedraw(); compKeep();
+}
+function compStatus(text, err){ $('#compStatus').textContent = text || ''; $('#compStatus').className = 'msg' + (err ? ' err' : ''); }
+function compWait(){
+  const t = !COMP.photo ? (COMP.photoBusy ? 'Reading the photo\u2026' : 'Choose a photo to put your meteor picture on.') : '';
+  $('#compWaitText').textContent = t; $('#compWait').style.display = t ? '' : 'none';
+}
+// place, light, crop: from what was remembered, else the start
+function compSetUp(){
+  if (!COMP.photo || !COMP.sky) return;
+  const s = COMP.saved, same = s && s.photo === COMP.photo.path;
+  COMP.place = same && s.place ? {...s.place} : compDefault();
+  COMP.light = {...COMP_ASSHOT, ...(s && s.light)};
+  COMP.box = same && s.box && s.box.width === COMP.photo.W && s.box.height === COMP.photo.H ? s.box : null;
+  COMP.layer = null; compKeep(); compSync(); compFit();
+}
+async function compLoadPhoto(path){
+  const token = COMP.token; COMP.photoBusy = COMP.tried = path; compStatus(''); compWait();
+  if (!COMP.photo) compSync();
+  try {
+    const r = await api('/api/composite/photo', {path});
+    const img = await loadImg(r.image);
+    if (COMP.token !== token || COMP.photoBusy !== path) return;
+    COMP.saved = COMP.photo && COMP.place ? {light: COMP.light} : curComp();       // another photo keeps the light, not the place
+    COMP.photo = {path, name: r.name, W: r.width, H: r.height, base: compCanvas(img, img.width, img.height)}; COMP.lit = null;
+    COMP.place = null;
+    if (COMP.sky) compSetUp(); else { compSync(); compFit(); }
+  } catch(e){ if (COMP.token === token && COMP.photoBusy === path) compStatus(e.message, true); }
+  finally { if (COMP.token === token && COMP.photoBusy === path){ COMP.photoBusy = ''; compWait(); } }
+}
+async function compPoll(token, show){
+  for (;;){
+    const r = await api('/api/composite');
+    if (COMP.token !== token) return null;
+    show(r);
+    if (r.state !== 'running') return r;
+    await new Promise(res => setTimeout(res, 400));
+  }
+}
+async function openComp(){
+  if (COMP.on || compWhy()) return;
+  await flushSave();
+  const token = {};
+  Object.assign(COMP, {on:true, token, folder: cropFolder(), photo:null, sky:null, place:null, light:{...COMP_ASSHOT}, box:null, long: curComp().long || 0,
+    lit:null, layer:null, before:false, saving:false, drag:null, photoBusy:'', fingers: new Map(), view:{s:1, ox:0, oy:0}, fitted:true});
+  const g = compCv.getContext('2d'); g.setTransform(1,0,0,1,0,0); g.clearRect(0, 0, compCv.width, compCv.height);
+  $('#compReplace').checked = false; $('#compBar').style.width = '0'; $('#compStop').disabled = true; $('#compNotes').textContent = ''; $('#compSaveMsg').textContent = '';
+  compStatus(''); compSync(); compDlg.showModal(); compCv.focus({preventScroll:true});
+  const saved = curComp(); if (saved.photo) compLoadPhoto(saved.photo); else compWait();
+  $('#compSkyState').textContent = 'Making the meteor picture\u2026';
+  try {
+    try { await histP; } catch(e){}
+    const fr = ((st.batch && st.batch.frames) || []).filter(f => f.accepted);
+    COMP.body = {frames: expFrames(fr), out_dir: $('#expDir').value, folder: st.sess.folder, options: expOptions()};
+    await api('/api/composite/sky', COMP.body);
+    const r = await compPoll(token, j => { if (j.state === 'running') $('#compSkyState').textContent = `Making the meteor picture\u2026 ${Math.round((j.progress||0)*100)}%`; });
+    if (!r) return;
+    if (r.state !== 'done') throw new Error(r.message || 'Stopped');
+    const img = await loadImg(r.sky.image);
+    if (COMP.token !== token) return;
+    COMP.sky = {W: r.sky.width, H: r.sky.height, mips: [compCanvas(img, img.width, img.height)]};
+    $('#compSkyState').textContent = ''; $('#compNotes').textContent = (r.notes || []).join(' ');
+    if (COMP.photo) compSetUp();
+  } catch(e){ if (COMP.token === token) $('#compSkyState').textContent = 'No meteor picture: ' + e.message; }
+}
+$('#btnComp').onclick = openComp;
+async function compSave(){
+  if (!COMP.photo || !COMP.sky || COMP.saving) return;
+  const token = COMP.token; COMP.saving = true; compSync(); $('#compStop').disabled = false; $('#compSaveMsg').className = 'msg';
+  $('#compSaveMsg').textContent = 'Saving\u2026';
+  const f = compFrame(), {W, H} = COMP.photo, crop = f.w < W || f.h < H;
+  try {
+    await api('/api/composite/save', {...COMP.body, out_dir: $('#expDir').value, photo: COMP.photo.path, place: COMP.place, light: COMP.light,
+      box: crop ? {x:f.x, y:f.y, w:f.w, h:f.h, width:W, height:H} : null, long_side: COMP.long || 0, replace: $('#compReplace').checked});
+    const r = await compPoll(token, j => { $('#compBar').style.width = ((j.progress||0)*100).toFixed(0)+'%'; $('#compSaveMsg').textContent = j.message || ''; });
+    if (!r) return;
+    if (r.state === 'done'){
+      $('#compSaveMsg').className = 'msg ok';
+      $('#compSaveMsg').textContent = `Saved ${r.result.path} \u00b7 ${r.result.width} \u00d7 ${r.result.height} px, ${fmtBytes(r.result.bytes)}`;
+    } else { $('#compSaveMsg').className = 'msg' + (r.state === 'error' ? ' err' : ''); $('#compSaveMsg').textContent = r.message; $('#compBar').style.width = '0'; }
+  } catch(e){ if (COMP.token === token){ $('#compSaveMsg').className = 'msg err'; $('#compSaveMsg').textContent = e.message; } }
+  finally { if (COMP.token === token){ COMP.saving = false; $('#compStop').disabled = true; compSync(); } }
+}
+$('#compSave').onclick = compSave;
+$('#compStop').onclick = () => api('/api/composite/cancel', {});
+function compClose(){
+  if (COMP.saving){ if (!confirm('Stop saving the picture and close?')) return; api('/api/composite/cancel', {}); }
+  compDlg.close();
+}
+compDlg.addEventListener('close', () => {
+  const busy = !COMP.sky || COMP.saving;
+  compKeep();
+  Object.assign(COMP, {on:false, token:null, photo:null, sky:null, lit:null, layer:null, drag:null, saving:false});
+  (busy ? api('/api/composite/cancel', {}) : Promise.resolve()).then(() => new Promise(r => setTimeout(r, busy ? 1500 : 0)))
+    .then(() => { if (!COMP.on) return api('/api/composite/close', {}); }).catch(() => {});
+});
+$('#compClose').onclick = compClose;
+$('#compChoose').onclick = () => openFb('compPick', false, COMP.tried ? dirOf(COMP.tried) : (curComp().photo ? dirOf(curComp().photo) : (COMP.folder || '')));
+$('#compPick').addEventListener('change', () => { if (COMP.on && $('#compPick').value) compLoadPhoto($('#compPick').value); });
+// --- buttons, boxes, sliders
+for (const [id, , set] of COMP_NUM) $('#'+id).addEventListener('input', () => { const v = parseFloat($('#'+id).value); if (Number.isFinite(v) && (id !== 'compSize' || v > 0)) compChanged(set(v)); });
+for (const [id] of COMP_NUM) $('#'+id).addEventListener('change', () => { $('#'+id).blur(); compSync(); });
+$('#compFill').onclick = () => compChanged(compFill(COMP.place.rotation));
+$('#compTurn').onclick = () => compChanged({rotation: compWrap(COMP.place.rotation + 90)});
+$('#compReset').onclick = () => { COMP.place = compDefault(); compChanged(); compFit(); };
+for (const [id, key, k] of COMP_SLIDERS) $('#'+id).addEventListener('input', () => { COMP.light = {...COMP.light, [key]: +$('#'+id).value/k}; compChanged(); });
+$('#compNight').onclick = () => { COMP.light = {...COMP_NIGHT}; compChanged(); };
+$('#compAsShot').onclick = () => { COMP.light = {...COMP_ASSHOT}; compChanged(); };
+$('#compLong').addEventListener('input', () => { const v = Math.round(+$('#compLong').value); COMP.long = v >= 64 ? v : 0; compChanged(); });
+$('#compFitView').onclick = () => compFit();
+const compHold = on => { if (!!COMP.before === on) return; COMP.before = on; $('#compBefore').classList.toggle('on', on); compDraw(); };
+$('#compBefore').addEventListener('pointerdown', e => { e.preventDefault(); $('#compBefore').setPointerCapture(e.pointerId); compHold(true); });
+['pointerup','pointercancel','lostpointercapture','blur','keyup'].forEach(n => $('#compBefore').addEventListener(n, () => compHold(false)));
+$('#compBefore').addEventListener('keydown', e => { if (e.key === ' ' || e.key === 'Enter') compHold(true); });
+$('#compBefore').addEventListener('contextmenu', e => e.preventDefault());
+// --- crop: the same window as the Export tab's, on the picture as it looks now
+$('#compCrop').onclick = () => {
+  if (!COMP.photo || !COMP.sky) return;
+  openCrop({trimming: false, get: () => COMP.box, set: c => { COMP.box = c; compSync(); compDraw(); compKeep(); },
+    load: async () => {
+      const {W, H, base} = COMP.photo;
+      return {img: compRender(base.width, base.height, {x:0, y:0, w:W, h:H}), W, H, lines: [], trim: null, nolin: true, name: `${COMP.photo.name} \u00b7 ${W} \u00d7 ${H} px`};
+    }});
 };
+$('#compCropReset').onclick = () => { COMP.box = null; compSync(); compDraw(); compKeep(); };
+// --- mouse, pen and fingers: handles turn and resize, inside the frame moves, elsewhere (or Space) moves the view
+const compPos = e => { const r = compCv.getBoundingClientRect(); return [e.clientX - r.left, e.clientY - r.top]; };
+const compPic = (x, y) => [(x - COMP.view.ox)/COMP.view.s, (y - COMP.view.oy)/COMP.view.s];
+function compHit(x, y, touch){
+  if (!COMP.sky || !COMP.place || COMP.space) return {part:'pan'};
+  const {q, turn} = compHandles(), R = touch ? 26 : 13;
+  if (Math.hypot(x - turn[0], y - turn[1]) <= R) return {part:'turn'};
+  let best = -1, bd = R;
+  q.forEach((p, i) => { const d = Math.hypot(x - p[0], y - p[1]); if (d <= bd){ bd = d; best = i; } });
+  if (best >= 0) return {part:'size', corner: best};
+  const [u, v] = compToSky(...compPic(x, y));
+  return {part: u >= 0 && v >= 0 && u <= COMP.sky.W && v <= COMP.sky.H ? 'move' : 'pan'};
+}
+function compCursor(h){
+  if (h.part === 'size'){ const q = compHandles().q, a = q[h.corner], b = q[(h.corner+2)%4];
+    const d = ((Math.atan2(a[1]-b[1], a[0]-b[0])*180/Math.PI) % 180 + 180) % 180;
+    return d < 22.5 || d >= 157.5 ? 'ew-resize' : d < 67.5 ? 'nwse-resize' : d < 112.5 ? 'ns-resize' : 'nesw-resize'; }
+  return {turn:'crosshair', move:'move', pan:'grab'}[h.part];
+}
+compCv.addEventListener('pointerdown', e => {
+  if (!COMP.photo || e.button > 2 || COMP.saving) return;
+  e.preventDefault(); compCv.setPointerCapture(e.pointerId); compCv.focus({preventScroll:true});
+  const [x, y] = compPos(e); COMP.fingers.set(e.pointerId, [x, y]);
+  if (COMP.fingers.size > 1){ if (COMP.drag) COMP.drag.part = 'none'; return; }
+  const h = e.button > 0 ? {part:'pan'} : compHit(x, y, e.pointerType !== 'mouse');
+  const D = COMP.drag = {...h, id: e.pointerId, x, y, view: {...COMP.view}, place: COMP.place && {...COMP.place}};
+  if (h.part === 'size'){       // the opposite corner stays where it is
+    const uv = [[0,0],[1,0],[1,1],[0,1]], w = COMP.sky.W, hh = COMP.sky.H, o = uv[(h.corner+2)%4], c = uv[h.corner];
+    D.fix = compToPhoto(o[0]*w, o[1]*hh); const to = compToPhoto(c[0]*w, c[1]*hh), len = Math.hypot(to[0]-D.fix[0], to[1]-D.fix[1]);
+    D.dir = [(to[0]-D.fix[0])/len, (to[1]-D.fix[1])/len];
+    const p = compPic(x, y); D.off = len - ((p[0]-D.fix[0])*D.dir[0] + (p[1]-D.fix[1])*D.dir[1]);
+  }
+  if (h.part === 'turn'){ const p = compPic(x, y); D.a0 = Math.atan2(p[1] - D.place.cy*COMP.photo.H, p[0] - D.place.cx*COMP.photo.W); }
+});
+compCv.addEventListener('pointermove', e => {
+  if (!COMP.photo) return;
+  const [x, y] = compPos(e), was = COMP.fingers.get(e.pointerId);
+  if (!was){ compCv.style.cursor = compCursor(compHit(x, y, false)); return; }
+  if (COMP.fingers.size === 2){
+    const other = [...COMP.fingers].find(([id]) => id !== e.pointerId)[1];
+    const a = Math.hypot(was[0]-other[0], was[1]-other[1]), b = Math.hypot(x-other[0], y-other[1]);
+    COMP.fingers.set(e.pointerId, [x, y]); if (a > 0) compZoom(b/a, (x+other[0])/2, (y+other[1])/2);
+    return;
+  }
+  COMP.fingers.set(e.pointerId, [x, y]);
+  const D = COMP.drag; if (!D || D.id !== e.pointerId || D.part === 'none') return;
+  const {W, H} = COMP.photo, p = compPic(x, y);
+  if (D.part === 'pan'){ compCv.style.cursor = 'grabbing'; COMP.view.ox = D.view.ox + x - D.x; COMP.view.oy = D.view.oy + y - D.y; COMP.fitted = false; compKeepView(); compRedraw(); return; }
+  if (D.part === 'move') compChanged({cx: D.place.cx + (x - D.x)/COMP.view.s/W, cy: D.place.cy + (y - D.y)/COMP.view.s/H});
+  else if (D.part === 'size'){
+    const diag = Math.hypot(COMP.sky.W, COMP.sky.H);
+    let len = (p[0]-D.fix[0])*D.dir[0] + (p[1]-D.fix[1])*D.dir[1] + D.off;
+    const scale = clampN(len/diag*COMP.sky.W/W, 0.02, 40); len = scale*W/COMP.sky.W*diag;
+    compChanged({scale, cx: (D.fix[0] + D.dir[0]*len/2)/W, cy: (D.fix[1] + D.dir[1]*len/2)/H});
+  } else {
+    let r = D.place.rotation + (Math.atan2(p[1] - D.place.cy*H, p[0] - D.place.cx*W) - D.a0)*180/Math.PI;
+    r = e.shiftKey ? Math.round(r/15)*15 : Math.round(r*10)/10;
+    compChanged({rotation: compWrap(r)});
+  }
+});
+['pointerup','pointercancel','lostpointercapture'].forEach(n => compCv.addEventListener(n, e => {
+  if (!COMP.fingers) return; COMP.fingers.delete(e.pointerId);
+  if (COMP.drag && COMP.drag.id === e.pointerId) COMP.drag = null;
+}));
+compCv.addEventListener('contextmenu', e => e.preventDefault());
+compCv.addEventListener('wheel', e => {
+  if (!COMP.photo) return;
+  e.preventDefault();
+  const dy = e.deltaY * (e.deltaMode === 1 ? 16 : 1);
+  compZoom(Math.exp(-dy * (e.ctrlKey ? 0.01 : 0.0015)), ...compPos(e));
+}, {passive:false});
+compCv.addEventListener('gesturestart', e => { e.preventDefault(); COMP.gesture = 1; });
+compCv.addEventListener('gesturechange', e => { e.preventDefault(); if (!COMP.photo) return; compZoom(e.scale / COMP.gesture, ...compPos(e)); COMP.gesture = e.scale; });
+// its own keys only: nothing typed here reaches the app's shortcuts
+compDlg.addEventListener('keydown', e => {
+  e.stopPropagation();
+  if (e.key === 'Escape'){ e.preventDefault(); compClose(); return; }
+  if (e.target !== compCv || !COMP.place) return;
+  if (e.key === ' '){ e.preventDefault(); COMP.space = true; compCv.style.cursor = 'grab'; return; }
+  const d = {ArrowLeft:[-1,0], ArrowRight:[1,0], ArrowUp:[0,-1], ArrowDown:[0,1]}[e.key];
+  if (d){ e.preventDefault(); const k = e.shiftKey ? 0.001 : 0.01; compChanged({cx: COMP.place.cx + d[0]*k, cy: COMP.place.cy + d[1]*k}); }
+});
+compDlg.addEventListener('keyup', e => { if (e.key === ' ') COMP.space = false; });
+new ResizeObserver(() => { if (COMP.on && COMP.photo){ if (COMP.fitted) compFit(); else compDraw(); } }).observe($('#compStage'));
 // ---- "All meteors": every accepted meteor on the picture; tick the ones to export
 const MV = {on:false};
 const metDlg = $('#metDlg'), metCv = $('#metCv'), metList = $('#metList');
@@ -2149,7 +2615,7 @@ const loadImg = url => new Promise((res, rej) => { const im = new Image(); im.on
 async function browse(p, missing){
   try {
     let r;
-    try { r = await api('/api/browse?path='+encodeURIComponent(p||'') + (fbTarget === 'expBase' ? '&pictures=1' : '')); }
+    try { r = await api('/api/browse?path='+encodeURIComponent(p||'') + (fbTarget === 'expBase' ? '&pictures=1' : fbTarget === 'compPick' ? '&photos=1' : '')); }
     catch(e){   // a path that no longer exists (moved folder, output folder to be created): show its nearest existing parent
       const up = p ? dirOf(p) : ''; if (!p || up === p || !up) throw e;
       return browse(up, missing || p);
@@ -2169,7 +2635,7 @@ async function browse(p, missing){
   } catch(e){ $('#fbMsg').textContent = e.message }
 }
 $('#btnOpen').onclick = () => openFb(null, false, st.info ? st.info.path : '');
-$('#fbGo').onclick = () => { const p = $('#fbPath').value.trim(); if (!fbDir && (fbTarget === 'expBase' ? /\.(xisf|fits?|fts|tiff?|jpe?g|png|arw|cr2|cr3|nef|dng|raf|orf|rw2)$/i : /\.(xisf|fits?|fts|tiff?|arw|cr2|cr3|nef|dng|raf|orf|rw2)$/i).test(p)){ $('#fb').close(); if (fbTarget){ $('#'+fbTarget).value = p; $('#'+fbTarget).dispatchEvent(new Event('change')); fbTarget = null; } else openPath(p); } else browse(p); };
+$('#fbGo').onclick = () => { const p = $('#fbPath').value.trim(); if (!fbDir && (fbTarget === 'compPick' ? /\.(jpe?g|png|tiff?|heic|heif|arw|cr2|cr3|nef|dng|raf|orf|rw2)$/i : fbTarget === 'expBase' ? /\.(xisf|fits?|fts|tiff?|jpe?g|png|arw|cr2|cr3|nef|dng|raf|orf|rw2)$/i : /\.(xisf|fits?|fts|tiff?|arw|cr2|cr3|nef|dng|raf|orf|rw2)$/i).test(p)){ $('#fb').close(); if (fbTarget){ $('#'+fbTarget).value = p; $('#'+fbTarget).dispatchEvent(new Event('change')); fbTarget = null; } else openPath(p); } else browse(p); };
 $('#fbPath').onkeydown = e => { if (e.key==='Enter') $('#fbGo').click(); };
 $('#fbClose').onclick = () => { fbTarget = null; $('#fb').close(); };
 
@@ -2778,7 +3244,7 @@ window.addEventListener('keydown', e => {
     if (e.key === 'Enter'){ fgClose(); return; }
   }
   if (e.key === 'Escape' && st.pickMode && !$('#fb').open && !$('#help').open && !$('#settings').open){ setPick(false); return; }
-  if (['INPUT','SELECT','TEXTAREA'].includes(document.activeElement.tagName) || $('#fb').open || $('#help').open || $('#settings').open || $('#cropDlg').open || $('#metDlg').open) return;
+  if (['INPUT','SELECT','TEXTAREA'].includes(document.activeElement.tagName) || $('#fb').open || $('#help').open || $('#settings').open || $('#cropDlg').open || $('#metDlg').open || $('#compDlg').open) return;
   if (e.key === '?'){ e.preventDefault(); $('#help').showModal(); return; }
   if ((e.metaKey || e.ctrlKey) && !e.altKey){
     const k = e.key.toLowerCase();
@@ -2904,7 +3370,7 @@ function showSettings(d){
 // Kept on the server (the desktop window keeps no browser storage). A folder's own saved export settings still win when it is opened.
 const PREF_SKIP = new Set(['expCropLin','fbPath','askVal','savePath','saveOver','maskPath','cacheDir','cacheMove','expOver','batchForce','remImg',
   'expBlack','expStrength','fgOn','fgMargin','cMode','cGain','cSat','cSm','cCore']);   // dialogs, one-off ticks, per-data and per-meteor values
-const prefEls = () => [...document.querySelectorAll('input[id], select[id]')].filter(e => !PREF_SKIP.has(e.id) && !e.closest('#settings'));
+const prefEls = () => [...document.querySelectorAll('input[id], select[id]')].filter(e => !PREF_SKIP.has(e.id) && !e.closest('#settings, #compDlg'));
 let prefTimer = null, prefReady = false;
 function savePrefs(){
   if (!prefReady) return;

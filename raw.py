@@ -297,6 +297,48 @@ def load(path, algorithm: str = "AHD", srgb: bool = True, hot: bool = True) -> n
 
 
 # ======================================================================================
+# a raw file as an ordinary photo (for "Put it on a photo")
+# ======================================================================================
+_TURN = {3: 3, 5: 8, 6: 6}      # LibRaw "flip" -> EXIF orientation
+
+
+def load_picture(path):
+    """A Pillow picture, upright, as the camera would have shown it: its own full-size preview when the
+    file carries one (iPhone DNGs do), else developed with the camera's white balance and LibRaw's
+    automatic brightness, in sRGB."""
+    from PIL import Image, ImageOps
+    rawpy = _rawpy()
+    with _open(path) as r:
+        try:
+            full = max(r.sizes.width, r.sizes.height)
+            try:
+                th = r.extract_thumb()
+                if th.format.name == "JPEG":
+                    im = Image.open(io.BytesIO(th.data))
+                    if max(im.size) >= 0.9 * full:
+                        im.load()
+                        turn = im.getexif().get(274) or _TURN.get(r.sizes.flip)
+                        out = ImageOps.exif_transpose(im) if im.getexif().get(274) else _turned(im, turn)
+                        if im.info.get("icc_profile"):
+                            out.info["icc_profile"] = im.info["icc_profile"]
+                        return out
+            except (rawpy.LibRawError, OSError):
+                pass                                 # no usable preview: develop it
+            return Image.fromarray(r.postprocess(use_camera_wb=True, output_bps=8, gamma=(2.4, 12.92),
+                                                 output_color=rawpy.ColorSpace.sRGB))
+        except ValueError:
+            raise
+        except Exception as e:  # noqa: BLE001  damaged or unsupported file
+            raise ValueError(f"cannot read this raw file ({_text(e)})") from e
+
+
+def _turned(im, orientation):
+    from PIL import Image
+    t = {3: Image.Transpose.ROTATE_180, 6: Image.Transpose.ROTATE_270, 8: Image.Transpose.ROTATE_90}.get(orientation)
+    return im.transpose(t) if t is not None else im
+
+
+# ======================================================================================
 # temporary decoded copies, for the medians that read many subs a strip at a time
 # ======================================================================================
 def _tmp_dir() -> Path:
