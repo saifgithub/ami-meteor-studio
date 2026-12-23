@@ -49,6 +49,9 @@ aside{background:var(--panel);overflow:auto;border-right:1px solid var(--line)}
 #profCv{display:block;width:100%;height:90px;background:var(--panel2);border:1px solid var(--line);border-radius:4px}
 .tag.ed{background:#2e2414;color:var(--cand)}
 .chks{display:grid;grid-template-columns:1fr 1fr;gap:2px 8px;margin:6px 0}.chks label{color:var(--dim)}
+.seg{display:flex;flex-wrap:wrap;margin:8px 0 4px}.seg label{flex:1 1 auto;display:flex}.seg input{position:absolute;opacity:0;pointer-events:none}.seg span{flex:1;text-align:center;white-space:nowrap;padding:6px 3px;font-size:12px;border:1px solid var(--line);margin:0 -1px -1px 0;background:var(--panel2);cursor:pointer}.seg input:checked+span{background:var(--accent);border-color:var(--accent);color:#120804;font-weight:600}.seg input:focus-visible+span{outline:2px solid var(--sel)}
+.expgrp{margin:8px 0}.expgrp b{display:block;font-size:11px;color:var(--dim);font-weight:600;margin-bottom:2px}.expgrp label{display:block;color:var(--dim);margin:2px 0}
+.outlist div{display:flex;justify-content:space-between;gap:8px}
 #expBar{height:100%;width:0;background:var(--accent)}
 .colp{border:1px solid var(--line);border-radius:6px;padding:6px 8px;margin:6px 0}.colp input[type=range]{flex:1}.swatch{display:inline-block;width:42px;height:18px;border-radius:3px;border:1px solid var(--line);vertical-align:middle}
 .keys{display:grid;grid-template-columns:auto 1fr;gap:4px 10px;align-items:center;font-size:12px;color:var(--dim)}
@@ -294,28 +297,21 @@ kbd{font-family:var(--mono);font-size:10px;border:1px solid var(--line);border-r
     <div class="tab" id="t-exp">
       <div class="sec" id="expSec">
         <h3>Export</h3>
-        <div class="hint">Frame minus reference, kept inside the accepted trails (zero elsewhere). Linear files are never stretched; add them to a master with PixelMath <code>$T + meteors_combined</code>.</div>
+        <div class="hint">Pick what you want. Linear files are never stretched, so they can be added to a master; stretched files are ready to view.</div>
         <div class="row" style="margin-top:8px"><input type="text" id="expDir" style="flex:1" placeholder="output folder (typed folders are created)" title="Where the exported files go. Typed folders are created. Your subs are never changed."><button id="btnExpDirBrowse" title="Choose the output folder">Browse</button></div>
+        <div class="seg" id="expSeg" role="radiogroup" aria-label="What to export">
+          <label title="The picture with all meteors, and an overview sheet"><input type="radio" name="expChoice" id="chFinished" checked><span>Finished picture</span></label>
+          <label title="What you need to put it together yourself"><input type="radio" name="expChoice" id="chEditing"><span>For editing</span></label>
+          <label title="Every output, except all lined-up subs"><input type="radio" name="expChoice" id="chAll"><span>Everything</span></label>
+          <label id="chCustomLbl" style="display:none" title="Your own ticks under Advanced"><input type="radio" name="expChoice" id="chCustom"><span>Custom</span></label>
+        </div>
+        <div class="hint" id="choiceDesc"></div>
         <div class="sec" id="mopBox" style="border:1px solid var(--line,#2a2f36);border-radius:6px;padding:8px;margin:8px 0">
           <b>Meteors on your picture</b>
           <div class="hint">Adds all accepted meteors onto a clean picture of the same frame: your stacked master or one sub.</div>
           <div class="row" title="The picture the meteors are added onto for Base + meteors: your stacked master, your finished picture (any size, cropped or rotated, even a stretched JPEG/PNG: the meteors are lined up to it by its stars), or one chosen sub. Empty: the set's median reference"><input type="text" id="expBase" style="flex:1" placeholder="your finished picture, master or a sub (empty = the set's median reference)"><button id="btnBaseBrowse" title="Choose your stacked master as the base">Browse</button><button id="btnBaseSub" title="Use the sub-frame open in the viewer as the base instead of a master">Selected sub</button></div>
           <div class="msg" id="baseMsg" title="Any picture of the same sky works: another size, cropped, rotated, even a stretched JPEG or PNG. The meteors are lined up to it by its stars."></div>
-          <label id="oBaseLbl"><input type="checkbox" id="oBase" title="Your master (or chosen sub) with all the meteors added in, as a ready picture"> Base + meteors</label>
         </div>
-        <div class="row"><label>Write as:</label><label><input type="checkbox" id="oLinear" checked title="Write the linear (unstretched) files. They are never stretched, so they can be added to a master"> Linear</label><label><input type="checkbox" id="oStretched" checked title="Also write ready-to-view stretched pictures (JPEG or PNG/TIFF 16-bit) using the Shared stretch below"> Stretched</label></div>
-        <div class="hint" style="margin:-2px 0 6px">Applies to the meteors composite and to the picture with meteors.</div>
-        <div class="row"><button id="preLC" style="flex:1" title="Quick set: one linear meteor-only layer per frame, plus one combined meteors image">Layers + composite</button><button id="preAll" style="flex:1" title="Tick every output: layers, composites, base + meteors, stretched pictures, mask, recipe, sheet and CSV">Everything</button></div>
-        <div class="chks">
-          <label><input type="checkbox" id="oLayers" checked title="One linear image per frame holding only that frame's meteors (black elsewhere)"> Layers</label>
-          <label><input type="checkbox" id="oMeteors" checked title="One linear image with the meteors of all frames combined (meteors_combined). Add it to your master in PixelMath: $T + meteors_combined"> Meteors composite</label>
-        </div>
-        <div class="row"><label>Linear format</label><select id="expLin" title="File type for the linear outputs. XISF is best for PixInsight; FITS and 32-bit TIFF open in most programs."><option value="xisf">XISF</option><option value="fits">FITS</option><option value="tiff">TIFF (32-bit)</option></select></div>
-        <div class="row" title="Lossless compression: smaller files, a little slower to write"><label>Compress layers</label><input type="checkbox" id="expCompL" checked title="Compress the per-frame layer files (they are mostly black, so they shrink a lot)"><label style="flex:none">composites</label><input type="checkbox" id="expCompC" title="Also compress the combined and base images (smaller, slower to open)"></div>
-        <div class="row"><label>Stretched format</label><select id="expStr" title="File type for stretched pictures: JPEG is small and easy to share; 16-bit PNG or TIFF keep more tonal detail for further editing"><option value="jpeg">JPEG</option><option value="png16">PNG 16-bit</option><option value="tiff16">TIFF 16-bit</option></select></div>
-        <div class="row" title="Stretched pictures only: equalise the sky background and make the stars white before stretching. Linear files are never changed"><label>Neutral background/white balance</label><input type="checkbox" id="expNeutral" checked></div>
-        <div class="row"><label>Colour</label><select id="expColour" title="Meteor colour in the exports. None keeps the raw data; Auto balances the colour using the sky; Auto + manual also applies the per-meteor settings from the Colour panel in the Meteors tab."><option value="none">None (raw)</option><option value="auto">Auto</option><option value="manual" selected>Auto + manual</option></select></div>
-        <div class="hint" style="margin:-2px 0 6px">Per-meteor colour (mode, saturation, brightness) is set in the Meteors tab for the selected meteor.</div>
         <details open><summary title="How the stretched pictures are brightened. The viewer can preview it live (Display > Stretch > Export stretch).">Shared stretch</summary>
           <div class="row" title="Black point on a 16-bit scale, whole numbers 0 to 65535 (0 to 255 would be far too coarse: in linear astro data the sky sits around 1% of full scale, a few hundred on this scale). One number is used for all channels; three separated by commas are R, G, B. Empty = automatic."><label>Black (0-65535)</label><input type="text" id="expBlack" style="width:130px" placeholder="auto"><button id="btnBlackPick" title="Click an empty patch of sky in the image to set the black point from it (Esc cancels)">Pick</button><button id="btnStrAuto" title="Automatic black point, sky brightness 20%">Auto</button></div>
           <div class="msg" id="pickMsg" style="margin:0 0 4px"></div>
@@ -325,24 +321,49 @@ kbd{font-family:var(--mono);font-size:10px;border:1px solid var(--line);border-r
           <canvas id="hist" title="Histogram of the base image with the black point marked" width="300" height="90" style="width:100%;height:90px;background:#0b0d10;border:1px solid var(--line);border-radius:4px"></canvas>
           <div class="hint" id="histInfo"></div>
         </details>
-        <div class="chks">
-          <label><input type="checkbox" id="oMask" title="Write a black-and-white mask of the accepted trails, for masking in your editing software"> Mask</label>
-          <label><input type="checkbox" id="oRecipe" title="Write a text file with step-by-step PixelMath instructions to add the meteors onto your master"> PixelMath recipe</label>
-          <label><input type="checkbox" id="oSheet" title="Write a contact sheet picture showing every accepted meteor, for a quick overview"> Meteor sheet</label>
-          <label><input type="checkbox" id="oCsv" title="Write a spreadsheet listing every accepted meteor: frame, position, length, angle, brightness"> CSV list</label>
+        <details id="expAdv"><summary title="Every single item and file format">Advanced</summary>
+        <div class="row"><label>Write as:</label><label><input type="checkbox" id="oLinear" title="Write the linear (unstretched) files. They are never stretched, so they can be added to a master"> Linear</label><label><input type="checkbox" id="oStretched" checked title="Also write ready-to-view stretched pictures (JPEG or PNG/TIFF 16-bit) using the Shared stretch below"> Stretched</label></div>
+        <div class="hint" style="margin:-2px 0 6px">Applies to every picture below.</div>
+        <div class="expgrp"><b>With all the meteors</b>
+          <label id="oBaseLbl"><input type="checkbox" id="oBase" checked title="Your master (or chosen sub) with all the meteors added in, as a ready picture"> Base + meteors</label>
+          <label><input type="checkbox" id="oBaseSt" checked title="With Stretched ticked: also write Base + meteors stretched. Untick to keep it linear only"> Base + meteors, stretched copy too</label>
+          <label><input type="checkbox" id="oMeteors" title="One picture with the meteors of all subs on black (meteors_combined). Add the linear one to your master in PixelMath: $T + meteors_combined"> Meteors only, combined</label>
         </div>
+        <div class="expgrp"><b>Without meteors</b>
+          <label><input type="checkbox" id="oClean" title="Your sky as a clean master without any meteor. If the scan did not already make our own master, your subs are stacked at export time"> Clean master</label>
+        </div>
+        <div class="expgrp"><b>One file per sub</b>
+          <label><input type="checkbox" id="oLayers" title="One picture per sub holding only that sub's meteors (black elsewhere)"> Meteor layers (meteors on black)</label>
+          <label><input type="checkbox" id="oRegMet" title="The whole picture of each sub that has a meteor, lined up so the stars sit in the same place. Sometimes called registered subs"> Lined-up subs with meteors (full picture, background kept)</label>
+          <label><input type="checkbox" id="oRegAll" title="Every usable sub, lined up, also those without meteors. Big and slow: never ticked by a quick choice"> All lined-up subs, also without meteors (big)</label>
+          <div class="row"><label>Linear lined-up subs</label><select id="expRegBits" title="16-bit files are half the size and keep everything a single sub holds"><option value="16">16-bit (half the size)</option><option value="32">32-bit</option></select></div>
+        </div>
+        <div class="expgrp"><b>Extras</b>
+          <label><input type="checkbox" id="oMask" title="Write a black-and-white mask of the accepted trails, for masking in your editing software"> Mask</label>
+          <label><input type="checkbox" id="oSheet" checked title="Write a contact sheet picture showing every accepted meteor, for a quick overview"> Meteor sheet</label>
+          <label><input type="checkbox" id="oCsv" title="Write a spreadsheet listing every accepted meteor: frame, position, length, angle, brightness"> CSV list</label>
+          <label><input type="checkbox" id="oRecipe" title="Write a text file with step-by-step PixelMath instructions to add the meteors onto your master"> PixelMath recipe</label>
+        </div>
+        <div class="row"><label>Linear format</label><select id="expLin" title="File type for the linear outputs. XISF is best for PixInsight; FITS and 32-bit TIFF open in most programs."><option value="xisf">XISF</option><option value="fits">FITS</option><option value="tiff">TIFF (32-bit)</option></select></div>
+        <div class="row" title="Lossless compression: smaller files, a little slower to write"><label>Compress layers</label><input type="checkbox" id="expCompL" checked title="Compress the per-frame layer files (they are mostly black, so they shrink a lot)"><label style="flex:none">composites</label><input type="checkbox" id="expCompC" title="Also compress the combined, base, clean master and lined-up sub files (smaller, slower to write and open)"></div>
+        <div class="row"><label>Stretched format</label><select id="expStr" title="File type for stretched pictures: JPEG is small and easy to share; 16-bit PNG or TIFF keep more tonal detail for further editing"><option value="jpeg">JPEG</option><option value="png16">PNG 16-bit</option><option value="tiff16">TIFF 16-bit</option></select></div>
+        <div class="row" title="Stretched pictures only: equalise the sky background and make the stars white before stretching. Linear files are never changed"><label>Neutral background/white balance</label><input type="checkbox" id="expNeutral" checked></div>
+        <div class="row"><label>Colour</label><select id="expColour" title="Meteor colour in the exports. None keeps the raw data; Auto balances the colour using the sky; Auto + manual also applies the per-meteor settings from the Colour panel in the Meteors tab."><option value="none">None (raw)</option><option value="auto">Auto</option><option value="manual" selected>Auto + manual</option></select></div>
+        <div class="hint" style="margin:-2px 0 6px">Per-meteor colour (mode, saturation, brightness) is set in the Meteors tab for the selected meteor.</div>
         <details><summary title="How the meteor areas are cut out and combined">Geometry</summary>
           <div class="row"><label>Combine</label><select id="expComb" title="How overlapping meteors from different frames are merged in the combined image. max keeps the brighter pixel (usually what you want); sum adds them."><option value="max">max (lighten)</option><option value="sum">sum</option></select></div>
           <div class="row" title="Extra margin around each trail (px)"><label>Margin (px)</label><input type="number" id="expPad" title="Extra width kept around each trail, in pixels. Typical 5-15." value="8" step="1"></div>
           <div class="row" title="Lengthen each trail at both ends to catch faint tails (px)"><label>Extend ends (px)</label><input type="number" id="expExt" title="Lengthen each trail at both ends, in pixels, to catch faint tails. Typical 10-30." value="15" step="5"></div>
           <div class="row" title="Soften the edge of the cut-out so it blends in without a hard border. Typical 2-5 px."><label>Feather (px)</label><input type="number" id="expFeather" value="3" step="1"></div>
         </details>
+        </details>
         <div class="row"><label>Replace existing</label><input type="checkbox" id="expOver" title="Overwrite files that already exist in the output folder. Off: existing files are skipped."></div>
         <div class="hint" id="expEst" title="Estimated disk space for the chosen outputs"></div>
+        <div class="hint outlist" id="expList"></div>
         <div class="row"><button class="primary" id="btnExpAll" style="flex:1" disabled title="Write the chosen outputs for every frame that has accepted meteors">Export all frames</button><button id="btnExpOne" disabled title="Export only the frame open in the viewer: a quick way to test your settings">This frame</button><button id="btnExpStop" disabled title="Stop the export; files already written are kept">Cancel</button></div>
         <div class="bar"><div id="expBar"></div></div>
         <div class="msg" id="expMsg"></div>
-        <div id="expRes" class="hint" style="max-height:180px;overflow:auto;word-break:break-all"></div>
+        <div id="expRes" class="hint" style="max-height:260px;overflow:auto;word-break:break-all"></div>
       </div>
     </div>
 
@@ -423,13 +444,14 @@ kbd{font-family:var(--mono);font-size:10px;border:1px solid var(--line);border-r
       <li><b>Batch.</b> <i>Browse</i> to the folder of registered subs. Choose the <b>Reference</b>: <b>Master</b> (then <i>Browse</i> to your stacked master) or <b>Median</b> (built from the subs themselves). Press <b>Scan folder</b>, or <b>Open folder</b> to reload a saved scan.</li>
       <li><b>Review.</b> Click a frame in the list. In <b>Meteors</b>, go through each streak: <kbd>A</kbd> accept, <kbd>R</kbd> reject, drag the round end handles or press <kbd>E</kbd> to fit the ends, <kbd>D</kbd> to draw one that was missed. The profile shows brightness along the line: put the ends where the curve drops into the shaded noise band.</li>
       <li><b>Colour (optional).</b> Open the <b>Colour</b> panel for the selected meteor. Choose <i>Manual</i> for sliders; the before/after preview shows the effect.</li>
-      <li><b>Export.</b> Choose the output folder, the base (your master or a <i>Selected sub</i>) and the outputs. Set the <b>Shared stretch</b>: <i>Black</i> (use <i>Pick</i> on an empty patch of sky) and the <i>Sky brightness</i> slider; the viewer shows the result live. Then <b>Export all frames</b>.</li>
+      <li><b>Export.</b> Choose the output folder and what you want: <b>Finished picture</b>, <b>For editing</b> or <b>Everything</b> (single items are under <b>Advanced</b>). The base picture can be your master or a <i>Selected sub</i>. Set the <b>Shared stretch</b>: <i>Black</i> (use <i>Pick</i> on an empty patch of sky) and the <i>Sky brightness</i> slider; the viewer shows the result live. Then <b>Export all frames</b>.</li>
     </ol>
     <h4>What the files are</h4>
     <ul>
       <li><b>Layers</b>: one linear, meteor-only image per frame. Add them onto your master in PixelMath.</li>
       <li><b>Meteors composite</b>: all frames combined into <code>meteors_combined</code>. In PixelMath: <code>$T + meteors_combined</code>.</li>
-      <li><b>Base + meteors</b>: your master with the meteors already added (linear).</li>
+      <li><b>Base + meteors</b>: your master with the meteors already added.</li>
+      <li><b>Clean master</b>: your sky without any meteor. <b>Lined-up subs</b> (registered subs): the whole picture of each sub with the stars in the same place.</li>
       <li><b>Stretched pictures</b>: ready-to-view JPEG/PNG/TIFF made with the Shared stretch.</li>
       <li><b>Mask</b>: black and white mask of the accepted trails. <b>Recipe</b>: PixelMath instructions. <b>Sheet</b>: picture of all meteors. <b>CSV</b>: list of meteors.</li>
     </ul>
@@ -936,9 +958,10 @@ $('#btnRescore').onclick = async () => {
 };
 // ---- export
 const EXP_BOOL = {layers:'oLayers', meteors_composite:'oMeteors', base_composite:'oBase', linear:'oLinear', stretched:'oStretched',
-  mask:'oMask', recipe:'oRecipe', sheet:'oSheet', csv:'oCsv', compress_layers:'expCompL', compress_composites:'expCompC', neutral:'expNeutral'};
+  mask:'oMask', recipe:'oRecipe', sheet:'oSheet', csv:'oCsv', base_stretched_copy:'oBaseSt', clean_master:'oClean',
+  registered_subs:'oRegMet', registered_all:'oRegAll', compress_layers:'expCompL', compress_composites:'expCompC', neutral:'expNeutral'};
 const EXP_VAL = {linear_format:'expLin', stretched_format:'expStr', colour_mode:'expColour', combine:'expComb', base_path:'expBase',
-  pad:'expPad', extend:'expExt', feather:'expFeather'};
+  pad:'expPad', extend:'expExt', feather:'expFeather', registered_bits:'expRegBits'};
 // Black point: the box shows whole numbers on a 16-bit scale (0..65535); everything stored or sent
 // to the backend (session, export options, histogram, colour preview) stays in 0..1 linear units.
 const BL = 65535;
@@ -973,17 +996,49 @@ function setExpOptions(o){
   skyLegacy = !(o.sky > 0) && !!o.stretch;       // old session: keep its factor, show the sky level it implies
   setSky(o.sky > 0 ? o.sky : 0.2);
   $('#expOver').checked = false;
+  // saved before these existed: off (and the stretched copy on), so the ticks are what was saved
+  if (o.base_composite !== undefined){
+    for (const k of ['clean_master','registered_subs','registered_all']) if (o[k] === undefined) $('#'+EXP_BOOL[k]).checked = false;
+    if (o.base_stretched_copy === undefined) $('#oBaseSt').checked = true;
+    setChoice(matchChoice());
+  }
   updateColourPanel(); refreshEst(); loadHist();
 }
-function preset(name){
-  const L = {layers:true, meteors_composite:true, base_composite:false, linear:true};
-  const A = {...L, base_composite:true, stretched:true, mask:true, recipe:true, sheet:true, csv:true};
-  const v = name==='all' ? A : {...L, stretched:false, mask:false, recipe:false, sheet:false, csv:false};
-  for (const [k,id] of Object.entries(EXP_BOOL)) if (v[k] !== undefined) $('#'+id).checked = v[k];
-  if (name==='all' && !$('#expBase').value) $('#expBase').focus();
-  refreshEst(); loadHist();
+// Quick choices: each is a fixed set of ticks; any other set shows as Custom.
+const TICKS = ['oBase','oBaseSt','oMeteors','oClean','oLayers','oRegMet','oRegAll','oMask','oSheet','oCsv','oRecipe','oLinear','oStretched'];
+const CHOICES = {
+  chFinished: {on:['oBase','oBaseSt','oSheet','oStretched'],
+    text:'Your picture with all the meteors as a JPEG (or the stretched format), and a sheet showing each meteor.'},
+  chEditing: {on:['oClean','oMeteors','oBase','oMask','oRegMet','oLinear','oStretched'],
+    text:'To put it together yourself: clean master, meteors alone, picture with meteors, mask, lined-up subs with meteors.'},
+  chAll: {on:['oBase','oBaseSt','oMeteors','oClean','oLayers','oRegMet','oMask','oSheet','oCsv','oRecipe','oLinear','oStretched'],
+    text:'All outputs. Only "all lined-up subs" stays off (tick it under Advanced).'}};
+function rollingNoBase(){ const R = st.batch && st.batch.reference; return !!(R && R.kind === 'rolling') && !$('#expBase').value.trim(); }
+function wantTicks(id){
+  const on = new Set(CHOICES[id].on);
+  if (rollingNoBase()){ on.delete('oBase'); if (id === 'chFinished') on.add('oMeteors'); }
+  return on;
 }
-$('#preLC').onclick = () => preset('lc'); $('#preAll').onclick = () => preset('all');
+const curChoice = () => (document.querySelector('input[name=expChoice]:checked') || {}).id || 'chCustom';
+function matchChoice(){
+  return Object.keys(CHOICES).find(id => { const w = wantTicks(id);
+    return TICKS.every(t => (t === 'oBaseSt' && !$('#oBase').checked) || $('#'+t).checked === w.has(t)); }) || 'chCustom';
+}
+function setChoice(id){ $('#'+id).checked = true; showChoice(); }
+function showChoice(){
+  const id = curChoice();
+  $('#chCustomLbl').style.display = id === 'chCustom' ? '' : 'none';
+  let t = id === 'chCustom' ? 'Your own ticks (see Advanced).' : CHOICES[id].text;
+  if (rollingNoBase() && id !== 'chCustom') t += id === 'chFinished'
+    ? ' This rolling-median scan has no common picture, so instead of the finished picture you get the meteors combined on black, and the sheet. Give a base picture below to get the finished one.'
+    : ' This rolling-median scan has no common picture: Base + meteors needs a base picture below.';
+  $('#choiceDesc').textContent = t;
+}
+function applyChoice(){
+  const id = curChoice();
+  if (id !== 'chCustom'){ const w = wantTicks(id); TICKS.forEach(t => $('#'+t).checked = w.has(t)); }
+  showChoice();
+}
 function expFrames(frames){ return frames.map(f => ({path:f.path, name:f.name, time:f.time || '', streaks:f.misaligned ? f.streaks.filter(t => t.manual) : f.streaks.filter(t => !isMsk(t))})); }
 function gb(n){ return n >= 1e9 ? (n/1e9).toFixed(2)+' GB' : (n/1e6).toFixed(1)+' MB'; }
 let estTimer = null, lastEst = null;
@@ -991,21 +1046,23 @@ let estTimer = null, lastEst = null;
 function syncBaseOpt(){
   const R = st.batch && st.batch.reference, off = !!(R && R.kind === 'rolling') && !$('#expBase').value.trim();
   const b = $('#oBase'); b.disabled = off; if (off) b.checked = false;
-  $('#oBaseLbl').title = off ? 'Off for a rolling-median scan: the subs are not registered and there is no master, so there is no common picture to add the meteors to. Export the layers and the meteors composite, or give a base file below to turn it on.' : '';
+  $('#oBaseSt').disabled = off;
+  $('#oBaseLbl').title = off ? 'Off for a rolling-median scan: the subs are not registered and there is no master, so there is no common picture to add the meteors to. Export the layers and the meteors combined, or give a base file to turn it on.' : '';
   $('#oBaseLbl').style.opacity = off ? 0.45 : '';
 }
-function refreshEst(){ syncBaseOpt(); clearTimeout(estTimer); estTimer = setTimeout(doEst, 300); }
+function refreshEst(){ syncBaseOpt(); applyChoice(); clearTimeout(estTimer); estTimer = setTimeout(doEst, 300); }
 async function doEst(){
   const fr = st.batch && st.batch.frames ? st.batch.frames.filter(f => f.accepted) : [];
-  if (!fr.length){ $('#expEst').textContent = ''; return; }
+  if (!fr.length){ $('#expEst').textContent = ''; $('#expList').innerHTML = ''; return; }
   try {
     const r = await api('/api/export_estimate', {frames: expFrames(fr), out_dir: $('#expDir').value, folder: st.sess ? st.sess.folder : '', options: expOptions()});
     lastEst = r;
+    $('#expList').innerHTML = r.breakdown.map(b => `<div><span>${esc(b.name)}</span><span>${gb(b.bytes)}</span></div>`).join('') +
+      (r.notes || []).map(n => `<div style="color:#f2a33e">${esc(n)}</div>`).join('');
     $('#expEst').innerHTML = `${r.files} files, about <b>${gb(r.bytes_estimate)}</b>, ${gb(r.free_bytes)} free` +
       (!r.ok ? ' <span style="color:#f2766b">not enough space</span>' : r.warn ? ' <span style="color:#f2a33e">more than 80% of the free space</span>' : '') +
       (r.clashes ? ` <span style="color:#f2a33e">· ${r.clashes} file(s) already exist</span>` : '');
-    $('#expEst').title = r.breakdown.map(b => `${b.name}: ${gb(b.bytes)}`).join('\n');
-  } catch(e){ lastEst = null; $('#expEst').textContent = e.message; }
+  } catch(e){ lastEst = null; $('#expEst').textContent = e.message; $('#expList').innerHTML = ''; }
 }
 let expTimer = null;
 async function exportMeteors(frames, single){
@@ -1013,7 +1070,7 @@ async function exportMeteors(frames, single){
   const folder = st.sess ? st.sess.folder : '';
   try { await histP; } catch(e){}               // the stretch factor must match the black point and sky target
   const opts = expOptions();
-  if (single){ opts.meteors_composite = false; opts.base_composite = false; opts.layers = true; }
+  if (single){ Object.assign(opts, {meteors_composite:false, base_composite:false, clean_master:false, registered_all:false, layers:true, single:true}); }
   const body = {frames: expFrames(frames), folder, out_dir: $('#expDir').value, options: opts};
   savePrefs();
   msg('#expMsg', ''); $('#expRes').innerHTML = '';
@@ -1027,8 +1084,31 @@ async function exportMeteors(frames, single){
     clearTimeout(expTimer); pollExport();
   } catch(e){ msg('#expMsg', e.message, 'err') }
 }
-const KIND = {layer:'layer', meteors_combined:'meteors', meteors_combined_stretched:'meteors (stretched)', base_plus_meteors:'base + meteors',
-  base_plus_meteors_stretched:'base + meteors (stretched)', mask:'mask', csv:'CSV', sheet:'sheet', recipe:'recipe'};
+// what each group of written files is, and what it is for
+const KIND = {
+  base_plus_meteors_stretched: ['Finished picture', 'ready to view and share'],
+  base_plus_meteors: ['Picture with meteors (linear)', 'for further editing'],
+  clean_master: ['Clean master (linear)', 'your sky without any meteor, for editing'],
+  clean_master_stretched: ['Clean master (stretched)', 'your sky without any meteor, ready to look at'],
+  meteors_combined: ['All meteors on black (linear)', 'add onto your master: $T + meteors_combined'],
+  meteors_combined_stretched: ['All meteors on black (stretched)', 'blend with Screen over your stretched picture'],
+  layer: ['Meteor layers (linear)', 'one per sub, to add the meteors you like onto your master'],
+  layer_stretched: ['Meteor layers (stretched)', 'one per sub, to blend with Screen over a stretched picture'],
+  registered: ['Lined-up subs (linear)', 'full pictures with the stars in the same place, for your own editing'],
+  registered_stretched: ['Lined-up subs (stretched)', 'full pictures, ready to view or for a time-lapse'],
+  mask: ['Meteor mask', 'white where the meteors are, for masking in your editor'],
+  sheet: ['Meteor sheet', 'an overview of every meteor'],
+  csv: ['CSV list', 'the numbers for every meteor'],
+  recipe: ['PixelMath recipe', 'how to put it together in PixInsight']};
+function resultGroups(r){
+  const g = {};
+  r.files.filter(f => !f.kind.endsWith('_json')).forEach(f => (g[f.kind] = g[f.kind] || []).push(f));
+  return Object.keys(KIND).filter(k => g[k]).map(k => {
+    const fs = g[k], names = fs.map(f => esc(f.path.slice(r.out_dir.length+1)));
+    const list = names.length > 3 ? `<details><summary>${names[0]} and ${names.length-1} more</summary>${names.join('<br>')}</details>` : `<div>${names.join('<br>')}</div>`;
+    return `<div style="margin:6px 0"><b style="color:var(--text)">${KIND[k][0]}</b> ${fmtBytes(fs.reduce((a, f) => a + f.bytes, 0))}<br>${esc(KIND[k][1])}${list}</div>`;
+  }).join('');
+}
 async function pollExport(){
   try {
     const E = await api('/api/export');
@@ -1040,7 +1120,7 @@ async function pollExport(){
     if (E.result){
       const r = E.result;
       $('#expRes').innerHTML = `<div>${r.frames} frame(s), ${r.meteors} meteor(s) in <code>${esc(r.out_dir)}</code></div>` +
-        r.files.filter(f => !f.kind.endsWith('_json')).map(f => `<div>${KIND[f.kind]||f.kind}: ${esc(f.path.slice(r.out_dir.length+1))} <span class="dim">${fmtBytes(f.bytes)}</span></div>`).join('') +
+        resultGroups(r) + (r.notes || []).map(n => `<div style="color:#f2a33e">${esc(n)}</div>`).join('') +
         (r.skipped.length ? `<div style="color:#f2a33e">Skipped: ${r.skipped.map(x => esc(x.frame+': '+x.reason)).join('; ')}</div>` : '') +
         Object.entries((r.colour||{}).gains||{}).filter(([k,v]) => typeof v === 'string').map(([k,v]) => `<div style="color:#f2a33e">${esc(k)}: ${esc(v)}</div>`).join('');
     }
@@ -1056,7 +1136,9 @@ document.querySelectorAll('#expSec input, #expSec select').forEach(e => e.addEve
   if (['expBlack','expSky','expSkyR'].includes(e.id)) skyLegacy = false;
   if (e.id === 'expBase'){ if (e.value.trim() && !$('#oBase').disabled) $('#oBase').checked = true; if (!e.value.trim()){ baseChecked = ''; msg('#baseMsg', ''); } else baseChecked = ''; }
   if (['expNeutral','expBase','expBlack','expSky','expSkyR'].includes(e.id)) expTouched = true;
-  if (['expNeutral','expBase','expBlack','expSky','expSkyR','oStretched'].includes(e.id)) loadHist();   // refreshes the estimate and the colour preview when done
+  if (e.name === 'expChoice') applyChoice();
+  else if (TICKS.includes(e.id)) setChoice(matchChoice());
+  if (['expNeutral','expBase','expBlack','expSky','expSkyR','oStretched'].includes(e.id) || e.name === 'expChoice') loadHist();   // refreshes the estimate and the colour preview when done
   refreshEst();
 }));
 $('#btnBaseSub').onclick = () => { if (st.info){ $('#expBase').value = st.info.path; $('#expBase').dispatchEvent(new Event('change')); } };
@@ -1990,6 +2072,7 @@ async function restorePrefs(){
     prefEls().forEach(e => { if (!(e.id in v)) return;
       if (e.type === 'checkbox' || e.type === 'radio') e.checked = !!v[e.id]; else e.value = v[e.id]; });
     if ($('#expSkyR') && $('#expSky')) $('#expSkyR').value = $('#expSky').value;
+    if ('oLayers' in v && !('chFinished' in v)) setChoice(matchChoice());     // ticks saved before the quick choices
     syncRefUi(); refreshEst();
   } catch(e){}
   prefReady = true;

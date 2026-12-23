@@ -263,7 +263,7 @@ class OpenReq(BaseModel):
 def open_file(req: OpenReq):
     with LOCK:
         try:
-            doc = open_image(Path(req.path).expanduser())
+            doc = open_image(Path(req.path).expanduser(), _sub_flip(req.path))
         except Exception as e:
             raise HTTPException(400, f"Cannot open: {e}")
         S.doc, S.stretch, S.originals, S.dirty = doc, {}, {}, set()
@@ -780,6 +780,19 @@ def get_session(folder: str | Path) -> Session:
     return SESSIONS[str(p)]
 
 
+def _sub_flip(path) -> bool | None:
+    """True for a sub whose folder was scanned with "Flip frames": its streaks are in flipped pixels, so
+    the viewer, the colour tools and export must read it the same way. None: the file's own row order."""
+    p = Path(path).expanduser()
+    try:
+        if not _session_exists_on_disk(p.parent.resolve()):
+            return None
+        sess = get_session(p.parent)
+    except Exception:
+        return None
+    return True if p.name in sess.scan and (sess.data.get("setup", {}).get("ui") or {}).get("flip") else None
+
+
 def _session_exists_on_disk(folder: Path) -> bool:
     if str(folder) in SESSIONS:
         return SESSIONS[str(folder)].exists()
@@ -817,7 +830,7 @@ def _set_registry(entries: dict):
             k = str(Path(S.doc.path).resolve())
             if old.get(k) != entries.get(k):      # the open picture is one of them: read it again
                 try:
-                    S.doc = open_image(S.doc.path)
+                    S.doc = open_image(S.doc.path, _sub_flip(S.doc.path))
                 except Exception:
                     S.doc = None
                 S.stretch, S.originals, S.dirty = {}, {}, set()
@@ -1342,8 +1355,48 @@ def _export_fits(req: ExportReq) -> dict | None:
     return out or None
 
 
+ROLL_LINED: dict = {}       # are the subs of a rolling-median scan lined up after all?
+
+
+def _export_context(req: ExportReq, o) -> dict | None:
+    """What the export needs to know about the whole set, for a clean master and lined-up subs:
+    every usable sub of the scan (not just those with meteors) and who lined them up."""
+    if not req.frames or not (o.clean_master or o.registered_subs or o.registered_all):
+        return None
+    try:
+        sess = get_session(req.folder or str(Path(req.frames[0].path).parent))
+        setup = sess.data.get("setup", {})
+        if S.batch.get("folder") == str(sess.folder) and S.batch.get("files"):
+            files = [Path(f) for f in S.batch["files"]]
+        else:
+            files = _frame_set(sess.folder, setup.get("pattern", ""))
+    except Exception:
+        return None
+    flip = bool((setup.get("ui") or {}).get("flip"))
+    done = [f for f in files if f.is_file() and (sess.scan.get(f.name) or {}).get("status") == "done"]
+    subs = [f for f in done if not misaligned_reason(sess.scan[f.name])]
+    lined = bool((setup.get("registration") or {}).get("active"))
+    if lined:
+        subs = [f for f in subs if register.get(f) is not None]    # changed since the scan: left out
+    why = None
+    if setup.get("mode") == "rolling":
+        key = (flip, tuple((str(f), *register.file_stamp(f)) for f in done))
+        if key not in ROLL_LINED:
+            try:      # all of them: in a set that is not lined up every sub counts as "does not line up"
+                ROLL_LINED[key] = len(done) > 1 and register.check_registered(done, None, flip)["lined_up"] is True
+            except Exception:
+                ROLL_LINED[key] = False
+        if not ROLL_LINED[key]:
+            why = export_mod.ROLLING_REASON
+    ours = (str(setup.get("reference_ident", "")).startswith("own:") and S.ref is not None
+            and (S.ref_info or {}).get("folder") == str(sess.folder))
+    return {"subs": [{"path": str(f), "name": f.name} for f in subs], "lined_by_us": lined, "flip": flip,
+            "unlined_reason": why, "clean_from_reference": ours,
+            "user_master": str(setup.get("reference_ident", "")).startswith("master:")}
+
+
 def _export_run(req: ExportReq, opts: dict, ref: np.ndarray | None, fits: dict | None = None, roll: dict | None = None,
-                ref_id=None):
+                ref_id=None, ctx: dict | None = None):
     folder = req.folder or str(Path(req.frames[0].path).parent)
     try:
         sess = get_session(folder)
@@ -1361,11 +1414,12 @@ def _export_run(req: ExportReq, opts: dict, ref: np.ndarray | None, fits: dict |
             extra = {"ref_for": lambda fr: _roll_ref(roll, fr["path"]), "stretch_ref": lambda: _stretch_ref(roll),
                      "shape": tuple(roll["shape"])}
         res = export_mod.run_export(_export_frames(req), ref, req.out_dir, opts, session=sess,
-                                    progress=prog, cancel=EXPORT_CANCEL, fits=fits, **extra)
+                                    progress=prog, cancel=EXPORT_CANCEL, fits=fits, ctx=ctx,
+                                    flip=bool(sess is not None and (sess.data.get("setup", {}).get("ui") or {}).get("flip")), **extra)
         S.export.update(state="cancelled" if res["cancelled"] else "done", result=res,
                         message="Cancelled" if res["cancelled"] else
                         f"Wrote {res['n_files']} files, {res['bytes'] / 1e6:.1f} MB in {res['seconds']} s")
-        if sess is not None:
+        if sess is not None and not opts.get("single"):      # "This frame" is a test: keep the set's choices
             try:
                 sess.set_settings(export={**{k: v for k, v in res["options"].items() if k != "overwrite"},
                                           "out_dir": str(req.out_dir)})
@@ -1398,17 +1452,18 @@ def export_start(req: ExportReq):
         fr = [f for f in _export_frames(req) if export_mod._accepted(f)]
         if not fr:
             raise export_mod.ExportError("No accepted streaks to export")
-        sources = {Path(f["path"]).resolve() for f in fr}
+        ctx = _export_context(req, o)
+        sources = {Path(f["path"]).resolve() for f in fr + list((ctx or {}).get("subs", []))}
         if o.base_path:
             sources.add(Path(o.base_path).expanduser().resolve())
-        plan = export_mod.plan_outputs(fr, o, out_dir)
+        plan = export_mod.plan_outputs(fr, o, out_dir, ctx)
         for _, p in plan:
             if p.resolve() in sources:
                 raise export_mod.ExportError(f"Refusing to write over a source file: {p}", "source")
         clash = [p for _, p in plan if p.exists()]
         if clash and not o.overwrite:
             raise export_mod.ExportError(f"{clash[0].name} already exists in {out_dir} (tick 'Replace existing')", "exists")
-        est = export_mod.estimate_export(fr, o, out_dir, _ref_shape())
+        est = export_mod.estimate_export(fr, o, out_dir, _ref_shape(), ctx)
         if o.check_space and not est["ok"]:
             raise export_mod.ExportError(
                 f"Not enough free space: about {est['bytes_estimate'] / 1e9:.2f} GB needed, {est['free_bytes'] / 1e9:.2f} GB free "
@@ -1418,7 +1473,7 @@ def export_start(req: ExportReq):
     EXPORT_CANCEL.clear()
     S.export = {"state": "running", "progress": 0.0, "message": "Starting", "out_dir": str(out_dir),
                 "started": time.time(), "estimate": est}
-    threading.Thread(target=_export_run, args=(req, opts, S.ref, _export_fits(req), S.roll, _align_ref_id()), daemon=True).start()
+    threading.Thread(target=_export_run, args=(req, opts, S.ref, _export_fits(req), S.roll, _align_ref_id(), ctx), daemon=True).start()
     return export_status()
 
 
@@ -1443,9 +1498,10 @@ def export_estimate(req: ExportReq):
     try:
         o = export_mod.ExportOptions.from_dict(_export_options(req))
         out = Path(req.out_dir).expanduser() if req.out_dir else Path(req.frames[0].path).parent
-        est = export_mod.estimate_export(_export_frames(req), o, out, _ref_shape())
+        frames, ctx = _export_frames(req), _export_context(req, o)
+        est = export_mod.estimate_export(frames, o, out, _ref_shape(), ctx)
         est["plan"] = [{"kind": k, "name": str(p.relative_to(out)) if out in p.parents else str(p), "exists": p.exists()}
-                       for k, p in export_mod.plan_outputs(_export_frames(req), o, out)]
+                       for k, p in export_mod.plan_outputs(frames, o, out, ctx)]
         est["clashes"] = sum(1 for x in est["plan"] if x["exists"])
         return est
     except export_mod.ExportError as e:
@@ -1632,7 +1688,7 @@ def api_measure_colour(req: MeasureReq):
     if not _have_ref():
         raise HTTPException(400, "No colour reference: scan the subs folder first (Batch tab)")
     from formats import open_image
-    data = open_image(req.path).images[0].normalized()
+    data = open_image(req.path, _sub_flip(req.path)).images[0].normalized()
     ref = _ref_for_frame(req.path)
     if data.shape != ref.shape:
         raise HTTPException(400, "Frame size does not match the reference")
@@ -1678,7 +1734,7 @@ def api_colour_preview(req: ColourPreviewReq):
     if req.mode not in ("none", "auto", "manual"):
         raise HTTPException(400, f"Unknown colour mode {req.mode!r}")
     from formats import open_image
-    data = open_image(req.path).images[0].normalized()
+    data = open_image(req.path, _sub_flip(req.path)).images[0].normalized()
     ref = _ref_for_frame(req.path)
     if data.shape != ref.shape:
         raise HTTPException(400, "Frame size does not match the reference")
