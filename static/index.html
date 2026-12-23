@@ -74,7 +74,17 @@ aside{background:var(--panel);overflow:auto;border-right:1px solid var(--line)}
 .mr .nm{font-family:var(--mono);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .mr .m{font-family:var(--mono);font-size:11px;color:var(--dim);text-align:right;white-space:nowrap}.mr div .m{text-align:left}
 .mr.out .nm,.mr.out .m{opacity:.45}
-@media (max-width:800px){.metbody{min-height:520px;grid-template-columns:minmax(0,1fr);grid-template-rows:minmax(260px,3fr) minmax(160px,2fr)}}
+.metside{display:flex;flex-direction:column;gap:6px;min-height:0}.metside #metList{flex:1 1 0;min-height:110px}
+#metFinHost{flex:0 1 auto;min-height:30px;overflow:auto}
+#metFinHost .finbox{border:1px solid var(--line);border-radius:4px;padding:2px 8px}
+@media (max-width:800px){.metbody{display:flex;flex-direction:column;flex:0 0 auto;min-height:0}#metStage{flex:0 0 auto;height:46vh;min-height:240px}.metside{flex:0 0 auto}.metside #metList{flex:0 0 auto;height:200px}#metFinHost{overflow:visible}}
+.finbox>summary .tag{color:var(--ok);border-color:var(--ok)}
+.finbody.off{opacity:.45}.finbody.na{opacity:.45;pointer-events:none}
+.finbox .fincv{display:block;width:220px;height:220px;max-width:100%;margin:6px auto;background:#0b0d10;border:1px solid var(--line);border-radius:4px;touch-action:none;user-select:none;cursor:crosshair}
+.finbox input[type=range]{flex:1;min-width:0}.finbox input[type=number]{width:60px}
+.finbox .finpre{display:flex;flex-wrap:wrap;gap:4px;margin:4px 0}.finbox .finpre button{flex:1 1 auto;padding:3px 6px;font-size:12px}
+.finbox button[data-fin=before]{touch-action:none;user-select:none;-webkit-user-select:none;-webkit-touch-callout:none}
+#finHome .fin-win{display:none}#metFinHost .fin-tab{display:none}
 .expgrp{margin:8px 0}.expgrp b{display:block;font-size:11px;color:var(--dim);font-weight:600;margin-bottom:2px}.expgrp label{display:block;color:var(--dim);margin:2px 0}
 .outlist div{display:flex;justify-content:space-between;gap:8px}
 #expBar{height:100%;width:0;background:var(--accent)}
@@ -352,6 +362,8 @@ kbd{font-family:var(--mono);font-size:10px;border:1px solid var(--line);border-r
           <canvas id="hist" title="Histogram of the base image with the black point marked" width="300" height="90" style="width:100%;height:90px;background:#0b0d10;border:1px solid var(--line);border-radius:4px"></canvas>
           <div class="hint" id="histInfo"></div>
         </details>
+        <input type="hidden" id="expFinish">
+        <div id="finHome"></div>
         <details id="expAdv"><summary title="Every single item and file format">Advanced</summary>
         <div class="row"><label>Write as:</label><label><input type="checkbox" id="oLinear" title="Write the linear (unstretched) files. They are never stretched, so they can be added to a master"> Linear</label><label><input type="checkbox" id="oStretched" checked title="Also write ready-to-view stretched pictures (JPEG or PNG/TIFF 16-bit) using the Shared stretch below"> Stretched</label></div>
         <div class="hint" style="margin:-2px 0 6px">Applies to every picture below.</div>
@@ -468,7 +480,8 @@ kbd{font-family:var(--mono);font-size:10px;border:1px solid var(--line);border-r
   </div>
   <div class="metbody">
     <div id="metStage"><canvas id="metCv" aria-label="Picture with the meteors. Click a meteor to leave it out or take it in. Scroll to zoom, drag to move."></canvas><div id="metWait">Loading the picture&hellip;</div></div>
-    <div id="metList" tabindex="0" aria-label="Meteors. Up and Down move, Space ticks or unticks."></div>
+    <div class="metside"><div id="metFinHost" style="display:none"></div>
+    <div id="metList" tabindex="0" aria-label="Meteors. Up and Down move, Space ticks or unticks."></div></div>
   </div>
   <div class="cropinfo"><span class="hint">Click a meteor or its tick to leave it out of the export. Scroll to zoom, drag to move.</span><span id="metNote" style="color:var(--cand)"></span></div>
   <div class="cropfoot"><button id="metAll" title="Export every meteor">All</button><button id="metNone" title="Leave every meteor out of the export">None</button><button id="metOpen" title="Open the sub of the selected meteor" disabled>Open sub</button><span style="flex:1"></span><button class="primary" id="metClose" title="Close (Esc). Your choices are already saved">Close</button></div>
@@ -518,6 +531,8 @@ kbd{font-family:var(--mono);font-size:10px;border:1px solid var(--line);border-r
     <p style="margin:4px 0">In <b>Export</b>, press <b>Crop&hellip;</b> and drag the box, its sides or corners. Pick a shape if you like, or press <b>Trim edges</b> to cut away empty borders. Arrow keys move the box (with Shift: 1 pixel), <kbd>Enter</kbd> applies, <kbd>Esc</kbd> cancels. The stretched pictures are cut to the box; your own files are not changed. Linear files stay full size, so they fit a full-size master: tick <b>Crop the linear files too</b> if you want them cut as well.</p>
     <h4>All meteors</h4>
     <p style="margin:4px 0">In <b>Export</b> or <b>Meteors</b>, press <b>All meteors&hellip;</b> to see every accepted meteor on your picture. Click a meteor, or its tick in the list, to leave it out of the export; click again to take it back. It stays accepted, and your choice is remembered for the folder. <b>Real look</b> shows the meteors as the export will write them. Scroll or pinch to zoom, drag to move, <b>Fit</b> to see it all. <kbd>&uarr;</kbd><kbd>&darr;</kbd> move in the list, <kbd>Space</kbd> ticks, <kbd>Esc</kbd> closes. <b>Open sub</b> takes you to that sub.</p>
+    <h4>Finishing touches</h4>
+    <p style="margin:4px 0">In <b>Export</b>, open <b>Finishing touches</b> to set the colour strength (<b>Saturation</b>) and the brightness <b>curve</b> of the finished picture. Click the curve to add a point, drag to move it, double-click or <kbd>Delete</kbd> to remove it; arrow keys nudge. Or pick a preset. To watch it, press <b>See it on the picture&hellip;</b> (All meteors, Real look) and hold <b>Before</b> to compare. It changes the stretched <b>Base + meteors</b> only. Remembered for each folder.</p>
     <h4>What the files are</h4>
     <ul>
       <li><b>Meteor layers</b>: one meteor-only picture per sub, on black.</li>
@@ -1063,6 +1078,7 @@ function expOptions(){
   const o = {};
   for (const [k,id] of Object.entries(EXP_BOOL)) o[k] = $('#'+id).checked;
   for (const [k,id] of Object.entries(EXP_VAL)){ const e = $('#'+id); o[k] = e.type==='number' ? +e.value : e.value; }
+  o.finish = finActive();
   const cr = curCrop();
   o.crop = cr ? {x:cr.x, y:cr.y, w:cr.w, h:cr.h, width:cr.width, height:cr.height} : null;
   o.crop_linear = !!(cr && cr.linear);
@@ -1138,7 +1154,7 @@ function renderLeft(){
   const off = !(st.batch && st.batch.reference && st.batch.state !== 'running' && st.sess && fr.some(f => f.accepted));
   $('#btnMet').disabled = $('#btnMet2').disabled = off;
 }
-function refreshEst(){ syncBaseOpt(); applyChoice(); renderCrop(); renderLeft(); clearTimeout(estTimer); estTimer = setTimeout(doEst, 300); }
+function refreshEst(){ syncBaseOpt(); applyChoice(); renderCrop(); renderLeft(); renderFin(); clearTimeout(estTimer); estTimer = setTimeout(doEst, 300); }
 async function doEst(){
   const fr = st.batch && st.batch.frames ? st.batch.frames.filter(f => f.accepted) : [];
   if (!fr.length){ $('#expEst').textContent = ''; $('#expList').innerHTML = ''; return; }
@@ -1150,6 +1166,7 @@ async function doEst(){
     $('#expEst').innerHTML = `${r.files} files, about <b>${gb(r.bytes_estimate)}</b>, ${gb(r.free_bytes)} free` +
       (!r.ok ? ' <span style="color:#f2766b">not enough space</span>' : r.warn ? ' <span style="color:#f2a33e">more than 80% of the free space</span>' : '') +
       (r.clashes ? ` <span style="color:#f2a33e">· ${r.clashes} file(s) already exist</span>` : '');
+    renderFin();
   } catch(e){ lastEst = null; $('#expEst').textContent = e.message; $('#expList').innerHTML = ''; }
 }
 let expTimer = null;
@@ -1208,7 +1225,7 @@ async function pollExport(){
     if (E.result){
       const r = E.result;
       $('#expRes').innerHTML = `<div>${r.frames} frame(s), ${r.meteors} meteor(s) in <code>${esc(r.out_dir)}</code></div>` +
-        resultGroups(r) + (r.notes || []).map(n => `<div style="color:#f2a33e">${esc(n)}</div>`).join('') +
+        resultGroups(r) + (r.finish ? '<div>Finishing touches are on the finished picture.</div>' : '') + (r.notes || []).map(n => `<div style="color:#f2a33e">${esc(n)}</div>`).join('') +
         (r.skipped.length ? `<div style="color:#f2a33e">Skipped: ${r.skipped.map(x => esc(x.frame+': '+x.reason)).join('; ')}</div>` : '') +
         Object.entries((r.colour||{}).gains||{}).filter(([k,v]) => typeof v === 'string').map(([k,v]) => `<div style="color:#f2a33e">${esc(k)}: ${esc(v)}</div>`).join('');
     }
@@ -1459,7 +1476,7 @@ function metDraw(){
   if (!MV.on || !MV.img) return;
   const r = metCv.getBoundingClientRect(), d = devicePixelRatio || 1, g = metCv.getContext('2d'), v = MV.view;
   metCv.width = Math.round(r.width*d); metCv.height = Math.round(r.height*d); g.setTransform(d,0,0,d,0,0);
-  const real = MV.mode === 'real' && MV.look, img = real ? MV.look : MV.img;
+  const real = MV.mode === 'real' && MV.look, img = real ? finPicture() : MV.img;
   g.imageSmoothingEnabled = v.s*MV.W < img.width*2;
   g.drawImage(img, v.ox, v.oy, MV.W*v.s, MV.H*v.s);
   const c = curCrop();
@@ -1545,7 +1562,7 @@ async function metImage(){
       if (!r.image) break;
       const img = await loadImg(r.image);
       if (MV.token !== token) return;
-      MV.look = img; metProgress(r); metDraw();
+      MV.look = img; metProgress(r); finHistFromLook(); finDraw(); metDraw();
       if (r.pending && !MV.polling) metPoll();
     } while (MV.imgAgain);
   } catch(e){ if (MV.token === token){ $('#metStatus').textContent = 'Real look: ' + e.message; MV.job = 0; } }
@@ -1577,7 +1594,7 @@ async function metReal(){
   finally { if (MV.token === token) MV.starting = false; }
 }
 document.querySelectorAll('input[name=metMode]').forEach(e => e.addEventListener('change', () => {
-  MV.mode = e.value; if (MV.mode === 'real') metReal(); else $('#metStatus').textContent = ''; metDraw();
+  MV.mode = e.value; if (MV.mode === 'real') metReal(); else $('#metStatus').textContent = ''; finPlace(); metDraw();
 }));
 // ---- open and close
 async function openMet(){
@@ -1591,6 +1608,7 @@ async function openMet(){
   $('#metWait').style.display = ''; $('#metWait').textContent = 'Loading the picture\u2026';
   ['#metName','#metStatus','#metCount','#metNote'].forEach(k => $(k).textContent = '');
   metList.innerHTML = ''; ['#metAll','#metNone','#metOpen','#metFit'].forEach(k => $(k).disabled = true);
+  finPlace();
   metDlg.showModal(); metList.focus({preventScroll:true});
   try {
     try { await histP; } catch(e){}
@@ -1615,6 +1633,7 @@ metDlg.addEventListener('close', () => {
   const had = MV.job || MV.starting;
   MV.on = false; MV.token = null; MV.img = MV.look = null; MV.drag = null; MV.job = 0;
   if (had) api('/api/look/stop', {}).catch(() => {});
+  finPlace();
 });
 $('#metClose').onclick = () => metDlg.close();
 $('#metFit').onclick = () => { if (MV.img) metFitView(); };
@@ -1691,6 +1710,283 @@ metDlg.addEventListener('keydown', e => {
   }
 });
 new ResizeObserver(() => { if (MV.on && MV.img){ if (MV.fitted) metFitView(); else metDraw(); } }).observe($('#metStage'));
+// ---- "Finishing touches": saturation and a brightness curve for the finished picture only.  One box, shown in
+// the Export tab and (moved there) in "All meteors" with Real look.  Remembered per folder, like the crop.
+// The maths is finish.py's, done here on the preview: change both together.
+const FIN_N = 4096, FIN_SKY_WEIGHT = 0.15, FIN_SKY_RAMP = 0.35, FIN_GAP = 0.02;
+const FIN_PRESETS = {
+  none:   ['None', [[0,0],[1,1]]],
+  gentle: ['Gentle contrast', [[0,0],[0.1,0.075],[0.22,0.2],[0.5,0.57],[0.8,0.86],[1,1]]],
+  strong: ['Strong contrast', [[0,0],[0.1,0.05],[0.22,0.18],[0.5,0.64],[0.78,0.89],[1,1]]],
+  faint:  ['Lift faint detail', [[0,0],[0.1,0.095],[0.2,0.225],[0.32,0.42],[0.55,0.68],[0.8,0.87],[1,1]]]};
+const FIN = {sel:-1, drag:null, sliding:false, before:false, hist:null, histKey:'', src:null, out:null, key:'', raf:0, open:{tab:false, win:false}};
+const finCopy = c => c.map(p => [p[0], p[1]]);
+const finDefault = () => ({on:true, saturation:1, curve:finCopy(FIN_PRESETS.none[1])});
+const finStraight = c => c[0][0] <= 0 && c[c.length-1][0] >= 1 && c.every(p => Math.abs(p[0]-p[1]) < 1e-9);
+const finNeutral = f => f.saturation === 1 && finStraight(f.curve);
+function finStore(){ try { return JSON.parse($('#expFinish').value || '{}') || {}; } catch(e){ return {}; } }
+function curFin(){
+  const f = finStore()[cropFolder()], d = finDefault();
+  return f && Array.isArray(f.curve) && f.curve.length > 1 ? {on: f.on !== false, saturation: clampN(+f.saturation || 0, 0, 2), curve: f.curve} : d;
+}
+function finActive(){ const f = curFin(); return f.on && !finNeutral(f) ? f : null; }
+function saveFin(f){
+  const k = cropFolder(); if (!k) return;
+  const m = finStore(); delete m[k]; if (!f.on || !finNeutral(f)) m[k] = f;
+  Object.keys(m).slice(0, -40).forEach(x => delete m[x]);
+  $('#expFinish').value = JSON.stringify(m); savePrefs();
+}
+function finWhy(){
+  if (!(st.batch && st.batch.reference)) return 'Scan a folder first.';
+  if (rollingNoBase()) return 'This rolling median scan has no common picture. Give a base picture above, to get Base + meteors.';
+  if (!$('#oStretched').checked) return 'Tick Stretched under Advanced: this changes the stretched Base + meteors only.';
+  if (!$('#oBase').checked) return 'Tick Base + meteors under Advanced: this changes that picture only.';
+  if (lastEst && lastEst.base_st === false) return "Tick 'Base + meteors, stretched copy too' under Advanced.";
+  return '';
+}
+// --- the maths
+function finCurve(curve){       // returns y(x): monotone cubic (Fritsch-Carlson), flat outside the end points
+  const n = curve.length, px = curve.map(p => p[0]), py = curve.map(p => p[1]), h = [], d = [];
+  for (let k = 0; k < n-1; k++){ h[k] = px[k+1]-px[k]; d[k] = (py[k+1]-py[k])/h[k]; }
+  const m = px.map((v,k) => k === 0 ? d[0] : k === n-1 ? d[n-2] : (d[k-1]+d[k])/2);
+  for (let k = 0; k < n-1; k++){
+    if (d[k] <= 0){ m[k] = m[k+1] = 0; continue; }
+    const a = m[k]/d[k], b = m[k+1]/d[k], r = a*a + b*b;
+    if (r > 9){ const t = 3/Math.sqrt(r); m[k] = t*a*d[k]; m[k+1] = t*b*d[k]; }
+  }
+  return x => {
+    x = clampN(x, px[0], px[n-1]);
+    let i = 0; while (i < n-2 && x >= px[i+1]) i++;
+    const t = (x-px[i])/h[i], t2 = t*t, t3 = t2*t;
+    return clampN((2*t3-3*t2+1)*py[i] + (t3-2*t2+t)*h[i]*m[i] + (-2*t3+3*t2)*py[i+1] + (t3-t2)*h[i]*m[i+1], 0, 1);
+  };
+}
+function finRead(img){      // the preview's pixels, brightness and sky level, once per picture
+  if (FIN.src && FIN.src.img === img) return FIN.src;
+  const w = img.width, h = img.height, c = document.createElement('canvas'); c.width = w; c.height = h;
+  const g = c.getContext('2d', {willReadFrequently: true}); g.drawImage(img, 0, 0);
+  const px = g.getImageData(0, 0, w, h).data, lum = new Float32Array(w*h);
+  for (let i = 0, j = 0; i < lum.length; i++, j += 4) lum[i] = (0.2126*px[j] + 0.7152*px[j+1] + 0.0722*px[j+2]) / 255;
+  const step = Math.max(1, Math.floor(Math.max(w, h)/700)), v = [];
+  for (let y = 0; y < h; y += step) for (let x = 0; x < w; x += step){ const l = lum[y*w+x]; if (l > 1/255) v.push(l); }
+  const s = Float32Array.from(v).sort(), n = s.length;
+  const sky = n ? clampN((s[(n-1)>>1] + s[n>>1])/2, 0.02, 0.6) : 0.2;
+  return FIN.src = {img, w, h, px, lum, sky};
+}
+function finApply(S, f){      // finish.apply on 8-bit preview pixels
+  const {px, lum, w, h} = S, out = new ImageData(w, h), o = out.data;
+  const curve = finStraight(f.curve) ? null : finCurve(f.curve), boost = f.saturation - 1;
+  let lut = null, lo = 0, width = 1;
+  if (curve){ lut = new Float32Array(FIN_N+2); for (let i = 0; i <= FIN_N; i++) lut[i] = curve(i/FIN_N); lut[FIN_N+1] = lut[FIN_N]; }
+  if (boost > 0){ lo = clampN(curve ? curve(S.sky) : S.sky, 0.02, 0.6); width = FIN_SKY_RAMP*(1-lo); }
+  const o8 = new Uint8Array(o.buffer), n = lum.length, l0 = lut ? lut[0] : 0, c = 1/255, gain = 1 - FIN_SKY_WEIGHT;
+  for (let i = 0, j = 0; i < n; i++, j += 4){        // plain comparisons: it runs on every move of a drag
+    let r = px[j]*c, g = px[j+1]*c, b = px[j+2]*c;
+    if (lut !== null){
+      const l = lum[i], x = l*FIN_N, k = x|0;
+      const q = (lut[k] + (lut[k+1]-lut[k])*(x-k) - l0) / (l > 1e-6 ? l : 1e-6);
+      r = r*q + l0; g = g*q + l0; b = b*q + l0;
+      const peak = r > g ? (r > b ? r : b) : (g > b ? g : b);
+      if (peak > 1){ const d = 1/peak; r *= d; g *= d; b *= d; }
+    }
+    if (boost !== 0){
+      const y = 0.2126*r + 0.7152*g + 0.0722*b;
+      let k = 1 + boost;
+      if (boost > 0){
+        let t = (y-lo)/width; t = t < 0 ? 0 : t > 1 ? 1 : t;
+        k = 1 + boost*(FIN_SKY_WEIGHT + gain*t*t*(3-2*t));
+        const up = (r > g ? (r > b ? r : b) : (g > b ? g : b)) - y, down = y - (r < g ? (r < b ? r : b) : (g < b ? g : b));
+        if (up > 1e-6 && k*up > 1-y) k = (1-y)/up;
+        if (down > 1e-6 && k*down > y) k = y/down;
+        if (k < 1) k = 1;
+      }
+      r = y + (r-y)*k; g = y + (g-y)*k; b = y + (b-y)*k;
+    }
+    // 0..1 by construction, so no clamping is needed
+    o8[j] = r*255 + 0.5; o8[j+1] = g*255 + 0.5; o8[j+2] = b*255 + 0.5; o8[j+3] = 255;
+  }
+  return out;
+}
+function finHalf(S){      // the preview at half size: a quarter of the work, for while a control is being dragged
+  if (!S.half){
+    const c = document.createElement('canvas'); c.width = Math.max(1, S.w >> 1); c.height = Math.max(1, S.h >> 1);
+    const g = c.getContext('2d', {willReadFrequently: true}); g.drawImage(S.img, 0, 0, c.width, c.height);
+    const px = g.getImageData(0, 0, c.width, c.height).data, lum = new Float32Array(c.width*c.height);
+    for (let i = 0, j = 0; i < lum.length; i++, j += 4) lum[i] = (0.2126*px[j] + 0.7152*px[j+1] + 0.0722*px[j+2]) / 255;
+    S.half = {w: c.width, h: c.height, px, lum, sky: S.sky};
+  }
+  return S.half;
+}
+function finPicture(){      // what Real look shows
+  const f = finActive();
+  if (!MV.look || !f || FIN.before || finWhy()) return MV.look;
+  const full = finRead(MV.look), S = FIN.drag || FIN.sliding ? finHalf(full) : full, key = JSON.stringify([f, S.w]);
+  if (!FIN.out || FIN.out.img !== MV.look || FIN.key !== key){
+    const c = FIN.out ? FIN.out.cv : document.createElement('canvas'); c.width = S.w; c.height = S.h;
+    c.getContext('2d').putImageData(finApply(S, f), 0, 0);
+    FIN.out = {img: MV.look, cv: c}; FIN.key = key;
+  }
+  return FIN.out.cv;
+}
+function finRedraw(){ if (FIN.raf) return; FIN.raf = requestAnimationFrame(() => { FIN.raf = 0; finDraw(); if (MV.on) metDraw(); }); }
+// --- the histogram behind the curve: of the picture before the touches
+function finHistFromLook(){
+  const S = finRead(MV.look), n = new Array(256).fill(0);
+  for (let i = 0; i < S.lum.length; i++) n[Math.min(255, (S.lum[i]*256)|0)]++;
+  const v = n.map(x => Math.log1p(x)), top = Math.max(...v) || 1;
+  FIN.hist = v.map(x => x/top);
+}
+async function finHistFetch(){
+  if (!finBox.open || MV.on || finWhy() || !st.sess) return;
+  const o = expOptions(), key = JSON.stringify([cropFolder(), o.base_path, o.black, o.stretch, o.sky, o.neutral]);
+  if (key === FIN.histKey) return;
+  FIN.histKey = key;
+  try {
+    try { await histP; } catch(e){}
+    const fr = ((st.batch && st.batch.frames) || []).filter(f => f.accepted);
+    const r = await api('/api/finish_histogram', {frames: expFrames(fr), out_dir: $('#expDir').value, folder: st.sess.folder, options: expOptions()});
+    if (FIN.histKey === key){ FIN.hist = r.hist; finDraw(); }
+  } catch(e){ FIN.histKey = ''; }
+}
+// --- the box
+const finBox = document.createElement('details');
+finBox.className = 'finbox'; finBox.id = 'finBox';
+finBox.innerHTML = `<summary title="Colour strength and a brightness curve for the finished picture">Finishing touches <span class="tag" data-fin="tag">on</span></summary>
+  <div class="hint">Changes the finished picture only. Your other files stay as they are.</div>
+  <div class="hint" data-fin="why" style="color:var(--cand)"></div>
+  <div class="finbody" data-fin="body">
+    <div class="row"><label title="Switch the touches off to compare"><input type="checkbox" data-fin="on"> On</label>
+      <button class="fin-win" data-fin="before" title="Hold to see the picture without the touches">Before</button>
+      <button data-fin="reset" title="Saturation and curve back to nothing">Reset</button></div>
+    <div class="row" title="Colour strength: 1 leaves it as it is. The dark sky is changed only a little when you go up."><label style="flex:none">Saturation</label><input type="range" data-fin="sat" min="0" max="2" step="0.01" aria-label="Saturation"><input type="number" data-fin="satn" min="0" max="2" step="0.05" aria-label="Saturation number"></div>
+    <canvas class="fincv" data-fin="cv" tabindex="0" aria-label="Brightness curve. Click to add a point, drag to move it, double-click or Delete to remove it, arrow keys nudge it." title="Brightness curve: click adds a point, drag moves it, double-click or Delete removes it, arrow keys nudge it"></canvas>
+    <div class="finpre">${Object.entries(FIN_PRESETS).map(([k, v]) => `<button data-p="${k}">${v[0]}</button>`).join('')}</div>
+  </div>
+  <button class="fin-tab" data-fin="see" style="width:100%;margin:2px 0 6px" title="Open All meteors with Real look, to watch the change">See it on the picture&hellip;</button>`;
+$('#finHome').appendChild(finBox);
+const finEl = n => finBox.querySelector(`[data-fin="${n}"]`);
+const finCv = finEl('cv');
+function renderFin(){
+  const f = curFin(), why = finWhy();
+  finEl('why').textContent = why;
+  finEl('body').className = 'finbody' + (why ? ' na' : f.on ? '' : ' off');
+  finEl('body').querySelectorAll('input, button').forEach(e => e.disabled = !!why);
+  finCv.tabIndex = why ? -1 : 0;
+  finEl('see').disabled = !!why || $('#btnMet').disabled;
+  finEl('tag').style.display = !why && finActive() ? '' : 'none';
+  finEl('on').checked = f.on;
+  finEl('sat').value = f.saturation;
+  if (document.activeElement !== finEl('satn')) finEl('satn').value = f.saturation.toFixed(2);
+  const c = JSON.stringify(f.curve);
+  finBox.querySelectorAll('[data-p]').forEach(b => b.classList.toggle('on', JSON.stringify(FIN_PRESETS[b.dataset.p][1]) === c));
+  finDraw(); finHistFetch();
+  if (MV.on) metDraw();
+}
+function finSet(change){       // a control was used: it also switches the touches on
+  const f = {...curFin(), on: true, ...change};
+  saveFin(f); renderFin();
+}
+const FIN_PAD = 9, FIN_SIDE = 220;
+function finDraw(){
+  if (!finBox.open) return;
+  const d = devicePixelRatio || 1, r = finCv.getBoundingClientRect(), side = r.width || FIN_SIDE;
+  if (finCv.width !== Math.round(side*d)){ finCv.width = finCv.height = Math.round(side*d); }
+  const g = finCv.getContext('2d'), W = side, a = W - 2*FIN_PAD;
+  g.setTransform(d,0,0,d,0,0); g.clearRect(0, 0, W, W);
+  const X = v => FIN_PAD + v*a, Y = v => FIN_PAD + (1-v)*a;
+  if (FIN.hist){ g.fillStyle = 'rgba(138,147,160,.35)'; const n = FIN.hist.length;
+    FIN.hist.forEach((v, i) => g.fillRect(X(i/n), Y(v), a/n + 0.5, v*a)); }
+  g.strokeStyle = '#2a2f38'; g.lineWidth = 1; g.setLineDash([]);
+  for (let i = 0; i <= 4; i++){ g.beginPath(); g.moveTo(X(i/4), Y(0)); g.lineTo(X(i/4), Y(1)); g.moveTo(X(0), Y(i/4)); g.lineTo(X(1), Y(i/4)); g.stroke(); }
+  g.setLineDash([3,3]); g.strokeStyle = '#4a515d'; g.beginPath(); g.moveTo(X(0), Y(0)); g.lineTo(X(1), Y(1)); g.stroke(); g.setLineDash([]);
+  const f = curFin(), y = finCurve(f.curve);
+  g.strokeStyle = metColor('--accent'); g.lineWidth = 2; g.beginPath();
+  for (let i = 0; i <= 200; i++) i ? g.lineTo(X(i/200), Y(y(i/200))) : g.moveTo(X(0), Y(y(0)));
+  g.stroke();
+  f.curve.forEach((p, i) => {
+    g.beginPath(); g.arc(X(p[0]), Y(p[1]), i === FIN.sel ? 6 : 4.5, 0, 7);
+    g.fillStyle = i === FIN.sel ? metColor('--sel') : '#d9dde3'; g.fill();
+  });
+}
+function finPos(e){ const r = finCv.getBoundingClientRect(), a = r.width - 2*FIN_PAD;
+  return {x: (e.clientX - r.left - FIN_PAD)/a, y: 1 - (e.clientY - r.top - FIN_PAD)/a, a}; }
+function finHit(curve, q, touch){
+  let best = -1, bd = (touch ? 22 : 10)/q.a;
+  curve.forEach((p, i) => { const d = Math.hypot(p[0]-q.x, p[1]-q.y); if (d <= bd){ bd = d; best = i; } });
+  return best;
+}
+const fin5 = v => Math.round(v*1e5)/1e5;
+function finMove(curve, i, x, y){      // a point never passes its neighbours, and the curve never falls
+  const c = finCopy(curve), prev = c[i-1], next = c[i+1];
+  const lo = prev ? prev[0] + FIN_GAP : 0, hi = next ? next[0] - FIN_GAP : 1;
+  if (lo <= hi) c[i][0] = fin5(clampN(x, lo, hi));
+  c[i][1] = fin5(clampN(y, prev ? prev[1] : 0, next ? next[1] : 1));
+  return c;
+}
+function finRemove(i){
+  const c = curFin().curve;
+  if (i <= 0 || i >= c.length-1) return;       // the end points stay
+  FIN.sel = -1; finSet({curve: c.filter((p, k) => k !== i)});
+}
+finCv.addEventListener('pointerdown', e => {
+  if (finWhy() || e.button > 0) return;
+  e.preventDefault(); finCv.focus({preventScroll:true});
+  const q = finPos(e), c = finCopy(curFin().curve);
+  let i = finHit(c, q, e.pointerType !== 'mouse');
+  if (i < 0){
+    const k = c.findIndex(p => p[0] > q.x);
+    if (k <= 0 || c.length >= 16 || q.x - c[k-1][0] < FIN_GAP || c[k][0] - q.x < FIN_GAP) return;
+    c.splice(k, 0, [fin5(q.x), fin5(clampN(q.y, c[k-1][1], c[k][1]))]); i = k;
+    finSet({curve: c});
+  }
+  FIN.sel = i; FIN.drag = {id: e.pointerId, dx: c[i][0] - q.x, dy: c[i][1] - q.y, x: e.clientX, y: e.clientY, moved: false};
+  finCv.setPointerCapture(e.pointerId); finDraw();
+});
+finCv.addEventListener('pointermove', e => {
+  const D = FIN.drag; if (!D || D.id !== e.pointerId) return;
+  if (!D.moved && Math.hypot(e.clientX - D.x, e.clientY - D.y) < 3) return;
+  D.moved = true;
+  const q = finPos(e), f = curFin();
+  saveFin({...f, on: true, curve: finMove(f.curve, FIN.sel, q.x + D.dx, q.y + D.dy)});
+  finRedraw();
+});
+['pointerup','pointercancel'].forEach(n => finCv.addEventListener(n, () => { if (FIN.drag){ FIN.drag = null; renderFin(); refreshEst(); } }));
+finCv.addEventListener('dblclick', e => { const i = finHit(curFin().curve, finPos(e), false); if (i >= 0) finRemove(i); });
+finCv.addEventListener('keydown', e => {
+  const c = curFin().curve, i = FIN.sel;
+  if (finWhy() || i < 0 || i >= c.length) return;
+  const step = e.shiftKey ? 0.025 : 0.005, k = {ArrowLeft:[-1,0], ArrowRight:[1,0], ArrowUp:[0,1], ArrowDown:[0,-1]}[e.key];
+  if (k){ e.preventDefault(); finSet({curve: finMove(c, i, c[i][0] + k[0]*step, c[i][1] + k[1]*step)}); }
+  else if (e.key === 'Delete' || e.key === 'Backspace'){ e.preventDefault(); finRemove(i); }
+});
+// keys typed in the box stay in it: not the list's arrows, not the app's shortcuts
+finBox.addEventListener('keydown', e => { if (e.key !== 'Escape') e.stopPropagation(); });
+finEl('on').addEventListener('change', () => { saveFin({...curFin(), on: finEl('on').checked}); renderFin(); });
+finEl('sat').addEventListener('input', () => { FIN.sliding = true; saveFin({...curFin(), on: true, saturation: +finEl('sat').value}); finEl('satn').value = (+finEl('sat').value).toFixed(2);
+  finEl('on').checked = true; finEl('body').className = 'finbody'; finEl('tag').style.display = finActive() ? '' : 'none'; finRedraw(); });
+['change','pointerup','pointercancel','blur'].forEach(n => finEl('sat').addEventListener(n, () => { if (FIN.sliding){ FIN.sliding = false; renderFin(); } }));
+finEl('satn').addEventListener('input', () => { const v = parseFloat(finEl('satn').value); if (v >= 0 && v <= 2) finSet({saturation: v}); });
+finEl('satn').addEventListener('change', () => { finEl('satn').value = curFin().saturation.toFixed(2); });
+finEl('reset').onclick = () => { FIN.sel = -1; saveFin(finDefault()); renderFin(); };
+finBox.querySelectorAll('[data-p]').forEach(b => b.onclick = () => { FIN.sel = -1; finSet({curve: finCopy(FIN_PRESETS[b.dataset.p][1])}); });
+const finHold = on => { if (FIN.before === on) return; FIN.before = on; finEl('before').classList.toggle('on', on); if (MV.on) metDraw(); };
+finEl('before').addEventListener('pointerdown', e => { e.preventDefault(); finEl('before').setPointerCapture(e.pointerId); finHold(true); });
+['pointerup','pointercancel','lostpointercapture','blur','keyup'].forEach(n => finEl('before').addEventListener(n, () => finHold(false)));
+finEl('before').addEventListener('keydown', e => { if (e.key === ' ' || e.key === 'Enter') finHold(true); });
+finEl('before').addEventListener('contextmenu', e => e.preventDefault());
+finBox.addEventListener('toggle', () => { if (!finBox.dataset.moving){ FIN.open[MV.on ? 'win' : 'tab'] = finBox.open; finDraw(); finHistFetch(); } });
+function finPlace(){       // the one box goes where it is looked at
+  const inWin = MV.on, host = inWin ? $('#metFinHost') : $('#finHome');
+  $('#metFinHost').style.display = inWin && MV.mode === 'real' ? '' : 'none';
+  if (finBox.parentElement !== host){ host.appendChild(finBox); finBox.open = FIN.open[inWin ? 'win' : 'tab']; }
+  if (!inWin){ FIN.before = false; FIN.src = FIN.out = null; }
+  renderFin();
+}
+finEl('see').onclick = async () => {
+  FIN.open.win = true;
+  await openMet();
+  const r = document.querySelector('input[name=metMode][value=real]'); r.checked = true; r.dispatchEvent(new Event('change'));
+};
 $('#btnBaseSub').onclick = () => { if (st.info){ $('#expBase').value = st.info.path; $('#expBase').dispatchEvent(new Event('change')); } };
 let fbTarget = null;
 let fbDir = false, fbCur = '';   // fbDir: folder-picking mode (a "Choose this folder" button, files are not selectable)

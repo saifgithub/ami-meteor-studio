@@ -42,6 +42,7 @@ import align as align_mod
 import colour as colour_mod
 import meteor_view
 import export as export_mod
+import finish as finish_mod
 
 warnings.filterwarnings("ignore", category=RuntimeWarning)
 
@@ -1514,9 +1515,10 @@ def _export_run(req: ExportReq, opts: dict, ref: np.ndarray | None, fits: dict |
                         f"Wrote {res['n_files']} files, {res['bytes'] / 1e6:.1f} MB in {res['seconds']} s")
         if sess is not None and not opts.get("single"):      # "This frame" is a test: keep the set's choices
             try:
-                # the crop is remembered by the page (per folder), so that Factory reset clears it
+                # the crop and the finishing touches are remembered by the page (per folder), so that
+                # Factory reset clears them
                 sess.set_settings(export={**{k: v for k, v in res["options"].items()
-                                             if k not in ("overwrite", "crop", "crop_linear")},
+                                             if k not in ("overwrite", "crop", "crop_linear", "finish")},
                                           "out_dir": str(req.out_dir)})
             except Exception as e:
                 print("session settings failed:", e)
@@ -1721,8 +1723,20 @@ def _view_picture(o, max_px: int) -> dict:
             if np.size(black) in (1, small.shape[0]) else np.asarray(auto["black"], np.float32)
         gains = neu["gains"] if neu and len(neu["gains"]) == small.shape[0] else None
         small = colour_mod.arcsinh_stretch(small, black, float(o.stretch or auto["stretch"]), gains=gains)
-    return {"image": _jpeg_url(small, 85), "ref": ref, "pic": pic, "al": al, "src": src, "H": H, "W": W,
+    return {"image": _jpeg_url(small, 85), "small": small, "ref": ref, "pic": pic, "al": al, "src": src, "H": H, "W": W,
             "name": name, "note": note}
+
+
+@app.post("/api/finish_histogram")
+def finish_histogram(req: ExportReq):
+    """For the curve of "Finishing touches": brightness histogram of the stretched picture before them."""
+    if not _have_ref():
+        raise HTTPException(400, "No picture yet: scan the subs folder first (Batch tab)")
+    try:
+        o = export_mod.ExportOptions.from_dict({**_export_options(req), "crop": None, "finish": None})
+    except export_mod.ExportError as e:
+        raise HTTPException(400, str(e))
+    return finish_mod.histogram(_view_picture(o, 800)["small"])
 
 
 # ---------------------------------------------------------------- "All meteors" window
@@ -1881,7 +1895,8 @@ def look_image(id: int):  # noqa: A002
             patches.append(p)
     if pending and job.state == "ready":      # a choice on a crowded sub that was not made yet
         job.start()
-    return {**job.status(), "image": _jpeg_url(look.compose(patches), 95, subsampling=0), "pending": pending}
+    # quality 100: "Finishing touches" works on these pixels, and would amplify JPEG errors in the noise
+    return {**job.status(), "image": _jpeg_url(look.compose(patches), 100, subsampling=0), "pending": pending}
 
 
 @app.post("/api/look/stop")

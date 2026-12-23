@@ -98,6 +98,17 @@ In **Export**, press **Crop…** to cut the stretched pictures to a box. The win
 - A meteor outside the box still gets its layer and lined-up sub, so the set is complete.
 - The crop is remembered for each folder. It is never applied to your own files.
 
+## Finishing touches
+
+Open **Finishing touches** in the **Export** tab to give the finished picture a last polish.
+
+- **Saturation**: 1 leaves the colours as they are, 0 is grey, 2 is strong. The dark sky gets only a little of a boost, so its noise is not coloured.
+- **Curve**: the grey shape behind it is the brightness of your picture (dark on the left). Click to add a point, drag to move it, double-click or Delete to remove it, arrow keys nudge. Drag the two end points to set black and white.
+- **Presets**: *None*, *Gentle contrast*, *Strong contrast*, *Lift faint detail*. They set the curve only. **Reset** clears curve and saturation.
+- **On** switches it off and on. To watch the change, press **See it on the picture…**, or open **All meteors** and choose **Real look**; hold **Before** to compare.
+
+It changes the stretched *Base + meteors* picture only. Linear files, layers, the clean master, lined-up subs and the sheet are never touched. With your own base picture it changes the whole picture. A crop does not change the look. Your choice is remembered for each folder.
+
 ## Subs that don't line up
 
 If some subs don't line up with the reference (their stars don't cancel), the Batch tab shows a warning above the frame list and marks those frames *misaligned*. Their detections are only star residues, not meteors, so they are hidden, count as zero meteors in the totals and are never exported. Opening such a frame shows a banner instead of its streaks; **Show anyway** reveals them (flagged, and they can't be accepted), and streaks you draw by hand still work. This usually means the subs were registered in separate runs, each to a different reference frame, or that the master isn't the one they were registered to. Register all subs in one run, use that run's master, then **Rescan all**. With a master the check uses how well the master's stars fit each sub; with the median reference it compares each sub's stars with the median's (scans made before this check existed only have it in master mode until rescanned).

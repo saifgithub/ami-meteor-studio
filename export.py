@@ -36,6 +36,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Callable
 
+import finish as finish_mod
 import paths
 import register
 from reference import own_master, own_master_path
@@ -130,6 +131,8 @@ class ExportOptions:
     # (width x height). None = the full picture.
     crop: dict | None = None
     crop_linear: bool = False            # crop the linear files and the mask too (else only stretched pictures)
+    # finishing touches {on, saturation, curve}: the stretched Base + meteors only. None = nothing changes
+    finish: dict | None = None
 
     @classmethod
     def from_dict(cls, d: dict | "ExportOptions" | None) -> "ExportOptions":
@@ -154,6 +157,10 @@ class ExportOptions:
         except (KeyError, TypeError, ValueError, OverflowError):
             raise ExportError("The crop is not valid: set it again with the Crop button")
         o.crop_linear = bool(o.crop_linear)
+        try:
+            o.finish = finish_mod.normalize(o.finish)
+        except ValueError as e:
+            raise ExportError(str(e))
         return o
 
     def to_dict(self) -> dict:
@@ -509,7 +516,7 @@ def estimate_export(frames: list[dict], options, out_dir: str | Path | None = No
     fr = L["meteor"]
     if not fr:
         return {"bytes_estimate": 0, "free_bytes": free_bytes(out_dir), "ok": True, "warn": False,
-                "breakdown": [], "files": 0, "frames": 0, "notes": [], "message": "No accepted streaks to export"}
+                "base_st": False, "breakdown": [], "files": 0, "frames": 0, "notes": [], "message": "No accepted streaks to export"}
     if shape is None:
         im = open_image(fr[0]["path"]).images[0]
         shape = (im.channels, im.height, im.width)
@@ -615,7 +622,7 @@ def estimate_export(frames: list[dict], options, out_dir: str | Path | None = No
             notes.append(f"The clean master is stacked from your {len(L['subs'])} subs first: this takes a while "
                          "(a few seconds per sub).")
     return {"bytes_estimate": total, "free_bytes": int(free), "ok": total <= free - SPACE_MARGIN,
-            "warn": total > WARN_FRACTION * free, "margin_bytes": SPACE_MARGIN,
+            "warn": total > WARN_FRACTION * free, "margin_bytes": SPACE_MARGIN, "base_st": bool(L["base_st"]),
             "breakdown": [{"name": n, "bytes": int(b)} for n, b in items],
             "files": len(plan_outputs(frames, opts, out_dir, ctx)), "frames": len(fr), "notes": notes}
 
@@ -817,6 +824,11 @@ def _recipe(opts: ExportOptions, summary: dict, files: dict[str, str], stretch: 
         "   as a clipped black) closely, not bit for bit.",
         "",
     ]
+    if summary.get("finish"):
+        L += ["4. Finishing touches (only stretched/base_plus_meteors, applied after step 3, before any crop)",
+              f"       {finish_mod.describe(summary['finish'])}",
+              "   The curve works on brightness (hue kept); saturation is held back in the dark sky.",
+              ""]
     if files:
         L.append("Files written")
         L += [f"  {k}: {v}" for k, v in files.items()]
@@ -1105,6 +1117,7 @@ def run_export(frames: list[dict], reference: np.ndarray | tuple | None, out_dir
     rows: list[dict] = []
     thumbs: list[dict] = []
     combo = mask_all = None
+    finished: dict | None = None            # the finishing touches, once they are on a written picture
     template_kws: list[FITSKeyword] | None = None
     n_ok = 0
     lext, sext = LINEAR_EXT[opts.linear_format], STRETCH_EXT[opts.stretched_format]
@@ -1362,6 +1375,9 @@ def run_export(frames: list[dict], reference: np.ndarray | tuple | None, out_dir
                 prog(0.94, "Stretching base + meteors")
                 if st is None:
                     st = arcsinh_stretch(total, stretch["black"], stretch["stretch"], gains=stretch.get("gains"))
+                if opts.finish:    # on the whole picture, in place, so a crop does not change the look
+                    finish_mod.apply(st, opts.finish)
+                    finished = opts.finish
                 st = _view(st, box_st)
                 total = None
                 p = out_dir / "stretched" / ("base_plus_meteors" + STRETCH_EXT[opts.stretched_format])
@@ -1396,6 +1412,8 @@ def run_export(frames: list[dict], reference: np.ndarray | tuple | None, out_dir
             note("sheet", p)
         summary_partial = {"frames": n_ok, "meteors": len(all_streaks), "base": base_label or (f"({ref_label}, not a file)" if ref_label else ""),
                            "align_note": (al.summary() if al is not None and (al.stretched or not al.aligned) else "")}
+        if finished:
+            summary_partial["finish"] = finished
         boxed = cut["box"] or (box_lin if lay["base_lin"] else None)
         if boxed and (opts.linear or opts.mask):
             summary_partial["cropped"] = f"x={boxed[0]} y={boxed[1]}, {boxed[2]} x {boxed[3]} px"
@@ -1427,7 +1445,7 @@ def run_export(frames: list[dict], reference: np.ndarray | tuple | None, out_dir
                           "scale": round(al.scale, 4), "rotation": round(al.rotation, 3), "flipped": al.flipped,
                           "affine": al.affine, "stretched": al.stretched, "sky": round(al.sky, 4),
                           "summary": al.summary()} if al is not None else None),
-               "notes": notes}
+               "finish": finished, "notes": notes}
     if session is not None:
         try:
             session.log_export({"kind": "export", "out_dir": str(out_dir), "outputs": summary["outputs"],
@@ -1436,7 +1454,8 @@ def run_export(frames: list[dict], reference: np.ndarray | tuple | None, out_dir
                                 "fitted_reference": bool(fits), "combine": opts.combine, "base": base_label,
                                 "files": [f["path"] for f in files], "bytes": total_bytes,
                                 "frames": n_ok, "meteors": len(all_streaks), "cancelled": cancelled,
-                                "pad": opts.pad, "extend": opts.extend, "feather": opts.feather})
+                                "pad": opts.pad, "extend": opts.extend, "feather": opts.feather,
+                                **({"finish": finished} if finished else {})})
         except Exception as e:  # the export itself succeeded
             summary["log_error"] = str(e)
     prog(1.0, "Cancelled" if cancelled else "Done")
