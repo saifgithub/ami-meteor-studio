@@ -38,17 +38,19 @@ from typing import Iterable, Sequence
 
 import numpy as np
 
+import raw
 import register
 import xisf
 from xisf import FITSKeyword, XISFFile, XISFImage
 
 __all__ = [
     "IMAGE_EXTS", "ImageDoc", "open_image", "write_fits", "write_tiff", "write_png16",
-    "write_jpeg", "check_orientation", "read_base_picture", "BASE_EXTS",
+    "write_jpeg", "check_orientation", "read_base_picture", "BASE_EXTS", "SUB_EXTS", "pick_subs",
 ]
 
 IMAGE_EXTS = {".xisf", ".fit", ".fits", ".fts", ".tif", ".tiff"}
-BASE_EXTS = IMAGE_EXTS | {".jpg", ".jpeg", ".png"}   # what a base picture may be (the scan accepts IMAGE_EXTS only)
+SUB_EXTS = IMAGE_EXTS | raw.RAW_EXTS                # what a sub may be (IMAGE_EXTS also: what a master may be)
+BASE_EXTS = SUB_EXTS | {".jpg", ".jpeg", ".png"}     # what a base picture may be (a raw one: usually a sub of the set)
 _FITS_EXTS = {".fit", ".fits", ".fts"}
 _TIFF_EXTS = {".tif", ".tiff"}
 _THREADS = max(2, min(os.cpu_count() or 2, 8))
@@ -91,7 +93,7 @@ class ImageDoc:
 
 
 def open_image(path: str | Path, flip: bool | None = None, registered: bool = True):
-    """Open an XISF, FITS or TIFF file.
+    """Open an XISF, FITS, TIFF or camera raw file (raw: linear RGB, see raw.py).
 
     ``flip``: ``None`` = automatic (FITS: honour ROWORDER, else assume bottom-up; TIFF: top-down),
     ``True`` = flip rows vertically, ``False`` = never flip. Ignored for XISF.
@@ -115,7 +117,33 @@ def _open_file(path: str | Path, flip: bool | None = None):
         return _read_fits(p, flip)
     if ext in _TIFF_EXTS:
         return _read_tiff(p, flip)
-    raise ValueError(f"unsupported image type {ext!r}; expected one of {sorted(IMAGE_EXTS)}")
+    if ext in raw.RAW_EXTS:
+        return _read_raw(p)          # `flip` is for FITS / TIFF row order; raw stays as the sensor gives it
+    raise ValueError(f"unsupported image type {ext!r}; expected one of {sorted(SUB_EXTS)}")
+
+
+def _read_raw(path: Path) -> ImageDoc:
+    """Size and records now, the pixels (demosaicing) only when they are asked for."""
+    head = raw.info(path)
+    kws = [FITSKeyword(n, v, c) for n, v, c in head["keywords"]]
+    props = {"Import:Format": "RAW", "Import:Bits": "16", "Import:Pedestal": f"{raw.PEDESTAL:g}"}
+    img = XISFImage.from_array(np.zeros((3, 1, 1), np.float32), kws, props)
+    img.geometry = (head["width"], head["height"], 3)
+    img._data, img._loader = None, lambda: raw.load(path)
+    return ImageDoc(path, "raw", [img], img.properties)
+
+
+def pick_subs(files: list) -> tuple[list, list]:
+    """(subs, left aside) for a folder that holds camera raw files and XISF / FITS / TIFF files too:
+    they are the same night twice (or a master, or a picture saved there), so take one kind: the one
+    with more files, and on a tie the processed one."""
+    raws = [f for f in files if raw.is_raw(f)]
+    others = [f for f in files if not raw.is_raw(f)]
+    if not raws or not others:
+        return list(files), []
+    if len(raws) > len(others) and (raw.available() or len(others) < 3):
+        return raws, others
+    return others, raws
 
 
 def read_base_picture(path: str | Path, image: int = 0) -> tuple[np.ndarray, dict]:

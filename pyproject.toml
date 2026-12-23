@@ -5,12 +5,14 @@ build-backend = "setuptools.build_meta"
 [project]
 name = "ami-meteor-studio"
 version = "0.1.1"
-description = "AMI Meteor Studio: find, review and remove meteor/satellite trails in astro subs (XISF, FITS, TIFF)"
+description = "AMI Meteor Studio: find, review and remove meteor/satellite trails in astro subs (XISF, FITS, TIFF, camera raw)"
 requires-python = ">=3.10"
 readme = "README.md"
 license = "MIT"
 license-files = ["LICENSE"]
-dependencies = ["numpy", "scipy", "fastapi", "uvicorn", "pillow"]
+# rawpy (camera raw files) has no wheel for Intel Macs from 0.26 on: the app runs there without raw support
+dependencies = ["numpy", "scipy", "fastapi", "uvicorn", "pillow",
+                "rawpy>=0.28.0; sys_platform != 'darwin' or platform_machine != 'x86_64'"]
 
 [project.urls]
 Homepage = "https://github.com/saifgithub/ami-meteor-studio"
@@ -27,7 +29,7 @@ ami-meteor-studio = "desktop:main"
 
 [tool.setuptools]
 py-modules = ["align", "app", "desktop", "paths", "colour", "detect", "export", "formats", "meteor_layer",
-              "reference", "register", "scan", "session", "xisf"]
+              "raw", "reference", "register", "scan", "session", "xisf"]
 packages = ["static"]
 
 [tool.setuptools.package-data]

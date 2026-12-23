@@ -14,6 +14,12 @@ by the build scripts, the PyInstaller specs and the Inno Setup script: bump it t
 | Linux | `pipx` (see below) | - |
 | CI for all of them | `.github/workflows/build.yml` | DMGs and Setup.exe as workflow artifacts |
 
+## Camera raw support
+
+`rawpy` (MIT; bundles LibRaw, LGPL 2.1 / CDDL 1.0, plus lcms2, libjpeg and JasPer) is installed into the arm64 and Windows
+build venvs and bundled with its licence texts. It has no wheel for Intel Macs (0.26 and later; 0.25.1 is the last one,
+untested here), so the x86_64 app is built without it and says so when a raw file is opened.
+
 ## macOS
 
 There is no universal2 build: numpy and scipy publish no universal2 wheels, so there are two DMGs
@@ -31,7 +37,7 @@ Each arch has its own venv, created automatically on the first run:
   PyInstaller command runs under `arch -x86_64`, so x86_64 wheels (numpy, scipy, pyobjc, lz4, zstandard, pillow) are installed
   and PyInstaller bundles with `target_arch="x86_64"`. On Apple Silicon this runs through Rosetta 2 (needs `softwareupdate --install-rosetta`).
   A Python that is not x86_64 is refused by the script. Override the base interpreters with `INTEL_PYTHON` / `ARM_PYTHON`.
-- Both are manual-pip equivalents of: `pip install numpy scipy fastapi uvicorn pillow lz4 zstandard pyinstaller pywebview`.
+- Both are manual-pip equivalents of: `pip install numpy scipy fastapi uvicorn pillow lz4 zstandard pyinstaller pywebview` (arm64 also `rawpy`).
 
 ```
 ./packaging/build_mac.sh            # arm64 (default), ad-hoc signed
@@ -73,7 +79,7 @@ Cannot be built on a Mac. Two ways to get the installer.
    ```
    powershell -ExecutionPolicy Bypass -File packaging\build_windows.ps1
    ```
-   It creates `.venv-build-win`, installs numpy, scipy, fastapi, uvicorn, pillow, lz4, zstandard, pywebview (pulls pythonnet, clr_loader)
+   It creates `.venv-build-win`, installs numpy, scipy, fastapi, uvicorn, pillow, lz4, zstandard, rawpy, pywebview (pulls pythonnet, clr_loader)
    and pyinstaller, runs PyInstaller with `packaging/ami_meteor_studio_win.spec` (onedir, windowed, icon, version resource),
    then Inno Setup with `packaging/ami_meteor_studio.iss`.
 4. Result: `dist\AMI-Meteor-Studio-<ver>-Setup.exe` (per-user install, no admin; Start menu entry, optional desktop shortcut, uninstaller).

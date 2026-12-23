@@ -54,3 +54,7 @@ See [packaging/README.md](packaging/README.md) for building the Mac and Windows 
 ## Licence
 
 MIT. See [LICENSE](LICENSE).
+
+Camera raw files are read with [rawpy](https://github.com/letmaik/rawpy) (MIT), which includes
+[LibRaw](https://www.libraw.org) (LGPL 2.1 or CDDL 1.0) as a separate, replaceable library. There is no raw support
+on Intel Macs (rawpy publishes no build for them): convert to XISF, FITS or TIFF first.

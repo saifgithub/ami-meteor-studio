@@ -47,6 +47,10 @@ build_one() {
     "${RUN[@]}" "$PY" -m pip install --upgrade pip
     "${RUN[@]}" "$PY" -m pip install --only-binary=:all: "${DEPS[@]}"
   fi
+  # camera raw files: rawpy publishes no Intel Mac wheel, so that build goes without raw support
+  if [ "$ARCH" = arm64 ] && ! "${RUN[@]}" "$PY" -c 'import rawpy' 2>/dev/null; then
+    "${RUN[@]}" "$PY" -m pip install --only-binary=:all: "rawpy>=0.28.0"    # also into a venv made before raw support
+  fi
   # the interpreter must really run as the target architecture
   [ "$("${RUN[@]}" "$PY" -c 'import platform;print(platform.machine())')" = "$ARCH" ] || { echo "$PY is not $ARCH" >&2; exit 1; }
 

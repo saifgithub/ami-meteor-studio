@@ -19,6 +19,7 @@ try:
 except ImportError:  # pragma: no cover
     from xisf import open_xisf as open_image
 
+import raw
 import register
 from paths import cache_dir
 
@@ -35,12 +36,16 @@ def _key(paths: list[Path], flip: bool | None = None) -> str:
         h.update(b"flip\n")                      # FITS/TIFF rows flipped: different pixels
     for p in sorted(paths):
         st = p.stat()
-        h.update(f"{p.resolve()}|{st.st_size}|{int(st.st_mtime)}\n".encode())
+        ver = f"|{raw.VERSION}" if raw.is_raw(p) else ""
+        h.update(f"{p.resolve()}|{st.st_size}|{int(st.st_mtime)}{ver}\n".encode())
     return h.hexdigest()[:16]
 
 
 def _source(path: Path, flip: bool | None = None):
     """(C, H, W, getter(y0, y1) -> (C, rows, W)) for the first image of a file."""
+    if raw.is_raw(path) and register.get(path) is None:   # decode once to disk: many at once would not fit in memory
+        m = raw.mapped(path)
+        return (*m.shape, lambda a, b: m[:, a:b].astype(np.float32) * np.float32(1.0 / 65535.0))
     im = open_image(path, flip).images[0]
     mm = im.memmap()
     if mm is None:  # compressed or unusual layout: load it whole

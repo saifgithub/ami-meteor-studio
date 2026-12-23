@@ -22,6 +22,7 @@ import numpy as np
 from scipy.spatial import cKDTree
 
 import align
+import raw
 
 VERSION = 1
 FILE_NAME = "registration.json"
@@ -315,6 +316,10 @@ def check_registered(paths, master=None, flip: bool = False, cancel=None) -> dic
     5 subs spread over the set, first, middle and last among them. Returns
     {lined_up, matched, movement, mirrored, checked, message, register}."""
     paths = [Path(p) for p in paths]
+    if paths and any(raw.is_raw(p) for p in paths):       # nothing to look at: a camera does not line subs up
+        to = " to the master" if master is not None else ""
+        return {"lined_up": False, "matched": False, "movement": None, "mirrored": False, "checked": 0,
+                "register": True, "message": f"Raw files are never lined up. The app will line them up{to}."}
     if not paths:
         return {"lined_up": True, "matched": False, "movement": None, "mirrored": False, "checked": 0,
                 "register": False, "message": "No subs found."}

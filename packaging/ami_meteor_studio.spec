@@ -2,7 +2,7 @@
 # PyInstaller spec for AMI Meteor Studio (macOS .app, onedir). Build with packaging/build_mac.sh
 import os
 import re
-from PyInstaller.utils.hooks import collect_submodules
+from PyInstaller.utils.hooks import collect_submodules, copy_metadata
 
 ROOT = os.path.abspath(os.path.join(SPECPATH, os.pardir))
 # version from pyproject.toml (single source of truth)
@@ -16,18 +16,22 @@ hidden = (
     collect_submodules("uvicorn")            # loops/protocols/lifespan are imported by name
     + collect_submodules("webview")
     + ["app", "align", "scan", "reference", "register", "session", "detect", "colour", "export", "formats", "xisf",
-       "meteor_layer", "paths", "lz4.block", "lz4.frame", "zstandard"]
+       "meteor_layer", "paths", "raw", "rawpy", "lz4.block", "lz4.frame", "zstandard"]
 )
-for opt in ("lz4", "zstandard"):               # optional codecs: bundle them if the build venv has them
+for opt in ("lz4", "zstandard", "rawpy"):      # optional: bundle them if the build venv has them
     try:
         __import__(opt)
     except ImportError:
         hidden = [h for h in hidden if not h.startswith(opt)]
 
+datas = [(os.path.join(ROOT, "static"), "static")]
+if "rawpy" in hidden:                      # its dylibs (LibRaw and friends) are found as dependencies
+    datas += copy_metadata("rawpy")        # carries the rawpy and LibRaw licence texts
+
 a = Analysis(
     [os.path.join(ROOT, "desktop.py")],
     pathex=[ROOT],
-    datas=[(os.path.join(ROOT, "static"), "static")],
+    datas=datas,
     hiddenimports=hidden,
     excludes=["tkinter", "matplotlib", "IPython", "pytest", "PyQt5", "PyQt6", "PySide2", "PySide6", "wx", "gi"],
     noarchive=False,

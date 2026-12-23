@@ -33,7 +33,7 @@ $Py = "$Venv\Scripts\python.exe"
 & $Py -c "import sys,struct; assert sys.version_info[:2]==(3,12), 'use Python 3.12 (pythonnet/pywebview wheels)'; assert struct.calcsize('P')==8, '64-bit Python needed'"
 if ($LASTEXITCODE -ne 0) { throw "wrong Python in $Venv" }
 & $Py -m pip install --upgrade pip
-& $Py -m pip install numpy scipy fastapi uvicorn pillow lz4 zstandard pywebview pyinstaller
+& $Py -m pip install numpy scipy fastapi uvicorn pillow lz4 zstandard "rawpy>=0.28.0" pywebview pyinstaller
 if ($LASTEXITCODE -ne 0) { throw "pip install failed" }
 
 # ---- icon (committed, regenerate only if missing)

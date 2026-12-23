@@ -3,7 +3,7 @@
 # Output: dist\AMI Meteor Studio\AMI Meteor Studio.exe
 import os
 import re
-from PyInstaller.utils.hooks import collect_all, collect_submodules
+from PyInstaller.utils.hooks import collect_all, collect_dynamic_libs, collect_submodules, copy_metadata
 from PyInstaller.utils.win32.versioninfo import (FixedFileInfo, StringFileInfo, StringStruct, StringTable,
                                                   VarFileInfo, VarStruct, VSVersionInfo)
 
@@ -15,7 +15,7 @@ VTUP = tuple(_v)
 hidden = (
     collect_submodules("uvicorn")            # loops/protocols/lifespan are imported by name
     + ["app", "align", "scan", "reference", "register", "session", "detect", "colour", "export", "formats", "xisf",
-       "meteor_layer", "paths", "lz4.block", "lz4.frame", "zstandard"]
+       "meteor_layer", "paths", "raw", "rawpy", "lz4.block", "lz4.frame", "zstandard"]
 )
 datas = [(os.path.join(ROOT, "static"), "static")]
 binaries = []
@@ -31,11 +31,15 @@ for pkg in ("webview", "clr_loader", "pythonnet", "proxy_tools", "bottle"):
     binaries += b
     hidden += [m for m in h if not m.startswith("webview.platforms.") or m.endswith(("winforms", "edgechromium", "mshtml", "cef"))]
 hidden += ["clr", "webview.platforms.winforms", "webview.platforms.edgechromium"]
-for opt in ("lz4", "zstandard"):               # optional codecs: bundle them if the build venv has them
+for opt in ("lz4", "zstandard", "rawpy"):      # optional: bundle them if the build venv has them
     try:
         __import__(opt)
     except ImportError:
         hidden = [h for h in hidden if not h.startswith(opt)]
+
+if "rawpy" in hidden:                          # LibRaw's DLLs; the metadata carries the licence texts
+    binaries += collect_dynamic_libs("rawpy")
+    datas += copy_metadata("rawpy")
 
 a = Analysis(
     [os.path.join(ROOT, "desktop.py")],
