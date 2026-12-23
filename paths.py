@@ -148,6 +148,11 @@ def _own_files(root: Path, include_sessions: bool):
             for f in rd.glob(g):
                 if plain(f):
                     yield f
+    hd = root / "heic"          # copies of HEIC photos (composite.py): removed at once, unless the app was stopped
+    if hd.is_dir() and not hd.is_symlink():
+        for f in hd.glob("sips_*.png"):
+            if plain(f):
+                yield f
     sd = root / "scan"
     if sd.is_dir() and not sd.is_symlink():
         for g in _SCAN_GLOBS:
@@ -208,7 +213,7 @@ def clear_cache(root: Path) -> int:
             n += 1
         except OSError:
             pass
-    _prune(root, ["scan", "rawtmp"])
+    _prune(root, ["scan", "rawtmp", "heic"])
     return n
 
 
@@ -227,7 +232,7 @@ def move_cache(src: Path, dst: Path) -> int:
         else:
             shutil.move(str(f), str(t))
         n += 1
-    rels = ["scan", "rawtmp"]
+    rels = ["scan", "rawtmp", "heic"]
     if (src / "sessions").is_dir():
         rels += [f"sessions/{d.name}" for d in (src / "sessions").iterdir() if d.is_dir()] + ["sessions"]
     _prune(src, rels)

@@ -467,12 +467,26 @@ kbd{font-family:var(--mono);font-size:10px;border:1px solid var(--line);border-r
     <div id="compStage"><canvas id="compCv" tabindex="0" aria-label="The photo with the meteor picture on it. Drag the picture to move it, a corner to resize, the round handle to turn. Arrow keys move it."></canvas>
       <div id="compWait"><span id="compWaitText"></span></div></div>
     <div class="compside">
-      <div class="row"><button class="primary" id="compChoose" title="JPEG, PNG, TIFF or camera raw (DNG and the like)">Choose photo&hellip;</button><button id="compBefore" data-need title="Hold to see the photo on its own, as it was">Before</button><button id="compFitView" data-need title="Show the whole photo">Fit</button></div>
+      <div class="row"><button class="primary" id="compChoose" title="JPEG, PNG, TIFF, camera raw (DNG and the like), and HEIC on a Mac">Choose photo&hellip;</button><button id="compBefore" data-need title="Hold to see the photo on its own, as it was">Before</button><button id="compFitView" data-need title="Show the whole photo">Fit</button></div>
       <div class="hint" id="compSkyState" style="color:var(--cand)"></div>
       <div class="msg" id="compStatus"></div>
-      <div class="hint">Blend suits photos with a dark, empty sky: it adds light, so the photo's own stars, clouds or daylight stay.</div>
       <div class="seg" id="compModes" role="radiogroup" aria-label="How the two are joined" style="display:none">
-        <label><input type="radio" name="compMode" value="blend" checked><span>Blend</span></label><label><input type="radio" name="compMode" value="cut"><span>Cut-out</span></label></div>
+        <label title="Add the meteor picture's light to the photo"><input type="radio" name="compMode" value="blend" checked><span>Blend</span></label><label title="Put the meteor picture where the photo's sky is"><input type="radio" name="compMode" value="cut"><span>Cut-out</span></label></div>
+      <div class="hint" id="compModeHint"></div>
+      <div id="compCut" style="display:none">
+        <h4>Cut out the sky</h4>
+        <div class="seg" id="compTools" role="radiogroup" aria-label="What a drag does">
+          <label title="Move, resize and turn the meteor picture"><input type="radio" name="compTool" value="place" checked><span>Place</span></label><label title="Brush over what is sky and what is not"><input type="radio" name="compTool" value="paint"><span>Paint</span></label></div>
+        <div id="compBrushes">
+          <div class="seg" role="radiogroup" aria-label="Brush">
+            <label title="Paint where the meteor picture should show"><input type="radio" name="compBrush" value="sky"><span>Sky</span></label><label title="Paint what must stay from the photo"><input type="radio" name="compBrush" value="keep" checked><span>Keep photo</span></label></div>
+          <div class="row" title="Brush size on the screen. Keys [ and ]"><label>Brush size</label><input type="range" id="compSizeB" min="2" max="200" step="1" aria-label="Brush size"><span class="compval" id="compSizeBN"></span></div>
+        </div>
+        <div class="row"><button id="compUndo" title="Undo (Cmd or Ctrl + Z)">Undo</button><button id="compRedo" title="Redo (Cmd or Ctrl + Shift + Z)">Redo</button><button id="compGuess" data-cut title="Make the first guess again. Undo brings your brush work back">Guess again</button></div>
+        <div class="row"><label title="Tint the part that will be replaced by the meteor picture"><input type="checkbox" id="compShow"> Show mask</label></div>
+        <div class="row" title="How soft the edge between photo and sky is"><label>Soft edge</label><input type="range" id="compSoftE" data-cut min="0" max="100" step="1" aria-label="Soft edge"><span class="compval" id="compSoftEN"></span></div>
+        <div class="hint" id="compMaskState" style="color:var(--cand)"></div>
+      </div>
       <h4>Place the meteor picture</h4>
       <div class="compnums"><label>Size %<input type="number" id="compSize" data-need min="2" max="4000" step="1" title="Width of the meteor picture: 100% = as wide as the photo"></label>
         <label>Turn &deg;<input type="number" id="compRot" data-need step="1" title="Degrees, clockwise"></label>
@@ -581,7 +595,7 @@ kbd{font-family:var(--mono);font-size:10px;border:1px solid var(--line);border-r
     <h4>Crop</h4>
     <p style="margin:4px 0">In <b>Export</b>, press <b>Crop&hellip;</b> and drag the box, its sides or corners. Pick a shape if you like, or press <b>Trim edges</b> to cut away empty borders. Arrow keys move the box (with Shift: 1 pixel), <kbd>Enter</kbd> applies, <kbd>Esc</kbd> cancels. The stretched pictures are cut to the box; your own files are not changed. Linear files stay full size, so they fit a full-size master: tick <b>Crop the linear files too</b> if you want them cut as well.</p>
     <h4>Put it on a photo</h4>
-    <p style="margin:4px 0">In <b>Export</b>, press <b>Put it on a photo&hellip;</b> to lay your finished meteor picture over a completely different photo (JPEG, PNG, TIFF or raw; not HEIC, export that as JPEG first). Drag the picture to move it, a corner to resize it, the round handle to turn it (<kbd>Shift</kbd>: steps of 15&deg;). Drag outside it, or hold <kbd>Space</kbd>, to move the view; scroll or pinch to zoom. <b>Brightness</b>, <b>Warmth</b>, <b>Saturation</b> and <b>Night</b> change the photo. Then <b>Crop&hellip;</b> if you like, and <b>Save picture</b>: <code>stretched/composite</code> in your export folder. Blend suits photos with a dark, empty sky.</p>
+    <p style="margin:4px 0">In <b>Export</b>, press <b>Put it on a photo&hellip;</b> to lay your finished meteor picture over a completely different photo (JPEG, PNG, TIFF, raw, or HEIC on a Mac). Drag the picture to move it, a corner to resize it, the round handle to turn it (<kbd>Shift</kbd>: steps of 15&deg;). Drag outside it, or hold <kbd>Space</kbd>, to move the view; scroll or pinch to zoom. <b>Brightness</b>, <b>Warmth</b>, <b>Saturation</b> and <b>Night</b> change the photo. Then <b>Crop&hellip;</b> if you like, and <b>Save picture</b>: <code>stretched/composite</code> in your export folder. <b>Blend</b> suits photos with a dark, empty sky. <b>Cut-out</b> replaces the photo's sky: the app makes a first guess, and you correct it with <b>Paint</b>: brush <b>Sky</b> or <b>Keep photo</b> (size: <kbd>[</kbd> <kbd>]</kbd>; undo: <kbd>Cmd</kbd>/<kbd>Ctrl</kbd>+<kbd>Z</kbd>; move the view: right-drag or hold <kbd>Space</kbd>). <b>Show mask</b> tints the sky part, <b>Soft edge</b> softens the join, <b>Guess again</b> starts over. Fine hair and thin branches will not be perfect.</p>
     <h4>All meteors</h4>
     <p style="margin:4px 0">In <b>Export</b> or <b>Meteors</b>, press <b>All meteors&hellip;</b> to see every accepted meteor on your picture. Click a meteor, or its tick in the list, to leave it out of the export; click again to take it back. It stays accepted, and your choice is remembered for the folder. <b>Real look</b> shows the meteors as the export will write them. Scroll or pinch to zoom, drag to move, <b>Fit</b> to see it all. <kbd>&uarr;</kbd><kbd>&darr;</kbd> move in the list, <kbd>Space</kbd> ticks, <kbd>Esc</kbd> closes. <b>Open sub</b> takes you to that sub.</p>
     <h4>Finishing touches</h4>
@@ -1518,7 +1532,7 @@ $('#btnCrop').onclick = () => openCrop({get: curCrop,
 // ---- "Put it on a photo": the finished picture laid over a completely different photo.  The photo is the frame and
 // never moves; the sky picture is placed, sized and turned on it.  Remembered per folder, like the crop.
 // The sums are composite.py's, done here on the previews: change both together.
-const COMP = {on:false, mask:null};      // mask: set by the cut-out step; the Blend | Cut-out choice shows only then
+const COMP = {on:false, mode:'blend', matte:null};      // matte: the cut-out mask (see "cut-out" below)
 const compDlg = $('#compDlg'), compCv = $('#compCv');
 const COMP_FEATHER = 0.18, COMP_NIGHT = {brightness:-0.45, warmth:-0.35, saturation:0.7}, COMP_ASSHOT = {brightness:0, warmth:0, saturation:1};
 function compStore(){ try { return JSON.parse($('#expComp').value || '{}') || {}; } catch(e){ return {}; } }
@@ -1526,7 +1540,8 @@ const curComp = () => compStore()[cropFolder()] || {};
 function compKeep(){
   const f = COMP.folder; if (!f || !COMP.photo || !COMP.place) return;    // not before it has been set up: that would forget it
   const m = compStore(); delete m[f];
-  m[f] = {photo: COMP.photo.path, W: COMP.photo.W, H: COMP.photo.H, place: COMP.place, light: COMP.light, box: COMP.box, long: COMP.long};
+  m[f] = {photo: COMP.photo.path, W: COMP.photo.W, H: COMP.photo.H, place: COMP.place, light: COMP.light, box: COMP.box, long: COMP.long,
+          mode: COMP.mode, soft: COMP.soft, hand: COMP.hand, brush: COMP.size};
   Object.keys(m).slice(0, -40).forEach(k => delete m[k]);       // only the last 40 folders
   $('#expComp').value = JSON.stringify(m); savePrefs();
 }
@@ -1549,17 +1564,35 @@ function compToPhoto(u, v){ const p = COMP.place, s = compScale(), [c, n] = comp
   return [p.cx*COMP.photo.W + c*x - n*y, p.cy*COMP.photo.H + n*x + c*y]; }
 function compToSky(X, Y){ const p = COMP.place, s = compScale(), [c, n] = compTurn(), x = X - p.cx*COMP.photo.W, y = Y - p.cy*COMP.photo.H;
   return [(c*x + n*y)/s + COMP.sky.W/2, (-n*x + c*y)/s + COMP.sky.H/2]; }
+const compCut = () => COMP.mode === 'cut' && !!COMP.matte && COMP.matte.ready;
+function compPart(){      // corners of what the sky picture has to cover, in photo pixels: in a cut-out, the sky part
+  const {W, H} = COMP.photo;
+  return compCut() && COMP.matte.hull.length ? COMP.matte.hull.map(p => [p[0]*W, p[1]*H]) : [[0,0],[W,0],[0,H],[W,H]];
+}
 function compSoft(){      // width of the soft edge on each side, in sky pixels: only where that side lies inside the photo
-  const {W, H} = COMP.photo, sw = COMP.sky.W, sh = COMP.sky.H, q = [[0,0],[W,0],[0,H],[W,H]].map(p => compToSky(p[0], p[1]));
+  const sw = COMP.sky.W, sh = COMP.sky.H, q = compPart().map(p => compToSky(p[0], p[1]));
   const us = q.map(p => p[0]), vs = q.map(p => p[1]), f = COMP_FEATHER*Math.min(sw, sh);
   return [-Math.min(...us), Math.max(...us) - sw, -Math.min(...vs), Math.max(...vs) - sh].map(e => Math.min(f, Math.max(e, 0)));
 }
 function compDefault(){ const s = COMP.photo.W/COMP.sky.W; return {cx:0.5, cy: COMP.sky.H*s/2/COMP.photo.H, scale:1, rotation:0}; }
-function compFill(rotation){
-  const {W, H} = COMP.photo, [c, n] = compTurn({rotation}).map(Math.abs);
-  const s = Math.max((W*c + H*n)/COMP.sky.W, (W*n + H*c)/COMP.sky.H);
-  return {cx:0.5, cy:0.5, scale: s*COMP.sky.W/W, rotation};
+// The finished picture can have black borders where the lined-up subs did not reach.  Blend does not mind (black adds
+// nothing); a cut-out would show them, so there the sky picture counts without them.  [left, right, top, bottom], sky px
+const compTrim = () => compCut() && COMP.sky.trim || [0, 0, 0, 0];
+function compBorders(cv, W){
+  const w = cv.width, h = cv.height, d = cv.getContext('2d').getImageData(0, 0, w, h).data;
+  const black = (x, y) => { const j = 4*(y*w + x); return d[j] + d[j+1] + d[j+2] < 12; };
+  const walk = (n, len, at) => { let i = 0; for (; i < 0.08*n; i++){ let k = 0; for (let j = 0; j < len; j += 4) if (black(...at(i, j))) k++; if (k <= len/4*0.01) break; }
+    return i ? (i + 2)*W/w : 0; };
+  return [walk(w, h, (i, j) => [i, j]), walk(w, h, (i, j) => [w-1-i, j]), walk(h, w, (i, j) => [j, i]), walk(h, w, (i, j) => [j, h-1-i])];
 }
+function compFill(rotation){    // the smallest size at this turn that covers compPart()
+  const {W, H} = COMP.photo, [c, n] = compTurn({rotation}), q = compPart().map(([x, y]) => [c*x + n*y, -n*x + c*y]);
+  const us = q.map(p => p[0]), vs = q.map(p => p[1]), u0 = Math.min(...us), u1 = Math.max(...us), v0 = Math.min(...vs), v1 = Math.max(...vs);
+  const [l, r, t, b] = compTrim(), s = Math.max((u1 - u0)/(COMP.sky.W - l - r), (v1 - v0)/(COMP.sky.H - t - b));
+  const u = (u0 + u1)/2 - (l - r)/2*s, v = (v0 + v1)/2 - (t - b)/2*s;
+  return {cx: (c*u - n*v)/W, cy: (n*u + c*v)/H, scale: s*COMP.sky.W/W, rotation};
+}
+const compStart = () => compCut() ? compFill(0) : compDefault();
 function compFrame(){     // the crop, the size of the saved picture and its pixels per photo pixel, as composite.output_frame
   const {W, H} = COMP.photo, b = COMP.box && COMP.box.width === W && COMP.box.height === H ? COMP.box : {x:0, y:0, w:W, h:H};
   const k = COMP.long > 0 ? Math.min(1, COMP.long/Math.max(b.w, b.h)) : 1;
@@ -1576,30 +1609,37 @@ function compMip(list, want){     // the smallest halved copy that is still at l
   }
   return list[i];
 }
-function compLit(){       // the photo's preview with its brightness, warmth and saturation
-  const L = COMP.light, key = JSON.stringify([L, COMP.photo.path]);
-  if (COMP.lit && COMP.lit.key === key) return COMP.lit.mips;
-  const P = COMP.photo;
-  if (L.brightness === 0 && L.warmth === 0 && L.saturation === 1){ COMP.lit = {key, mips: [P.base]}; return COMP.lit.mips; }
-  if (!P.px) P.px = P.base.getContext('2d').getImageData(0, 0, P.base.width, P.base.height).data;
-  const px = P.px, out = new ImageData(P.base.width, P.base.height), o = out.data;
-  const b = L.brightness, sat = L.saturation, lut = [0.25, 0.02, -0.25].map(k => {
-    const t = new Float32Array(256);
+function compLuts(L){
+  return [0.25, 0.02, -0.25].map(k => {
+    const t = new Float32Array(256), b = L.brightness;
     for (let i = 0; i < 256; i++){
       let v = clampN(i/255*(1 + k*L.warmth), 0, 1);
       if (b < 0) v *= Math.pow(2, 1.6*b); else if (b > 0) v = 1 - Math.pow(1 - v, 1 + 1.5*b);
       t[i] = v*255;
     }
     return t; });
-  const [lr, lg, lb] = lut;
+}
+function compRelight(src, dst, x, y, w, h){     // the light, on one rectangle of src into the same place of dst
+  const px = src.getContext('2d').getImageData(x, y, w, h).data, out = new ImageData(w, h), o = out.data;
+  const sat = COMP.light.saturation, [lr, lg, lb] = compLuts(COMP.light);
   for (let j = 0; j < px.length; j += 4){
     let r = lr[px[j]], g = lg[px[j+1]], u = lb[px[j+2]];
     if (sat !== 1){ const y = 0.2126*r + 0.7152*g + 0.0722*u; r = y + (r-y)*sat; g = y + (g-y)*sat; u = y + (u-y)*sat; }
     o[j] = r; o[j+1] = g; o[j+2] = u; o[j+3] = 255;      // the array rounds and clamps
   }
-  const c = document.createElement('canvas'); c.width = P.base.width; c.height = P.base.height;
-  c.getContext('2d').putImageData(out, 0, 0);
-  COMP.lit = {key, mips: [c]}; return COMP.lit.mips;
+  dst.getContext('2d').putImageData(out, x, y);
+}
+// the photo's preview with its brightness, warmth and saturation; front: the copy with the cut-out's clean edges
+function compLit(front){
+  const L = COMP.light, src = front ? COMP.matte.front : COMP.photo.base, slot = front ? 'litFront' : 'lit';
+  const key = JSON.stringify([L, COMP.photo.path]);
+  if (COMP[slot] && COMP[slot].key === key && COMP[slot].src === src) return COMP[slot].mips;
+  let c = src;
+  if (L.brightness !== 0 || L.warmth !== 0 || L.saturation !== 1){
+    c = document.createElement('canvas'); c.width = src.width; c.height = src.height;
+    compRelight(src, c, 0, 0, src.width, src.height);
+  }
+  COMP[slot] = {key, src, mips: [c]}; return COMP[slot].mips;
 }
 function compLayer(want, outPerSky){     // the sky picture with its soft edge, `want` pixels wide or a little more
   const src = compMip(COMP.sky.mips, want), w = src.width, h = src.height, soft = compSoft();
@@ -1622,14 +1662,32 @@ function compPaint(g, s, ox, oy, dpr, before){
   const {W, H} = COMP.photo;
   g.save(); g.beginPath(); g.rect(ox, oy, W*s, H*s); g.clip();
   g.imageSmoothingEnabled = true; g.imageSmoothingQuality = 'high';
-  g.drawImage(before ? COMP.photo.base : compMip(compLit(), W*s*dpr), ox, oy, W*s, H*s);
+  g.drawImage(before ? COMP.photo.base : compMip(compLit(false), W*s*dpr), ox, oy, W*s, H*s);
   if (!before && COMP.sky){
     const k = compScale(), per = k*s*dpr, cv = compLayer(COMP.sky.W*per, per);
-    g.globalCompositeOperation = 'screen';
-    g.translate(ox + COMP.place.cx*W*s, oy + COMP.place.cy*H*s); g.rotate(COMP.place.rotation*Math.PI/180);
-    g.drawImage(cv, -COMP.sky.W*k*s/2, -COMP.sky.H*k*s/2, COMP.sky.W*k*s, COMP.sky.H*k*s);
+    const lay = h => { h.translate(ox + COMP.place.cx*W*s, oy + COMP.place.cy*H*s); h.rotate(COMP.place.rotation*Math.PI/180);
+      h.drawImage(cv, -COMP.sky.W*k*s/2, -COMP.sky.H*k*s/2, COMP.sky.W*k*s, COMP.sky.H*k*s); };
+    if (compCut()){
+      // where the sky picture lies: first the photo with clean edges, then the sky minus what the photo keeps
+      // (where no sky picture comes, the photo stays as taken)
+      for (const clean of [true, false]){
+        const [t, h] = compSheet(g);
+        h.imageSmoothingEnabled = true; h.imageSmoothingQuality = 'high';
+        h.save(); lay(h); h.restore();
+        h.globalCompositeOperation = clean ? 'source-in' : 'destination-out';
+        h.drawImage(clean ? compMip(compLit(true), W*s*dpr) : COMP.matte.live, ox, oy, W*s, H*s);
+        g.save(); g.setTransform(1,0,0,1,0,0); g.drawImage(t, 0, 0); g.restore();
+      }
+    } else { g.globalCompositeOperation = 'screen'; lay(g); }
   }
   g.restore();
+}
+function compSheet(g){     // an empty sheet the size of g's canvas, drawn on in the same coordinates
+  const t = COMP.sheet || (COMP.sheet = document.createElement('canvas'));
+  if (t.width !== g.canvas.width || t.height !== g.canvas.height){ t.width = g.canvas.width; t.height = g.canvas.height; }
+  const h = t.getContext('2d'); h.setTransform(1,0,0,1,0,0); h.globalCompositeOperation = 'source-over'; h.clearRect(0, 0, t.width, t.height);
+  h.setTransform(g.getTransform());
+  return [t, h];
 }
 // the saved picture, made from the previews at w x h (its frame: compFrame)
 function compRender(w, h, box){
@@ -1670,9 +1728,25 @@ function compDraw(){
   g.setTransform(d,0,0,d,0,0); g.clearRect(0, 0, r.width, r.height);
   compPaint(g, v.s, v.ox, v.oy, d, COMP.before);
   const f = compFrame(), {W, H} = COMP.photo;
+  if (compCut() && $('#compShow').checked && !COMP.before){       // the sky part, tinted
+    const [t, h] = compSheet(g);
+    h.fillStyle = '#ff2fb4'; h.fillRect(v.ox, v.oy, W*v.s, H*v.s);
+    h.globalCompositeOperation = 'destination-out'; h.drawImage(COMP.matte.live, v.ox, v.oy, W*v.s, H*v.s);
+    g.save(); g.setTransform(1,0,0,1,0,0); g.globalAlpha = 0.45; g.drawImage(t, 0, 0); g.restore();
+  }
   if (f.w < W || f.h < H){       // outside the crop: dimmed
     g.fillStyle = 'rgba(0,0,0,.6)'; g.beginPath(); g.rect(v.ox, v.oy, W*v.s, H*v.s); g.rect(v.ox + f.x*v.s, v.oy + f.y*v.s, f.w*v.s, f.h*v.s); g.fill('evenodd');
     g.strokeStyle = '#fff'; g.lineWidth = 1; g.strokeRect(v.ox + f.x*v.s, v.oy + f.y*v.s, f.w*v.s, f.h*v.s);
+  }
+  if (compPainting()){       // the brush, as big as it paints; no handles to fight with
+    const m = COMP.mouse;
+    if (m && !COMP.space){
+      const r = COMP.size/2;
+      g.lineWidth = 3; g.strokeStyle = 'rgba(0,0,0,.7)'; g.beginPath(); g.arc(m[0], m[1], r, 0, 2*Math.PI); g.stroke();
+      g.lineWidth = 1.2; g.strokeStyle = '#fff'; g.beginPath(); g.arc(m[0], m[1], r, 0, 2*Math.PI); g.stroke();
+      g.fillStyle = '#fff'; g.fillRect(m[0]-1, m[1]-1, 2, 2);
+    }
+    return;
   }
   if (!COMP.sky || COMP.before) return;
   const {q, top, turn} = compHandles();
@@ -1690,12 +1764,27 @@ const COMP_NUM = [['compSize', p => p.scale*100, v => ({scale: clampN(v/100, 0.0
   ['compY', p => p.cy*100, v => ({cy: clampN(v/100, -20, 20)}), 1]];
 const COMP_SLIDERS = [['compBright', 'brightness', 100], ['compWarm', 'warmth', 100], ['compSat', 'saturation', 100]];
 function compSync(){      // boxes, sliders, warnings
-  const ready = !!(COMP.photo && COMP.sky);
-  compDlg.querySelectorAll('[data-need]').forEach(e => e.disabled = !ready || !!COMP.saving);
+  const ready = !!(COMP.photo && COMP.sky), cut = COMP.mode === 'cut', M = COMP.matte, masked = cut && !!M && M.ready;
+  compDlg.querySelectorAll('[data-need]').forEach(e => e.disabled = !ready || !!COMP.saving || (cut && !masked));
+  compDlg.querySelectorAll('[data-cut]').forEach(e => e.disabled = !masked || !!COMP.saving);
   $('#compChoose').disabled = !!COMP.saving;
-  $('#compModes').style.display = COMP.mask ? '' : 'none';
+  $('#compModes').style.display = COMP.photo ? '' : 'none';
+  compDlg.querySelectorAll('input[name=compMode]').forEach(e => { e.checked = e.value === COMP.mode; e.disabled = !!COMP.saving; });
+  $('#compModeHint').textContent = !COMP.photo ? '' : cut
+    ? 'Cut-out replaces the photo\u2019s sky with the meteor picture. Correct the first guess with Paint.'
+    : 'Blend adds light, so the photo\u2019s own stars, clouds or daylight stay. It suits a dark, empty sky; else use Cut-out.';
+  $('#compCut').style.display = COMP.photo && cut ? '' : 'none';
+  $('#compBrushes').style.display = COMP.tool === 'paint' ? '' : 'none';
+  compDlg.querySelectorAll('input[name=compTool]').forEach(e => e.checked = e.value === COMP.tool);
+  compDlg.querySelectorAll('input[name=compBrush]').forEach(e => e.checked = e.value === COMP.brush);
+  $('#compSizeB').value = COMP.size; $('#compSizeBN').textContent = COMP.size;
+  $('#compSoftE').value = COMP.soft; $('#compSoftEN').textContent = COMP.soft;
+  $('#compUndo').disabled = !masked || !!COMP.saving || !(M.canUndo || M.pending.length);
+  $('#compRedo').disabled = !masked || !!COMP.saving || !M.canRedo;
+  $('#compFill').textContent = cut ? 'Fill the sky' : 'Fill the photo';
+  $('#compFill').title = cut ? 'Make it just big enough to cover the sky part of the photo' : 'Make it just big enough to cover the whole photo';
   $('#compPhotoName').textContent = COMP.photo ? `${COMP.photo.name} \u00b7 ${COMP.photo.W} \u00d7 ${COMP.photo.H} px` : '';
-  if (!ready){ $('#compWarn').textContent = ''; $('#compInfo').textContent = ''; $('#compOut').textContent = ''; return; }
+  if (!ready || !COMP.place){ $('#compWarn').textContent = ''; $('#compInfo').textContent = ''; $('#compOut').textContent = ''; return; }
   for (const [id, get] of COMP_NUM) if (document.activeElement !== $('#'+id)) $('#'+id).value = +get(COMP.place).toFixed(1);
   for (const [id, key, k] of COMP_SLIDERS){ $('#'+id).value = Math.round(COMP.light[key]*k); $('#'+id+'N').textContent = Math.round(COMP.light[key]*k) + (key === 'saturation' ? '%' : ''); }
   if (document.activeElement !== $('#compLong')) $('#compLong').value = COMP.long || '';
@@ -1705,11 +1794,17 @@ function compSync(){      // boxes, sliders, warnings
   $('#compCropText').textContent = f.w < COMP.photo.W || f.h < COMP.photo.H ? `${f.w} \u00d7 ${f.h} px of the photo` : 'Whole photo';
   $('#compCropReset').disabled = !COMP.box || !!COMP.saving;
   $('#compWarn').textContent = big > 1.3 ? `\u26a0 The sky picture is enlarged to ${Math.round(big*100)}%, so it will look soft. Make it smaller, or give a smaller Long side.` : '';
-  const gap = [[f.x, f.y], [f.x+f.w, f.y], [f.x, f.y+f.h], [f.x+f.w, f.y+f.h]].some(p => { const [u, w] = compToSky(p[0], p[1]); return u < -1 || w < -1 || u > COMP.sky.W+1 || w > COMP.sky.H+1; });
-  $('#compInfo').textContent = gap ? 'The sky picture does not cover the whole photo. Outside it the photo stays as it is.' : '';
+  const need = masked ? compPart().map(([x, y]) => [clampN(x, f.x, f.x+f.w), clampN(y, f.y, f.y+f.h)])
+    : [[f.x, f.y], [f.x+f.w, f.y], [f.x, f.y+f.h], [f.x+f.w, f.y+f.h]];
+  const tol = Math.max(1, 0.002*Math.max(COMP.sky.W, COMP.sky.H));
+  const [el, er, et, eb] = compTrim();
+  const gap = need.some(p => { const [u, w] = compToSky(p[0], p[1]); return u < el-tol || w < et-tol || u > COMP.sky.W-er+tol || w > COMP.sky.H-eb+tol; });
+  $('#compInfo').textContent = !gap ? '' : masked
+    ? 'The sky picture does not cover the whole sky part of the photo. Where it is missing, the photo\u2019s own sky shows.'
+    : 'The sky picture does not cover the whole photo. Outside it the photo stays as it is.';
 }
 function compChanged(change){
-  if (change) Object.assign(COMP.place, change);
+  if (change){ Object.assign(COMP.place, change); COMP.hand = true; }
   compSync(); compRedraw(); compKeep();
 }
 function compStatus(text, err){ $('#compStatus').textContent = text || ''; $('#compStatus').className = 'msg' + (err ? ' err' : ''); }
@@ -1721,7 +1816,8 @@ function compWait(){
 function compSetUp(){
   if (!COMP.photo || !COMP.sky) return;
   const s = COMP.saved, same = s && s.photo === COMP.photo.path;
-  COMP.place = same && s.place ? {...s.place} : compDefault();
+  COMP.hand = !!(same && s.place && s.hand !== false);
+  COMP.place = COMP.hand ? {...s.place} : compStart();        // placed by the app: worked out afresh
   COMP.light = {...COMP_ASSHOT, ...(s && s.light)};
   COMP.box = same && s.box && s.box.width === COMP.photo.W && s.box.height === COMP.photo.H ? s.box : null;
   COMP.layer = null; compKeep(); compSync(); compFit();
@@ -1735,8 +1831,11 @@ async function compLoadPhoto(path){
     if (COMP.token !== token || COMP.photoBusy !== path) return;
     COMP.saved = COMP.photo && COMP.place ? {light: COMP.light} : curComp();       // another photo keeps the light, not the place
     COMP.photo = {path, name: r.name, W: r.width, H: r.height, base: compCanvas(img, img.width, img.height)}; COMP.lit = null;
-    COMP.place = null;
+    COMP.place = null; COMP.matte = null;
+    const was = curComp();
+    if (was.photo === path){ COMP.mode = was.mode === 'cut' ? 'cut' : 'blend'; if (Number.isFinite(was.soft)) COMP.soft = was.soft; }
     if (COMP.sky) compSetUp(); else { compSync(); compFit(); }
+    if (COMP.mode === 'cut') compLoadMask();
   } catch(e){ if (COMP.token === token && COMP.photoBusy === path) compStatus(e.message, true); }
   finally { if (COMP.token === token && COMP.photoBusy === path){ COMP.photoBusy = ''; compWait(); } }
 }
@@ -1754,6 +1853,7 @@ async function openComp(){
   await flushSave();
   const token = {};
   Object.assign(COMP, {on:true, token, folder: cropFolder(), photo:null, sky:null, place:null, light:{...COMP_ASSHOT}, box:null, long: curComp().long || 0,
+    mode:'blend', matte:null, tool:'place', brush:'keep', size: curComp().brush || 40, soft: 20, hand:false, mouse:null, space:false,
     lit:null, layer:null, before:false, saving:false, drag:null, photoBusy:'', fingers: new Map(), view:{s:1, ox:0, oy:0}, fitted:true});
   const g = compCv.getContext('2d'); g.setTransform(1,0,0,1,0,0); g.clearRect(0, 0, compCv.width, compCv.height);
   $('#compReplace').checked = false; $('#compBar').style.width = '0'; $('#compStop').disabled = true; $('#compNotes').textContent = ''; $('#compSaveMsg').textContent = '';
@@ -1771,18 +1871,20 @@ async function openComp(){
     const img = await loadImg(r.sky.image);
     if (COMP.token !== token) return;
     COMP.sky = {W: r.sky.width, H: r.sky.height, mips: [compCanvas(img, img.width, img.height)]};
+    COMP.sky.trim = compBorders(COMP.sky.mips[0], COMP.sky.W);
     $('#compSkyState').textContent = ''; $('#compNotes').textContent = (r.notes || []).join(' ');
     if (COMP.photo) compSetUp();
   } catch(e){ if (COMP.token === token) $('#compSkyState').textContent = 'No meteor picture: ' + e.message; }
 }
 $('#btnComp').onclick = openComp;
 async function compSave(){
-  if (!COMP.photo || !COMP.sky || COMP.saving) return;
+  if (!COMP.photo || !COMP.sky || COMP.saving || (COMP.mode === 'cut' && !compCut())) return;
   const token = COMP.token; COMP.saving = true; compSync(); $('#compStop').disabled = false; $('#compSaveMsg').className = 'msg';
   $('#compSaveMsg').textContent = 'Saving\u2026';
   const f = compFrame(), {W, H} = COMP.photo, crop = f.w < W || f.h < H;
   try {
-    await api('/api/composite/save', {...COMP.body, out_dir: $('#expDir').value, photo: COMP.photo.path, place: COMP.place, light: COMP.light,
+    if (COMP.matte) await COMP.matte.chain;       // brush strokes on their way
+    await api('/api/composite/save', {...COMP.body, mode: COMP.mode, soft: COMP.soft, out_dir: $('#expDir').value, photo: COMP.photo.path, place: COMP.place, light: COMP.light,
       box: crop ? {x:f.x, y:f.y, w:f.w, h:f.h, width:W, height:H} : null, long_side: COMP.long || 0, replace: $('#compReplace').checked});
     const r = await compPoll(token, j => { $('#compBar').style.width = ((j.progress||0)*100).toFixed(0)+'%'; $('#compSaveMsg').textContent = j.message || ''; });
     if (!r) return;
@@ -1802,7 +1904,7 @@ function compClose(){
 compDlg.addEventListener('close', () => {
   const busy = !COMP.sky || COMP.saving;
   compKeep();
-  Object.assign(COMP, {on:false, token:null, photo:null, sky:null, lit:null, layer:null, drag:null, saving:false});
+  Object.assign(COMP, {on:false, token:null, photo:null, sky:null, lit:null, layer:null, drag:null, saving:false, matte:null, sheet:null});
   (busy ? api('/api/composite/cancel', {}) : Promise.resolve()).then(() => new Promise(r => setTimeout(r, busy ? 1500 : 0)))
     .then(() => { if (!COMP.on) return api('/api/composite/close', {}); }).catch(() => {});
 });
@@ -1814,7 +1916,7 @@ for (const [id, , set] of COMP_NUM) $('#'+id).addEventListener('input', () => { 
 for (const [id] of COMP_NUM) $('#'+id).addEventListener('change', () => { $('#'+id).blur(); compSync(); });
 $('#compFill').onclick = () => compChanged(compFill(COMP.place.rotation));
 $('#compTurn').onclick = () => compChanged({rotation: compWrap(COMP.place.rotation + 90)});
-$('#compReset').onclick = () => { COMP.place = compDefault(); compChanged(); compFit(); };
+$('#compReset').onclick = () => { COMP.place = compStart(); COMP.hand = false; compChanged(); compFit(); };
 for (const [id, key, k] of COMP_SLIDERS) $('#'+id).addEventListener('input', () => { COMP.light = {...COMP.light, [key]: +$('#'+id).value/k}; compChanged(); });
 $('#compNight').onclick = () => { COMP.light = {...COMP_NIGHT}; compChanged(); };
 $('#compAsShot').onclick = () => { COMP.light = {...COMP_ASSHOT}; compChanged(); };
@@ -1835,7 +1937,99 @@ $('#compCrop').onclick = () => {
     }});
 };
 $('#compCropReset').onclick = () => { COMP.box = null; compSync(); compDraw(); compKeep(); };
-// --- mouse, pen and fingers: handles turn and resize, inside the frame moves, elsewhere (or Space) moves the view
+// --- cut-out: the mask is worked out by the server (cutout.py), so that what is seen is what is saved.  Here: the
+// last answer (truth, front), and a copy with the strokes still on their way painted over it (live).
+const compPainting = () => compCut() && COMP.tool === 'paint' && !COMP.saving;
+const compSheetOf = (w, h) => { const c = document.createElement('canvas'); c.width = w; c.height = h; return c; };
+const compNewMatte = () => ({ready:false, truth:null, live:null, front:null, hull:[], canUndo:false, canRedo:false, pending:[], chain: Promise.resolve(), k:1});
+function compMask(msg, stroke){     // one request after the other, answers applied in the same order
+  const M = COMP.matte, token = COMP.token, photo = COMP.photo.path;
+  const mine = () => COMP.token === token && COMP.matte === M && COMP.photo && COMP.photo.path === photo;
+  M.chain = M.chain.then(async () => {
+    if (!mine()) return;
+    try {
+      const r = await api('/api/composite/mask', {photo, folder: COMP.folder, soft: COMP.soft, ...msg});
+      const [alpha, front] = r.rect ? await Promise.all([loadImg(r.alpha), loadImg(r.front)]) : [];
+      if (!mine()) return;
+      if (stroke) M.pending.splice(M.pending.indexOf(stroke), 1);
+      compMaskGot(M, r, alpha, front);
+      $('#compMaskState').textContent = '';
+    } catch(e){
+      if (!mine()) return;
+      if (stroke){ M.pending.splice(M.pending.indexOf(stroke), 1); compRepaint(M); }
+      $('#compMaskState').textContent = (M.ready ? 'The mask did not change: ' : 'No cut-out: ') + e.message;
+      if (!M.ready){ COMP.matte = null; COMP.mode = 'blend'; }
+      compSync(); compRedraw();
+    }
+  });
+  return M.chain;
+}
+function compMaskGot(M, r, alpha, front){
+  const first = !M.ready;
+  if (!M.truth){ M.truth = compSheetOf(r.width, r.height); M.live = compSheetOf(r.width, r.height); M.front = compSheetOf(r.width, r.height); M.k = r.width/COMP.photo.W; }
+  if (r.rect){
+    const [x, y, w, h] = r.rect;
+    for (const [c, img] of [[M.truth, alpha], [M.front, front]]){ const g = c.getContext('2d'); g.clearRect(x, y, w, h); g.drawImage(img, x, y); }
+    M.ready = true;
+    compRepaint(M, r.rect);
+    const L = COMP.litFront;      // the lit copy: only this part again
+    if (L && !first){
+      if (L.mips[0] !== M.front) compRelight(M.front, L.mips[0], x, y, w, h);
+      L.mips.length = 1;
+    } else COMP.litFront = null;
+  }
+  Object.assign(M, {hull: r.hull, canUndo: r.can_undo, canRedo: r.can_redo, seconds: r.seconds});
+  if (first && COMP.place && COMP.sky && !COMP.hand){ COMP.place = compStart(); compKeep(); }
+  compSync(); compRedraw();
+}
+function compRepaint(M, rect){     // live = truth plus the strokes not answered yet
+  if (!M.truth) return;
+  const [x, y, w, h] = rect || [0, 0, M.truth.width, M.truth.height], g = M.live.getContext('2d');
+  g.globalCompositeOperation = 'source-over'; g.clearRect(x, y, w, h); g.drawImage(M.truth, x, y, w, h, x, y, w, h);
+  for (const st of M.pending) compInk(M, st, 0);
+  compRedraw();
+}
+function compInk(M, st, from){     // a stroke as it looks at once: a hard brush; the server then follows the edges
+  const g = M.live.getContext('2d'), p = st.points, k = M.k;
+  g.globalCompositeOperation = st.keep ? 'source-over' : 'destination-out';
+  g.strokeStyle = g.fillStyle = '#000'; g.lineWidth = 2*st.radius*k; g.lineCap = 'round'; g.lineJoin = 'round';
+  const a = Math.max(0, from);
+  g.beginPath(); g.arc(p[a][0]*k, p[a][1]*k, st.radius*k, 0, 2*Math.PI); g.fill();
+  if (p.length > a + 1){ g.beginPath(); g.moveTo(p[a][0]*k, p[a][1]*k); for (let i = a + 1; i < p.length; i++) g.lineTo(p[i][0]*k, p[i][1]*k); g.stroke(); }
+  g.globalCompositeOperation = 'source-over';
+}
+function compLoadMask(){
+  if (!COMP.photo || COMP.matte) return;
+  COMP.matte = compNewMatte(); COMP.lit = null;
+  $('#compMaskState').textContent = 'Finding the sky\u2026';
+  compSync(); compMask({op:'load'});
+}
+function compSetMode(mode){
+  if (COMP.saving || !COMP.photo) return;
+  COMP.mode = mode; COMP.lit = null; COMP.layer = null;
+  if (mode === 'cut' && !COMP.matte){ compLoadMask(); compKeep(); return; }
+  if (mode === 'blend') COMP.tool = 'place';
+  if (COMP.place && !COMP.hand) COMP.place = compStart();
+  compSync(); compRedraw(); compKeep();
+}
+function compUndo(back){
+  const M = COMP.matte; if (!compCut() || COMP.saving || (back ? !(M.canUndo || M.pending.length) : !M.canRedo)) return;
+  compMask({op: back ? 'undo' : 'redo'});
+}
+function compSetBrush(size){ COMP.size = clampN(Math.round(size), 2, 200); compSync(); compRedraw(); compKeep(); }
+compDlg.querySelectorAll('input[name=compMode]').forEach(e => e.addEventListener('change', () => compSetMode(e.value)));
+compDlg.querySelectorAll('input[name=compTool]').forEach(e => e.addEventListener('change', () => { COMP.tool = e.value; compSync(); compRedraw(); compCv.style.cursor = compPainting() ? 'none' : ''; }));
+compDlg.querySelectorAll('input[name=compBrush]').forEach(e => e.addEventListener('change', () => { COMP.brush = e.value; }));
+$('#compSizeB').addEventListener('input', () => compSetBrush(+$('#compSizeB').value));
+$('#compUndo').onclick = () => compUndo(true);
+$('#compRedo').onclick = () => compUndo(false);
+$('#compGuess').onclick = () => { if (compCut()){ $('#compMaskState').textContent = 'Finding the sky\u2026'; compMask({op:'guess'}); } };
+$('#compShow').addEventListener('change', () => compRedraw());
+$('#compSoftE').addEventListener('input', () => { $('#compSoftEN').textContent = $('#compSoftE').value; });
+$('#compSoftE').addEventListener('change', () => { if (compCut()){ COMP.soft = +$('#compSoftE').value; compKeep(); compMask({op:'soft'}); } });
+
+// --- mouse, pen and fingers.  Place: handles turn and resize, inside the frame moves, elsewhere moves the view.
+// Paint: the brush.  Either way Space, the right or the middle button move the view.
 const compPos = e => { const r = compCv.getBoundingClientRect(); return [e.clientX - r.left, e.clientY - r.top]; };
 const compPic = (x, y) => [(x - COMP.view.ox)/COMP.view.s, (y - COMP.view.oy)/COMP.view.s];
 function compHit(x, y, touch){
@@ -1858,7 +2052,15 @@ compCv.addEventListener('pointerdown', e => {
   if (!COMP.photo || e.button > 2 || COMP.saving) return;
   e.preventDefault(); compCv.setPointerCapture(e.pointerId); compCv.focus({preventScroll:true});
   const [x, y] = compPos(e); COMP.fingers.set(e.pointerId, [x, y]);
-  if (COMP.fingers.size > 1){ if (COMP.drag) COMP.drag.part = 'none'; return; }
+  if (COMP.fingers.size > 1){
+    if (COMP.drag && COMP.drag.part === 'paint') compAbortStroke();      // a second finger: that was a pinch
+    if (COMP.drag) COMP.drag.part = 'none';
+    return; }
+  COMP.mouse = [x, y];
+  if (compPainting() && e.button === 0 && !COMP.space){
+    const M = COMP.matte, st = {keep: COMP.brush === 'keep', radius: COMP.size/2/COMP.view.s, points: [compPic(x, y)]};
+    M.pending.push(st); compInk(M, st, 0); COMP.drag = {part:'paint', id: e.pointerId, x, y, st, M}; compRedraw(); return;
+  }
   const h = e.button > 0 ? {part:'pan'} : compHit(x, y, e.pointerType !== 'mouse');
   const D = COMP.drag = {...h, id: e.pointerId, x, y, view: {...COMP.view}, place: COMP.place && {...COMP.place}};
   if (h.part === 'size'){       // the opposite corner stays where it is
@@ -1872,7 +2074,11 @@ compCv.addEventListener('pointerdown', e => {
 compCv.addEventListener('pointermove', e => {
   if (!COMP.photo) return;
   const [x, y] = compPos(e), was = COMP.fingers.get(e.pointerId);
-  if (!was){ compCv.style.cursor = compCursor(compHit(x, y, false)); return; }
+  COMP.mouse = [x, y];
+  if (!was){
+    if (compPainting()){ compCv.style.cursor = COMP.space ? 'grab' : 'none'; compRedraw(); }
+    else compCv.style.cursor = compCursor(compHit(x, y, false));
+    return; }
   if (COMP.fingers.size === 2){
     const other = [...COMP.fingers].find(([id]) => id !== e.pointerId)[1];
     const a = Math.hypot(was[0]-other[0], was[1]-other[1]), b = Math.hypot(x-other[0], y-other[1]);
@@ -1882,6 +2088,10 @@ compCv.addEventListener('pointermove', e => {
   COMP.fingers.set(e.pointerId, [x, y]);
   const D = COMP.drag; if (!D || D.id !== e.pointerId || D.part === 'none') return;
   const {W, H} = COMP.photo, p = compPic(x, y);
+  if (D.part === 'paint'){
+    if (Math.hypot(x - D.x, y - D.y) < 1.5) { compRedraw(); return; }
+    D.x = x; D.y = y; D.st.points.push(p); compInk(D.M, D.st, D.st.points.length - 2); compRedraw(); return;
+  }
   if (D.part === 'pan'){ compCv.style.cursor = 'grabbing'; COMP.view.ox = D.view.ox + x - D.x; COMP.view.oy = D.view.oy + y - D.y; COMP.fitted = false; compKeepView(); compRedraw(); return; }
   if (D.part === 'move') compChanged({cx: D.place.cx + (x - D.x)/COMP.view.s/W, cy: D.place.cy + (y - D.y)/COMP.view.s/H});
   else if (D.part === 'size'){
@@ -1895,10 +2105,20 @@ compCv.addEventListener('pointermove', e => {
     compChanged({rotation: compWrap(r)});
   }
 });
+function compAbortStroke(){
+  const D = COMP.drag; if (!D || D.part !== 'paint') return;
+  D.M.pending.splice(D.M.pending.indexOf(D.st), 1); D.part = 'none'; compRepaint(D.M);
+}
 ['pointerup','pointercancel','lostpointercapture'].forEach(n => compCv.addEventListener(n, e => {
   if (!COMP.fingers) return; COMP.fingers.delete(e.pointerId);
-  if (COMP.drag && COMP.drag.id === e.pointerId) COMP.drag = null;
+  const D = COMP.drag; if (!D || D.id !== e.pointerId) return;
+  if (D.part === 'paint'){
+    if (n === 'pointercancel') compAbortStroke();
+    else if (COMP.matte === D.M){ compMask({op:'stroke', points: D.st.points, radius: D.st.radius, keep: D.st.keep}, D.st); compSync(); }
+  }
+  COMP.drag = null;
 }));
+compCv.addEventListener('pointerleave', () => { if (!COMP.drag && COMP.mouse){ COMP.mouse = null; compRedraw(); } });
 compCv.addEventListener('contextmenu', e => e.preventDefault());
 compCv.addEventListener('wheel', e => {
   if (!COMP.photo) return;
@@ -1911,13 +2131,16 @@ compCv.addEventListener('gesturechange', e => { e.preventDefault(); if (!COMP.ph
 // its own keys only: nothing typed here reaches the app's shortcuts
 compDlg.addEventListener('keydown', e => {
   e.stopPropagation();
-  if (e.key === 'Escape'){ e.preventDefault(); compClose(); return; }
-  if (e.target !== compCv || !COMP.place) return;
-  if (e.key === ' '){ e.preventDefault(); COMP.space = true; compCv.style.cursor = 'grab'; return; }
+  if (e.key === 'Escape'){ e.preventDefault(); if (COMP.drag && COMP.drag.part === 'paint') compAbortStroke(); else compClose(); return; }
+  const typing = e.target.tagName === 'INPUT' && e.target.type === 'number', key = e.key.toLowerCase();
+  if (!typing && (e.metaKey || e.ctrlKey) && (key === 'z' || key === 'y')){ e.preventDefault(); compUndo(key === 'z' && !e.shiftKey); return; }
+  if (!typing && compPainting() && (e.key === '[' || e.key === ']')){ e.preventDefault(); compSetBrush(e.key === ']' ? Math.max(COMP.size + 1, COMP.size*1.25) : Math.min(COMP.size - 1, COMP.size/1.25)); return; }
+  if (e.key === ' ' && (e.target === compCv || (compPainting() && COMP.mouse))){ e.preventDefault(); COMP.space = true; compCv.style.cursor = 'grab'; compRedraw(); return; }
+  if (e.target !== compCv || !COMP.place || compPainting()) return;
   const d = {ArrowLeft:[-1,0], ArrowRight:[1,0], ArrowUp:[0,-1], ArrowDown:[0,1]}[e.key];
   if (d){ e.preventDefault(); const k = e.shiftKey ? 0.001 : 0.01; compChanged({cx: COMP.place.cx + d[0]*k, cy: COMP.place.cy + d[1]*k}); }
 });
-compDlg.addEventListener('keyup', e => { if (e.key === ' ') COMP.space = false; });
+compDlg.addEventListener('keyup', e => { if (e.key === ' ' && COMP.space){ e.preventDefault(); COMP.space = false; if (compPainting()) compCv.style.cursor = 'none'; compRedraw(); } });
 new ResizeObserver(() => { if (COMP.on && COMP.photo){ if (COMP.fitted) compFit(); else compDraw(); } }).observe($('#compStage'));
 // ---- "All meteors": every accepted meteor on the picture; tick the ones to export
 const MV = {on:false};

@@ -113,13 +113,26 @@ It changes the stretched *Base + meteors* picture only. Linear files, layers, th
 
 Press **Put it on a photo…** in the **Export** tab to lay your finished meteor picture over a completely different photo: a rock, a person, a night landscape. It needs a finished picture, so scan and review first. What goes on the photo is *Base + meteors* as **Real look** shows it: meteors you left out are left out, and finishing touches are on it.
 
-1. **Choose photo…**: JPEG, PNG, TIFF or camera raw (DNG and the like). It is turned upright by itself. **HEIC** (what iPhones save) is not supported: export it as JPEG first, which works.
-2. **Place the meteor picture.** Drag it to move it, drag a corner to resize it (its shape never changes), drag the round handle to turn it (Shift: steps of 15°). Or type **Size %**, **Turn**, **Across %** and **Down %**. **Fill the photo**, **Turn 90°** and **Reset** are shortcuts; arrow keys move it. Drag outside it, or hold Space, to move your view; scroll or pinch to zoom.
-3. **Light of the photo.** **Brightness**, **Warmth** and **Saturation** change the photo only. **Night** makes it darker and cooler; **As shot** undoes that. Hold **Before** to see the photo as it was.
-4. **Crop…** if you like, as in the Export tab.
-5. **Save picture** writes `composite.jpg` (or PNG / TIFF, your stretched format) into `stretched/` in the export folder. **Long side** makes it smaller; it is never enlarged.
+1. **Choose photo…**: JPEG, PNG, TIFF or camera raw (DNG and the like). It is turned upright by itself. **HEIC** (what iPhones save) works on a Mac; on Windows and Linux, export it as JPEG first.
+2. **Choose how to join them.** **Blend** adds light, like *Screen* in a photo editor. **Cut-out** replaces the photo's sky with the meteor picture (see below).
+3. **Place the meteor picture.** Drag it to move it, drag a corner to resize it (its shape never changes), drag the round handle to turn it (Shift: steps of 15°). Or type **Size %**, **Turn**, **Across %** and **Down %**. **Fill the photo** (in Cut-out: **Fill the sky**), **Turn 90°** and **Reset** are shortcuts; arrow keys move it. Drag outside it, or hold Space, to move your view; scroll or pinch to zoom.
+4. **Light of the photo.** **Brightness**, **Warmth** and **Saturation** change the photo only. **Night** makes it darker and cooler; **As shot** undoes that. Hold **Before** to see the photo as it was.
+5. **Crop…** if you like, as in the Export tab.
+6. **Save picture** writes `composite.jpg` (or PNG / TIFF, your stretched format) into `stretched/` in the export folder. **Long side** makes it smaller; it is never enlarged.
 
-The two are joined by **Blend** (like *Screen* in a photo editor): light is added where the meteor picture is bright. It suits photos with a **dark, empty sky**. In a daylight photo the meteors barely show, and a photo with its own stars will show two sets of stars. A warning appears when the meteor picture is enlarged so much that it looks soft.
+**Blend** adds light where the meteor picture is bright. It suits photos with a **dark, empty sky**. In a daylight photo the meteors barely show, and a photo with its own stars will show two sets of stars. A warning appears when the meteor picture is enlarged so much that it looks soft.
+
+### Cut-out
+
+Choose **Cut-out** and the app makes a first guess at which part of the photo is sky. It suits daylight photos too. Correct the guess with a brush:
+
+- **Place** moves the meteor picture, **Paint** brushes. Only one is active, so they never get in each other's way.
+- Brush **Sky** where the meteor picture should show, and **Keep photo** where the photo must stay. The edge then follows the outlines in the photo. A stroke changes nothing far from it.
+- **Brush size**: the slider, or the `[` and `]` keys. **Undo** / **Redo**: the buttons, or Cmd+Z / Shift+Cmd+Z (Ctrl on Windows).
+- While painting, move your view with a right-drag, or hold Space and drag. Zoom in for fine work.
+- **Show mask** tints the sky part. **Soft edge** softens the join. **Guess again** starts over (Undo brings your strokes back).
+
+**Fill the sky** makes the meteor picture just big enough for the sky part. Where it does not reach, the photo's own sky shows. The app remembers your cut-out for each folder and photo; **Factory reset** forgets it. Fine hair and thin branches will not be perfect.
 
 Your placing is remembered for each folder. Your photo and your other files are never changed. The saved picture says in its file information that it is a composite; the photo's own file information (place, date, camera) is not copied into it.
 
@@ -144,7 +157,7 @@ Accept/reject choices and end positions are saved automatically in a `meteor_ses
 
 ## Settings are remembered
 
-The app remembers your subs folder, master, output folder and every other choice in the window between runs. When you open a folder that has saved export settings of its own, those win. To put everything back to the defaults, open **Settings** and press **Factory reset**; your scans, decisions, foreground masks and cache are kept.
+The app remembers your subs folder, master, output folder and every other choice in the window between runs. When you open a folder that has saved export settings of its own, those win. To put everything back to the defaults, open **Settings** and press **Factory reset** (it also forgets cut-outs); your scans, decisions, foreground masks and cache are kept.
 
 ## Cache folder
 

@@ -10,6 +10,7 @@ import hashlib
 import io
 import itertools
 import json
+import math
 import re
 import os
 import sys
@@ -42,6 +43,7 @@ import align as align_mod
 import colour as colour_mod
 import meteor_view
 import composite as composite_mod
+import cutout
 import export as export_mod
 import finish as finish_mod
 
@@ -1925,6 +1927,8 @@ COMP_CANCEL = threading.Event()
 COMP_PHOTO: dict = {}                # the last photo read: {key, data}
 COMP_SKY: dict = {}                  # the last finished picture: {key, data (C, H, W) uint16, notes}
 COMP_THREAD: threading.Thread | None = None
+COMP_MATTE: dict = {}                # the cut-out being worked on: {key, m: cutout.Matte, k: preview px per photo px}
+COMP_MATTE_LOCK = threading.Lock()
 
 
 def _comp_running() -> bool:
@@ -1938,7 +1942,18 @@ class CompReq(ExportReq):
     box: dict | None = None          # the photo's crop: {x, y, w, h, width, height} in photo pixels
     long_side: int = 0               # 0: the photo's own pixels
     mode: str = "blend"
+    soft: float = 20                 # soft edge of the cut-out, 0-100
     replace: bool = False
+
+
+class MaskReq(BaseModel):
+    photo: str = ""
+    folder: str = ""
+    op: str = "load"                 # load | guess | stroke | undo | redo | soft
+    soft: float = 20
+    points: list = []                # of a brush stroke, in photo pixels
+    radius: float = 0                # photo pixels
+    keep: bool = True                # the brush: keep the photo, or sky
 
 
 class PhotoReq(BaseModel):
@@ -1966,12 +1981,89 @@ def _comp_photo(path: str) -> np.ndarray:
 def composite_photo(req: PhotoReq):
     data = _comp_photo(req.path)
     H, W = data.shape[:2]
-    im = Image.fromarray(data)
-    im.thumbnail((COMP_PREVIEW, COMP_PREVIEW), Image.LANCZOS)
+    im = _comp_small(data)
     buf = io.BytesIO()
     im.save(buf, "JPEG", quality=95, subsampling=0)
     return {"width": W, "height": H, "name": Path(req.path).name,
             "image": "data:image/jpeg;base64," + base64.b64encode(buf.getvalue()).decode()}
+
+
+def _comp_small(data: np.ndarray) -> Image.Image:
+    """The photo's preview: what the page shows and what the cut-out mask is made on."""
+    im = Image.fromarray(data)
+    im.thumbnail((COMP_PREVIEW, COMP_PREVIEW), Image.LANCZOS)
+    return im
+
+
+# ---- cut-out: which part of the photo is sky (cutout.py)
+def _matte(path: str, folder: str, soft: float) -> dict:
+    """The mask of this photo in this folder: the one in memory, else the remembered one, else a first guess.
+    Call with COMP_MATTE_LOCK held."""
+    photo = _comp_photo(path)
+    p = Path(path).expanduser()
+    key = (folder, COMP_PHOTO["key"])
+    soft = min(max(float(soft), 0.0), 100.0) / 100 if math.isfinite(soft) else 0.2
+    if COMP_MATTE.get("key") != key:
+        COMP_MATTE.clear()
+        small = np.asarray(_comp_small(photo))
+        h = cutout.load_mask(folder, p, (small.shape[1], small.shape[0]))
+        guessed = h is None
+        if guessed:
+            h = ~cutout.guess_sky(small)
+            cutout.save_mask(folder, p, h)
+        COMP_MATTE.update(key=key, m=cutout.Matte(small, h, soft), k=small.shape[1] / photo.shape[1], guessed=guessed)
+    else:
+        COMP_MATTE["m"].set_soft(soft)
+    return COMP_MATTE
+
+
+def _png_url(img: Image.Image) -> str:
+    buf = io.BytesIO()
+    img.save(buf, "PNG", compress_level=1)
+    return "data:image/png;base64," + base64.b64encode(buf.getvalue()).decode()
+
+
+@app.post("/api/composite/mask")
+def composite_mask(req: MaskReq):
+    """Look at or change the cut-out mask.  Answers with the part of the preview that changed: alpha (how much
+    of the photo stays) and front (the photo with the old sky's colour out of its edge pixels)."""
+    if req.op not in ("load", "guess", "stroke", "undo", "redo", "soft"):
+        raise HTTPException(400, "unknown operation")
+    t0 = time.time()
+    with COMP_MATTE_LOCK:
+        st = _matte(req.photo, req.folder, req.soft)
+        m, k = st["m"], st["k"]
+        rect = (0, 0, m.W, m.H)
+        if req.op == "stroke":
+            try:
+                pts = np.asarray(req.points[:20000], float).reshape(-1, 2) * k
+                rect = m.stroke(pts, float(req.radius) * k, req.keep)
+            except (TypeError, ValueError):
+                raise HTTPException(400, "That brush stroke is not valid")
+        elif req.op in ("undo", "redo"):
+            rect = m.step(req.op == "undo")
+        elif req.op == "guess":
+            rect = m.replace(~cutout.guess_sky(m.photo))
+        if req.op in ("guess", "stroke", "undo", "redo") and rect:
+            cutout.save_mask(req.folder, Path(req.photo).expanduser(), m.h)
+        out = {"width": m.W, "height": m.H, "rect": None, "can_undo": bool(m.undo_list),
+               "can_redo": bool(m.redo_list), "hull": m.hull()}
+        if rect:
+            x0, y0, x1, y1 = rect
+            alpha = np.zeros((y1 - y0, x1 - x0, 2), np.uint8)
+            alpha[..., 1] = m.keep[y0:y1, x0:x1]
+            front = Image.fromarray(np.ascontiguousarray(m.front[y0:y1, x0:x1]))
+            whole = (x1 - x0, y1 - y0) == (m.W, m.H)
+            out.update(rect=[x0, y0, x1 - x0, y1 - y0], alpha=_png_url(Image.fromarray(alpha)),
+                       front=_jpeg_url_of(front) if whole else _png_url(front))
+    out["seconds"] = round(time.time() - t0, 3)
+    return out
+
+
+def _jpeg_url_of(im: Image.Image) -> str:
+    buf = io.BytesIO()
+    im.save(buf, "JPEG", quality=95, subsampling=0)
+    return "data:image/jpeg;base64," + base64.b64encode(buf.getvalue()).decode()
 
 
 def _sky_key(req: ExportReq, frames: list[dict]) -> str:
@@ -2085,8 +2177,8 @@ def composite_save(req: CompReq):
         PH, PW = photo.shape[:2]
         place = composite_mod.normalize_place(req.place)
         light = composite_mod.normalize_light(req.light)
-        if req.mode != "blend":
-            raise export_mod.ExportError("Cut-out needs a mask")
+        if req.mode not in ("blend", "cut"):
+            raise export_mod.ExportError("Choose Blend or Cut-out")
         box = None
         if req.box:
             box, note = export_mod.resolve_crop({k: int(req.box[k]) for k in ("x", "y", "w", "h", "width", "height")},
@@ -2127,8 +2219,16 @@ def composite_save(req: CompReq):
             job.update(progress=round(start + (0.9 - start) * f, 3), message="Putting the picture together")
 
         kind = np.uint8 if o.stretched_format == "jpeg" else np.uint16
-        a = composite_mod.composite(photo, sky["data"], place, light, req.mode, None, box, max(req.long_side, 0),
-                                    dtype=kind, progress=prog)
+        front, keep, part = photo, None, None
+        if req.mode == "cut":
+            job.update(message="Cutting out the sky")
+            with COMP_MATTE_LOCK:
+                m = _matte(req.photo, req.folder, req.soft)["m"]
+                front, keep = m.full(photo, progress=lambda f: stop_check())
+                part = m.hull()
+        a = composite_mod.composite(front, sky["data"], place, light, req.mode, keep, box, max(req.long_side, 0),
+                                    dtype=kind, progress=prog, sky_part=part,
+                                    under=photo if req.mode == "cut" else None)
         stop_check()
         job.update(progress=0.92, message=f"Writing {out.name}")
         export_mod._write_stretched(out, a, o.stretched_format, o.jpeg_quality, o.compress_composites,
@@ -2158,6 +2258,8 @@ def composite_close():
     global COMP
     if not _comp_running():
         COMP = {"state": "idle"}
+        with COMP_MATTE_LOCK:
+            COMP_MATTE.clear()
         COMP_PHOTO.clear()
     return {"ok": True}
 
@@ -2508,7 +2610,10 @@ def set_prefs(req: PrefsReq):
 
 @app.post("/api/prefs/reset")
 def reset_prefs():
-    """Factory reset: forget the page settings. The cache folder setting is kept."""
+    """Factory reset: forget the page settings and the cut-out masks. The cache folder setting is kept."""
+    with COMP_MATTE_LOCK:
+        COMP_MATTE.clear()
+        cutout.forget_masks()
     d = paths.load_settings()
     d.pop("prefs", None)
     paths.save_settings(d)

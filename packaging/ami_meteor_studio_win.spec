@@ -15,7 +15,7 @@ VTUP = tuple(_v)
 hidden = (
     collect_submodules("uvicorn")            # loops/protocols/lifespan are imported by name
     + ["app", "align", "scan", "reference", "register", "session", "detect", "colour", "export", "finish", "formats", "xisf",
-       "meteor_layer", "meteor_view", "composite", "PIL.ImageCms", "paths", "raw", "rawpy", "lz4.block", "lz4.frame", "zstandard"]
+       "meteor_layer", "meteor_view", "composite", "cutout", "PIL.ImageCms", "paths", "raw", "rawpy", "lz4.block", "lz4.frame", "zstandard"]
 )
 datas = [(os.path.join(ROOT, "static"), "static")]
 binaries = []

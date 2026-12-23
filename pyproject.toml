@@ -28,7 +28,7 @@ ami-meteor = "app:main"
 ami-meteor-studio = "desktop:main"
 
 [tool.setuptools]
-py-modules = ["align", "app", "composite", "desktop", "paths", "colour", "detect", "export", "finish", "formats", "meteor_layer", "meteor_view",
+py-modules = ["align", "app", "composite", "cutout", "desktop", "paths", "colour", "detect", "export", "finish", "formats", "meteor_layer", "meteor_view",
               "raw", "reference", "register", "scan", "session", "xisf"]
 packages = ["static"]
 

@@ -13,7 +13,7 @@ rotation  degrees, clockwise
 
 mask (optional): (h, w) over the whole upright photo, any resolution, 1 = keep the photo, 0 = sky.
 mode "blend": screen, with the sky held back where the mask keeps the photo.
-mode "cut": the sky replaces the photo where the mask says sky.
+mode "cut": the sky replaces the photo where the mask says sky.  cutout.py makes that mask.
 
 The page does the same sums on its preview (COMP in static/index.html): change both together.
 """
@@ -21,6 +21,10 @@ from __future__ import annotations
 
 import io
 import math
+import os
+import subprocess
+import sys
+import tempfile
 from pathlib import Path
 
 import numpy as np
@@ -28,11 +32,13 @@ from PIL import Image, ImageOps
 
 import raw
 from finish import LUMA
+from paths import cache_dir
 
 PHOTO_EXTS = {".jpg", ".jpeg", ".png", ".tif", ".tiff"} | raw.RAW_EXTS
 HEIC_EXTS = {".heic", ".heif"}
-HEIC_TEXT = ("HEIC photos (as iPhones save them) are not supported. Export the photo as JPEG "
+HEIC_TEXT = ("This HEIC photo (as iPhones save them) cannot be read here. Export the photo as JPEG "
              "(in Photos: File > Export) and choose that: it works.")
+SIPS = "/usr/bin/sips"  # macOS: reads HEIC
 NOTE = ("Composite: a photo and a meteor picture put together by AMI Meteor Studio. "
         "It is not a single exposure.")
 FEATHER = 0.18          # soft edge of the sky picture, as a share of its shorter side
@@ -50,7 +56,7 @@ def load_photo(path) -> np.ndarray:
     with open(p, "rb") as f:
         head = f.read(12)
     if ext in HEIC_EXTS or (head[4:8] == b"ftyp" and head[8:12] in (b"heic", b"heix", b"mif1", b"msf1", b"hevc")):
-        raise ValueError(HEIC_TEXT)
+        return _load_heic(p)
     if ext not in PHOTO_EXTS:
         raise ValueError("Choose a JPEG, PNG, TIFF or camera raw photo (DNG and the like).")
     try:
@@ -65,6 +71,30 @@ def load_photo(path) -> np.ndarray:
         raise
     except Exception as e:  # noqa: BLE001  damaged, or a kind Pillow cannot read
         raise ValueError(f"Cannot read this photo ({type(e).__name__}: {e})") from e
+
+
+def _load_heic(p: Path) -> np.ndarray:
+    """On a Mac the system's own sips makes a lossless copy in the cache folder (it keeps the colour profile and
+    the rotation tag), which is read and removed.  Elsewhere, or if that fails: say so."""
+    if sys.platform != "darwin" or not os.path.isfile(SIPS):
+        raise ValueError(HEIC_TEXT)
+    tmp = None
+    try:
+        folder = cache_dir() / "heic"
+        folder.mkdir(parents=True, exist_ok=True)
+        fd, tmp = tempfile.mkstemp(prefix="sips_", suffix=".png", dir=folder)
+        os.close(fd)
+        subprocess.run([SIPS, "-s", "format", "png", str(p.resolve()), "--out", tmp], check=True, timeout=60,
+                       stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        with Image.open(tmp) as f:
+            f.load()
+            im = ImageOps.exif_transpose(f)
+        return _to_srgb(im)
+    except Exception as e:  # noqa: BLE001  not a picture, too slow, no room
+        raise ValueError(HEIC_TEXT) from e
+    finally:
+        if tmp:
+            Path(tmp).unlink(missing_ok=True)
 
 
 def _to_srgb(im: Image.Image) -> np.ndarray:
@@ -143,7 +173,7 @@ def normalize_place(place: dict) -> dict:
 class Geometry:
     """Where the sky picture (sw x sh) lies on a photo (pw x ph)."""
 
-    def __init__(self, place: dict, photo_wh: tuple, sky_wh: tuple):
+    def __init__(self, place: dict, photo_wh: tuple, sky_wh: tuple, sky_part: list | None = None):
         p = normalize_place(place)
         self.pw, self.ph = photo_wh
         self.sw, self.sh = sky_wh
@@ -156,7 +186,9 @@ class Geometry:
         self.A = np.array([[cos, sin], [-sin, cos]], float) / self.s
         self.b = np.array([self.sw / 2, self.sh / 2]) - self.A @ (cx, cy)
         # how far the photo reaches beyond each side of the sky picture, in sky pixels
-        q = np.array([[0, 0], [self.pw, 0], [0, self.ph], [self.pw, self.ph]], float) @ self.A.T + self.b
+        # (in a cut-out: only the sky part of the photo counts; sky_part = its corners as shares of the photo)
+        corners = [[0, 0], [1, 0], [0, 1], [1, 1]] if sky_part is None or not len(sky_part) else sky_part
+        q = (np.array(corners, float) * (self.pw, self.ph)) @ self.A.T + self.b
         beyond = (-q[:, 0].min(), q[:, 0].max() - self.sw, -q[:, 1].min(), q[:, 1].max() - self.sh)
         f = FEATHER * min(self.sw, self.sh)
         # a soft edge only where the sky picture's side lies inside the photo, growing with how far inside
@@ -186,7 +218,7 @@ def output_frame(photo_wh: tuple, box: tuple | None, long_side: int = 0) -> tupl
 # ======================================================================================
 def composite(photo: np.ndarray, sky: np.ndarray, place: dict, light: dict | None = None, mode: str = "blend",
               mask: np.ndarray | None = None, box: tuple | None = None, long_side: int = 0,
-              dtype=np.float32, block: int = BLOCK, progress=None) -> np.ndarray:
+              dtype=np.float32, block: int = BLOCK, progress=None, sky_part: list | None = None, under: np.ndarray | None = None) -> np.ndarray:
     """photo: (H, W, 3) uint8.  sky: (3 or 1, h, w), float in 0..1 or uint16.  box: (x, y, w, h) of the
     photo to keep.  Returns (3, out_h, out_w) as float32 0..1, or uint8 / uint16 if asked.
     progress(fraction) is called between blocks and may raise to stop."""
@@ -198,7 +230,7 @@ def composite(photo: np.ndarray, sky: np.ndarray, place: dict, light: dict | Non
     say = progress or (lambda f: None)
     ph, pw = photo.shape[:2]
     C, sh, sw = sky.shape
-    g = Geometry(place, (pw, ph), (sw, sh))
+    g = Geometry(place, (pw, ph), (sw, sh), sky_part)
     (bx, by, bw, bh), (ow, oh), k = output_frame((pw, ph), box, long_side)
     src_box = (bx, by, min(bx + ow / k, pw), min(by + oh / k, ph))
     say(0.0)
@@ -208,6 +240,10 @@ def composite(photo: np.ndarray, sky: np.ndarray, place: dict, light: dict | Non
         small = photo[by:by + bh, bx:bx + bw]
     else:
         small = np.asarray(Image.fromarray(photo).resize((ow, oh), Image.LANCZOS, box=src_box))
+    # cut-out: `photo` has clean edges, `under` is the photo as taken; that one shows where no sky picture comes
+    if under is not None:
+        under = (under[by:by + bh, bx:bx + bw] if (ow, oh) == (bw, bh)
+                 else np.asarray(Image.fromarray(under).resize((ow, oh), Image.LANCZOS, box=src_box)))
     keep = None
     if mask is not None:
         m = np.asarray(mask, np.float32)
@@ -248,6 +284,13 @@ def composite(photo: np.ndarray, sky: np.ndarray, place: dict, light: dict | Non
         base = small[y0:y0 + n].transpose(2, 0, 1).astype(np.float32)
         base *= np.float32(1 / 255.0)
         apply_light(base, light)
+        if under is not None and (a < 1).any():
+            own = under[y0:y0 + n].transpose(2, 0, 1).astype(np.float32)
+            own *= np.float32(1 / 255.0)
+            apply_light(own, light)
+            base -= own
+            base *= a
+            base += own
         if keep is not None:
             a *= np.clip(1 - keep[y0:y0 + n], 0.0, 1.0)
         if a.any():
