@@ -77,10 +77,11 @@ Limits: the picture must show the same stars as the frames (the same part of the
 
 ## Crop
 
-In **Export**, press **Crop…** to cut the exported pictures to a box. The window shows the picture the finished one is based on (your base picture if you gave one, else the one from your scan) with the meteors marked. Drag the box, a side or a corner; drag outside to draw a new one. Shapes: *Free*, *Original*, *3:2*, *16:9*, *4:5* and *Square*, and a button to swap portrait and landscape. A warning appears when a meteor is cut or falls outside. **Trim edges** cuts away empty borders; if the app lined your subs up, also the edges that only a few subs cover. Arrow keys move the box by 1% (Shift: 1 pixel), Enter applies, Esc cancels.
+In **Export**, press **Crop…** to cut the stretched pictures to a box. The window shows the picture the finished one is based on (your base picture if you gave one, else the one from your scan) with the meteors marked. Drag the box, a side or a corner; drag outside to draw a new one. Shapes: *Free*, *Original*, *3:2*, *16:9*, *4:5* and *Square*, and a button to swap portrait and landscape. A warning appears when a meteor is cut or falls outside. **Trim edges** cuts away empty borders; if the app lined your subs up, also the edges that only a few subs cover. Arrow keys move the box by 1% (Shift: 1 pixel), Enter applies, Esc cancels.
 
-- The crop is applied to *Base + meteors*, the clean master, the meteors combined, the layers, the mask and the lined-up subs. The meteor sheet and the CSV list stay as they are (their positions are in full-picture pixels). The brightness of a picture does not change with the crop.
-- Cropped linear files **do not fit a full-size master**. Tick **Crop the finished picture only** to crop just the stretched *Base + meteors* and keep everything else full size.
+- The crop is for the **stretched** pictures: *Base + meteors*, the clean master, the meteors combined, the layers and the lined-up subs. They are all cut to the same box, so they still fit on top of each other. The brightness of a picture does not change with the crop.
+- **Linear files and the mask stay full size**, so they fit a full-size master. Tick **Crop the linear files too** to cut them to the same box as well.
+- The meteor sheet and the CSV list are never cropped (their positions are in full-picture pixels).
 - If your base picture has its own size or framing, the box belongs to that picture: only *Base + meteors* is cropped.
 - A meteor outside the box still gets its layer and lined-up sub, so the set is complete.
 - The crop is remembered for each folder. It is never applied to your own files.

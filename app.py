@@ -1460,7 +1460,7 @@ def _export_run(req: ExportReq, opts: dict, ref: np.ndarray | None, fits: dict |
             try:
                 # the crop is remembered by the page (per folder), so that Factory reset clears it
                 sess.set_settings(export={**{k: v for k, v in res["options"].items()
-                                             if k not in ("overwrite", "crop", "crop_finished_only")},
+                                             if k not in ("overwrite", "crop", "crop_linear")},
                                           "out_dir": str(req.out_dir)})
             except Exception as e:
                 print("session settings failed:", e)
@@ -1642,7 +1642,7 @@ def crop_view(req: ExportReq):
         blank &= src[c] <= limit
     trim = export_mod.trim_box(blank, None if own else _covered((fh, fw)), cell=max(1, -(-max(H, W) // 1400)))
     return {"image": "data:image/jpeg;base64," + base64.b64encode(buf.getvalue()).decode(),
-            "width": int(W), "height": int(H), "lines": lines, "own": own, "name": name, "note": note,
+            "width": int(W), "height": int(H), "lines": lines, "own": own, "stretched": bool(al is not None and al.stretched), "name": name, "note": note,
             "trim": dict(zip("xywh", trim)) if trim else None}
 
 

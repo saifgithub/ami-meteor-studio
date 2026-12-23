@@ -321,9 +321,9 @@ kbd{font-family:var(--mono);font-size:10px;border:1px solid var(--line);border-r
           <div class="row" title="The picture the meteors are added onto for Base + meteors: your stacked master, your finished picture (any size, cropped or rotated, even a stretched JPEG/PNG: the meteors are lined up to it by its stars), or one chosen sub. Empty: the set's median reference"><input type="text" id="expBase" style="flex:1" placeholder="your finished picture, master or a sub (empty = the set's median reference)"><button id="btnBaseBrowse" title="Choose your stacked master as the base">Browse</button><button id="btnBaseSub" title="Use the sub-frame open in the viewer as the base instead of a master">Selected sub</button></div>
           <div class="msg" id="baseMsg" title="Any picture of the same sky works: another size, cropped, rotated, even a stretched JPEG or PNG. The meteors are lined up to it by its stars."></div>
         </div>
-        <div class="row" id="cropRow"><button id="btnCrop" title="Draw a box on the picture: the exported pictures are cut to it. Your files are not changed">Crop&hellip;</button><span class="hint" id="cropText" style="flex:1">Full picture</span><button id="btnCropReset" title="Back to the full picture" disabled>Reset</button></div>
-        <div id="cropOnlyRow" style="display:none;margin:0 0 6px"><label title="Cut only the stretched Base + meteors picture"><input type="checkbox" id="expCropOnly"> Crop the finished picture only</label>
-          <div class="hint">Keeps the other files full size, so they still fit a full-size master.</div></div>
+        <div class="row" id="cropRow"><button id="btnCrop" title="Draw a box on the picture: the stretched pictures are cut to it. Your files are not changed">Crop&hellip;</button><span class="hint" id="cropText" style="flex:1">Full picture</span><button id="btnCropReset" title="Back to the full picture" disabled>Reset</button></div>
+        <div id="cropLinRow" style="display:none;margin:0 0 6px"><label title="Off: only the stretched pictures are cropped. On: the linear files and the mask are cut to the same box"><input type="checkbox" id="expCropLin"> Crop the linear files too</label>
+          <div class="hint">Leave this off if you will use them with a full-size master.</div></div>
         <input type="hidden" id="expCrops">
         <details open><summary title="How the stretched pictures are brightened. The viewer can preview it live (Display > Stretch > Export stretch).">Shared stretch</summary>
           <div class="row" title="Black point on a 16-bit scale, whole numbers 0 to 65535 (0 to 255 would be far too coarse: in linear astro data the sky sits around 1% of full scale, a few hundred on this scale). One number is used for all channels; three separated by commas are R, G, B. Empty = automatic."><label>Black (0-65535)</label><input type="text" id="expBlack" style="width:130px" placeholder="auto"><button id="btnBlackPick" title="Click an empty patch of sky in the image to set the black point from it (Esc cancels)">Pick</button><button id="btnStrAuto" title="Automatic black point, sky brightness 20%">Auto</button></div>
@@ -478,7 +478,7 @@ kbd{font-family:var(--mono);font-size:10px;border:1px solid var(--line);border-r
       <li><b>Export.</b> Choose the output folder and what you want: <b>Finished picture</b>, <b>For editing</b> or <b>Everything</b> (single items are under <b>Advanced</b>). The base picture can be your master or a <i>Selected sub</i>. Set the <b>Shared stretch</b>: <i>Black</i> (use <i>Pick</i> on an empty patch of sky) and the <i>Sky brightness</i> slider; the viewer shows the result live. Then <b>Export all frames</b>.</li>
     </ol>
     <h4>Crop</h4>
-    <p style="margin:4px 0">In <b>Export</b>, press <b>Crop&hellip;</b> and drag the box, its sides or corners. Pick a shape if you like, or press <b>Trim edges</b> to cut away empty borders. Arrow keys move the box (with Shift: 1 pixel), <kbd>Enter</kbd> applies, <kbd>Esc</kbd> cancels. The exported pictures are cut to the box; your own files are not changed. Cropped linear files do not fit a full-size master: tick <b>Crop the finished picture only</b> to keep the other files full size.</p>
+    <p style="margin:4px 0">In <b>Export</b>, press <b>Crop&hellip;</b> and drag the box, its sides or corners. Pick a shape if you like, or press <b>Trim edges</b> to cut away empty borders. Arrow keys move the box (with Shift: 1 pixel), <kbd>Enter</kbd> applies, <kbd>Esc</kbd> cancels. The stretched pictures are cut to the box; your own files are not changed. Linear files stay full size, so they fit a full-size master: tick <b>Crop the linear files too</b> if you want them cut as well.</p>
     <h4>What the files are</h4>
     <ul>
       <li><b>Meteor layers</b>: one meteor-only picture per sub, on black.</li>
@@ -1020,7 +1020,7 @@ function expOptions(){
   for (const [k,id] of Object.entries(EXP_VAL)){ const e = $('#'+id); o[k] = e.type==='number' ? +e.value : e.value; }
   const cr = curCrop();
   o.crop = cr ? {x:cr.x, y:cr.y, w:cr.w, h:cr.h, width:cr.width, height:cr.height} : null;
-  o.crop_finished_only = !!(cr && cr.only);
+  o.crop_linear = !!(cr && cr.linear);
   o.black = parseBlack(); o.stretch = +$('#expStrength').value || null; o.sky = skyLegacy ? null : skyFrac(); o.overwrite = $('#expOver').checked;
   return o;
 }
@@ -1192,12 +1192,13 @@ function renderCrop(){
   $('#cropText').textContent = c ? `${c.w} \u00d7 ${c.h} px, ${pct(c.w*c.h, c.width*c.height)} of the picture` : 'Full picture';
   $('#btnCropReset').disabled = !c;
   $('#btnCrop').disabled = !(st.batch && st.batch.reference);
-  const others = ['oMeteors','oClean','oLayers','oRegMet','oRegAll','oMask'].some(id => $('#'+id).checked) || ($('#oBase').checked && $('#oLinear').checked);
-  $('#cropOnlyRow').style.display = c && others ? '' : 'none';
-  $('#expCropOnly').checked = !!(c && c.only);
+  const lin = $('#oMask').checked || ($('#oLinear').checked && ['oBase','oMeteors','oClean','oLayers','oRegMet','oRegAll'].some(id => $('#'+id).checked));
+  $('#cropLinRow').style.display = c && !c.nolin && lin ? '' : 'none';
+  $('#expCropLin').checked = !!(c && c.linear);
 }
 const pct = (a, b) => { const p = 100*a/b; return (p > 99 && a < b ? 99 : Math.max(1, Math.round(p))) + '%'; };
-$('#expCropOnly').addEventListener('change', () => { const c = curCrop(); if (c) saveCrop({...c, only: $('#expCropOnly').checked}); refreshEst(); });
+// on input, which comes before change: the export section's own change handler redraws this tick from what is saved
+$('#expCropLin').addEventListener('input', () => { const c = curCrop(); if (c) saveCrop({...c, linear: $('#expCropLin').checked}); refreshEst(); });
 $('#btnCropReset').onclick = () => { saveCrop(null); refreshEst(); };
 
 const CR = {on:false};            // box, in the picture's own pixels: CR.x, y, w, h; picture size CR.W, CR.H
@@ -1337,7 +1338,7 @@ $('#cropFull').onclick = () => { if (!CR.img) return; setShape('free'); CR.swap 
 function cropApply(){
   if (!CR.img) return;
   const b = intBox();
-  saveCrop(b.w >= CR.W && b.h >= CR.H ? null : {...b, width: CR.W, height: CR.H, only: !!(curCrop() || {}).only,
+  saveCrop(b.w >= CR.W && b.h >= CR.H ? null : {...b, width: CR.W, height: CR.H, linear: !!(curCrop() || {}).linear, nolin: CR.nolin,
     shape: document.querySelector('input[name=cropShape]:checked').value, swap: !!CR.swap});
   cropDlg.close(); refreshEst();
 }
@@ -1373,7 +1374,7 @@ $('#btnCrop').onclick = async () => {
     const r = await api('/api/crop_view', {frames: expFrames(fr), out_dir: $('#expDir').value, folder: st.sess ? st.sess.folder : '', options: expOptions()});
     const img = new Image(); img.src = r.image; await img.decode();
     if (!CR.on || CR.token !== token) return;
-    Object.assign(CR, {img, W: r.width, H: r.height, lines: r.lines, trim: r.trim});
+    Object.assign(CR, {img, W: r.width, H: r.height, lines: r.lines, trim: r.trim, nolin: !!(r.own && r.stretched)});   // no linear file to crop then
     const c = curCrop(), same = c && c.width === r.width && c.height === r.height;
     Object.assign(CR, same ? {x:c.x, y:c.y, w:c.w, h:c.h, swap: !!c.swap} : {x:0, y:0, w:r.width, h:r.height});
     if (same && c.shape) setShape(c.shape);
@@ -2296,7 +2297,7 @@ function showSettings(d){
 }
 // ---- remembered settings: every box, tick and choice on the page is kept across restarts.
 // Kept on the server (the desktop window keeps no browser storage). A folder's own saved export settings still win when it is opened.
-const PREF_SKIP = new Set(['expCropOnly','fbPath','askVal','savePath','saveOver','maskPath','cacheDir','cacheMove','expOver','batchForce','remImg',
+const PREF_SKIP = new Set(['expCropLin','fbPath','askVal','savePath','saveOver','maskPath','cacheDir','cacheMove','expOver','batchForce','remImg',
   'expBlack','expStrength','fgOn','fgMargin','cMode','cGain','cSat','cSm','cCore']);   // dialogs, one-off ticks, per-data and per-meteor values
 const prefEls = () => [...document.querySelectorAll('input[id], select[id]')].filter(e => !PREF_SKIP.has(e.id) && !e.closest('#settings'));
 let prefTimer = null, prefReady = false;

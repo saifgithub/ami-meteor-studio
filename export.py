@@ -129,7 +129,7 @@ class ExportOptions:
     # crop, when writing only: {x, y, w, h, width, height}, in pixels of the picture it was drawn on
     # (width x height). None = the full picture.
     crop: dict | None = None
-    crop_finished_only: bool = False     # crop the stretched base + meteors only
+    crop_linear: bool = False            # crop the linear files and the mask too (else only stretched pictures)
 
     @classmethod
     def from_dict(cls, d: dict | "ExportOptions" | None) -> "ExportOptions":
@@ -153,7 +153,7 @@ class ExportOptions:
             o.crop = {k: int(round(float(o.crop[k]))) for k in ("x", "y", "w", "h", "width", "height")} if o.crop else None
         except (KeyError, TypeError, ValueError, OverflowError):
             raise ExportError("The crop is not valid: set it again with the Crop button")
-        o.crop_finished_only = bool(o.crop_finished_only)
+        o.crop_linear = bool(o.crop_linear)
         return o
 
     def to_dict(self) -> dict:
@@ -212,12 +212,13 @@ def resolve_crop(crop: dict | None, hw: tuple) -> tuple[tuple | None, str | None
 
 
 def _crop_boxes(opts: "ExportOptions", frame_hw: tuple, own_hw: tuple | None) -> dict:
-    """Which box applies to which files: all (every picture in the frames' geometry), base_lin and
-    base_st (base + meteors).  own_hw: size of a base picture that has its own size or framing."""
+    """Which box applies to which files: st and lin (stretched / linear pictures in the frames'
+    geometry), base_st and base_lin (base + meteors).  Linear files stay full size unless crop_linear,
+    so that they fit a full-size master.  own_hw: size of a base picture with its own size or framing."""
     box, note = resolve_crop(opts.crop, own_hw or frame_hw)
-    whole = None if (own_hw or opts.crop_finished_only) else box
-    return {"box": box, "note": note, "own": bool(own_hw), "size": tuple(own_hw or frame_hw), "all": whole,
-            "base_lin": None if opts.crop_finished_only else box, "base_st": box}
+    lin = box if opts.crop_linear else None
+    return {"box": box, "note": note, "own": bool(own_hw), "size": tuple(own_hw or frame_hw),
+            "st": None if own_hw else box, "lin": None if own_hw else lin, "base_st": box, "base_lin": lin}
 
 
 def _inside_share(s: dict, box: tuple | None, M=None) -> float:
@@ -247,10 +248,14 @@ def _crop_notes(boxes: dict, frames: list[dict], lay: dict, opts: "ExportOptions
     box = boxes["box"]
     if box is None:
         return notes
-    base = bool((lay["base_st"] and boxes["base_st"]) or (lay["base_lin"] and boxes["base_lin"]))
-    if boxes["all"] is None and not base:
-        notes.append("Nothing is cropped: this export has no " +
-                     ("stretched " if opts.crop_finished_only else "") + "Base + meteors picture for the crop.")
+    sets = opts.layers or lay["reg"]
+    some = sets or opts.meteors_composite or lay["clean"]
+    if not (lay["base_st"] or (lay["base_lin"] and boxes["base_lin"]) or (boxes["st"] and opts.stretched and some)
+            or (boxes["lin"] and ((opts.linear and some) or opts.mask))):
+        notes.append("Nothing is cropped: " + (
+            "the crop was drawn on your base picture, and this export has no Base + meteors to crop."
+            if boxes["own"] and not lay["base_lin"] else
+            "the crop is for stretched pictures and this export has none. Tick 'Crop the linear files too' to crop these."))
         return notes
     if boxes["own"]:
         notes.append("The crop was drawn on your base picture, which has its own size or framing: only "
@@ -260,7 +265,7 @@ def _crop_notes(boxes: dict, frames: list[dict], lay: dict, opts: "ExportOptions
     streaks = [s for f in frames for s in _accepted(f)]
     out = sum(1 for s in streaks if _inside_share(s, box, M) <= 0)
     if out:
-        kept = (opts.layers or lay["reg"]) and boxes["all"] is not None
+        kept = sets and ((boxes["st"] and opts.stretched) or (boxes["lin"] and opts.linear))
         notes.append(f"{out} of {len(streaks)} meteor(s) fall outside the crop" +
                      (": their layers and lined-up subs are still written, so the set is complete." if kept else "."))
     return notes
@@ -522,33 +527,36 @@ def estimate_export(frames: list[dict], options, out_dir: str | Path | None = No
         b = boxes and boxes[key]
         return b[2] * b[3] if b else px
 
-    box = boxes and boxes["all"]
-    px_all = area("all")
+    def trails(key: str) -> list[float]:
+        b = boxes and boxes[key]
+        return [sum(_capsule_area(s, opts, (H, W)) * _inside_share(s, b) for s in _accepted(f)) for f in fr]
+
+    px_st, px_lin = area("st"), area("lin")
     OVER = 512 * 1024
-    areas = [sum(_capsule_area(s, opts, (H, W)) * _inside_share(s, box) for s in _accepted(f)) for f in fr]
-    union = min(sum(areas), px_all)
+    areas_st, areas_lin = trails("st"), trails("lin")
+    union_st, union_lin = min(sum(areas_st), px_st), min(sum(areas_lin), px_lin)
 
     def lin_size(area_px: float, channels: int, compressed: bool) -> float:
         if not compressed:
-            return channels * px_all * 4 + 8192
+            return channels * px_lin * 4 + 8192
         return area_px * channels * 4 * _ZIP_FLOAT + OVER
 
     def full_lin(bits: int = 32, n_px: int | None = None) -> float:
         z = (_ZIP_FULL if bits == 32 else _ZIP_16) if opts.compress_composites else 1.0
-        return C * (px_all if n_px is None else n_px) * 4 * bits / 32 * z + 8192
+        return C * (px_lin if n_px is None else n_px) * 4 * bits / 32 * z + 8192
 
     sfmt = opts.stretched_format
     grey = 0.45 if C == 1 else 1.0
 
     def pic_full(n_px: int | None = None) -> float:
         z = 0.95 if sfmt == "tiff16" and opts.compress_composites else 1.0
-        return (px_all if n_px is None else n_px) * _PIC_BPP[sfmt] * grey * z
+        return (px_st if n_px is None else n_px) * _PIC_BPP[sfmt] * grey * z
 
     def pic_black(area_px: float) -> float:
         if sfmt == "tiff16" and not opts.compress_composites:
             return pic_full()
         bg = 0.01 if sfmt == "tiff16" else _PIC_BPP_BLACK[sfmt]
-        return px_all * bg * grey + area_px * _PIC_BPP[sfmt] * grey
+        return px_st * bg * grey + area_px * _PIC_BPP[sfmt] * grey
 
     items: list[tuple[str, float]] = []
     n_lin = 0
@@ -567,14 +575,14 @@ def estimate_export(frames: list[dict], options, out_dir: str | Path | None = No
             add("Clean master (stretched)", pic_full())
     if opts.layers:
         if opts.linear:
-            add(f"{n} meteor layer(s) (linear)", sum(lin_size(a, C, opts.compress_layers) for a in areas), n, True)
+            add(f"{n} meteor layer(s) (linear)", sum(lin_size(a, C, opts.compress_layers) for a in areas_lin), n, True)
         if opts.stretched:
-            add(f"{n} meteor layer(s) (stretched)", sum(pic_black(a) for a in areas))
+            add(f"{n} meteor layer(s) (stretched)", sum(pic_black(a) for a in areas_st))
     if opts.meteors_composite:
         if opts.linear:
-            add("Meteors combined (linear)", lin_size(union, C, opts.compress_composites), 1, True)
+            add("Meteors combined (linear)", lin_size(union_lin, C, opts.compress_composites), 1, True)
         if opts.stretched:
-            add("Meteors combined (stretched)", pic_black(union))
+            add("Meteors combined (stretched)", pic_black(union_st))
     if L["base_lin"]:
         add("Base + meteors (linear)", full_lin(32, area("base_lin")), 1, True)
     if L["base_st"]:
@@ -585,7 +593,7 @@ def estimate_export(frames: list[dict], options, out_dir: str | Path | None = No
     if L["reg_st"]:
         add(f"{nr} lined-up sub(s) (stretched)", nr * pic_full())
     if opts.mask:
-        add("Mask", lin_size(union, 1, opts.compress_composites), 1, True)
+        add("Mask", lin_size(union_lin, 1, opts.compress_composites), 1, True)
     if opts.sheet:
         add("Meteor sheet", min(0.1e6 + 0.08e6 * sum(len(_accepted(f)) for f in fr), 40e6))
     if opts.csv or opts.recipe:
@@ -772,7 +780,7 @@ def _recipe(opts: ExportOptions, summary: dict, files: dict[str, str], stretch: 
           if summary.get("align_note") else []),
         *([f"NOTE: the linear files in this export are CROPPED to {summary['cropped']}. They do not fit a full-size",
            "master: crop your master to the same box first (PixInsight: DynamicCrop or Crop), or export again",
-           "with 'Crop the finished picture only' ticked.", ""] if summary.get("cropped") else []),
+           "with 'Crop the linear files too' off.", ""] if summary.get("cropped") else []),
         "1. Base + meteors (linear)",
         "   Open the base image and meteors_combined (same registration and size), then run PixelMath on the base",
         "   with 'Create new image' ticked, Rescale OFF, Truncate OFF (or Rescale result off and truncation to",
@@ -1027,12 +1035,12 @@ def run_export(frames: list[dict], reference: np.ndarray | tuple | None, out_dir
     # --- crop: applied only as each file is written, everything is worked out on the full picture ----
     warped = al is not None and not al.aligned        # a base picture with its own size or framing
     boxes = _crop_boxes(opts, (H, W), tuple(al.base_shape[-2:]) if warped else None) if opts.crop else None
-    box_all = boxes and boxes["all"]
+    box_pic = boxes and boxes["st"]               # stretched pictures
     box_lin = boxes and boxes["base_lin"]
     box_st = boxes and boxes["base_st"]
     if boxes:
         notes += _crop_notes(boxes, frames, lay, opts, al.M() if warped else None)
-    cut = {"box": box_all, "size": (H, W)}
+    cut = {"box": boxes and boxes["lin"], "size": (H, W)}       # linear files
 
     # --- loop ---------------------------------------------------------------------------------
     files: list[dict] = []
@@ -1065,7 +1073,7 @@ def run_export(frames: list[dict], reference: np.ndarray | tuple | None, out_dir
 
     def stretched_file(kind: str, p: Path, arr: np.ndarray, black):
         # stretched in full, then cut: blocks of the same size as without a crop, so no extra memory
-        st = _view(arcsinh_stretch(arr, black, stretch["stretch"], gains=stretch.get("gains")), box_all)
+        st = _view(arcsinh_stretch(arr, black, stretch["stretch"], gains=stretch.get("gains")), box_pic)
         _write_stretched(p, st, opts.stretched_format, opts.jpeg_quality, opts.compress_composites)
         note(kind, p)
 
@@ -1273,7 +1281,7 @@ def run_export(frames: list[dict], reference: np.ndarray | tuple | None, out_dir
                 if _is_cancelled(cancel):
                     raise ExportCancelled
                 # meteors have no sky: black 0, same stretch strength as everything else
-                st = _view(arcsinh_stretch(combo, 0.0, stretch["stretch"], gains=stretch.get("gains")), box_all)
+                st = _view(arcsinh_stretch(combo, 0.0, stretch["stretch"], gains=stretch.get("gains")), box_pic)
                 p = out_dir / "stretched" / ("meteors_combined" + STRETCH_EXT[opts.stretched_format])
                 _write_stretched(p, st, opts.stretched_format, opts.jpeg_quality, lc)
                 note("meteors_combined_stretched", p)
@@ -1358,8 +1366,8 @@ def run_export(frames: list[dict], reference: np.ndarray | tuple | None, out_dir
             note("sheet", p)
         summary_partial = {"frames": n_ok, "meteors": len(all_streaks), "base": base_label or (f"({ref_label}, not a file)" if ref_label else ""),
                            "align_note": (al.summary() if al is not None and (al.stretched or not al.aligned) else "")}
-        boxed = box_all or (box_lin if lay["base_lin"] else None)
-        if boxed and opts.linear:
+        boxed = cut["box"] or (box_lin if lay["base_lin"] else None)
+        if boxed and (opts.linear or opts.mask):
             summary_partial["cropped"] = f"x={boxed[0]} y={boxed[1]}, {boxed[2]} x {boxed[3]} px"
         if opts.recipe:
             p = ex / "pixelmath_recipe.txt"
