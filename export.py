@@ -871,6 +871,74 @@ def _frame_time(frame: dict, kws: list[FITSKeyword]) -> str:
     return ""
 
 
+def meteor_sub_layer(data: np.ndarray, reference_f: np.ndarray, m: dict | None, streaks: list[dict],
+                     opts: "ExportOptions", colour_ref: np.ndarray | None, colour_on: bool,
+                     calib: list | None = None) -> tuple:
+    """One sub's meteor layer as the export writes it: sub minus (fitted) reference inside the trails, then the
+    colour settings.  m: the scan's master fit of this sub.  Returns (layer, colour info, gains log entry).
+    calib: a list that keeps this sub's colour calibration between calls (it depends only on the pixels)."""
+    C, H, W = data.shape
+    lines = [_line(s) for s in streaks]
+    ref_f = reference_f
+    if m and m.get("scale") and len(m["scale"]) == C:
+        a = np.asarray(m["scale"], np.float32)[:, None, None]
+        b = np.asarray(m.get("offset") or [0.0] * C, np.float32)[:, None, None]
+        ref_f = np.where(reference_f != 0, a * reference_f + b, 0).astype(np.float32)
+    layer = meteor_layer(data, ref_f, lines, opts.pad, opts.extend, opts.feather)
+    ref_f = None
+    gains = log = None
+    cmeta: dict[str, Any] = {"mode": opts.colour_mode}
+    need_cal = colour_on and any((s.get("colour_mode") or opts.colour_mode) != "none" for s in streaks)
+    if need_cal:
+        try:
+            if calib:
+                g = calib[0]
+            else:
+                g = colour_gains(data, colour_ref)
+                if calib is not None:
+                    calib.append(g)
+        except Exception as e:
+            g = None
+            log = f"failed: {type(e).__name__}: {e}"
+        if g is None:
+            log = log or "not enough stars to calibrate: colour calibration skipped"
+        else:
+            gains = g["gains"]
+            cmeta.update(gains=[round(x, 5) for x in gains], stars=g["stars"], rms=round(g["rms"], 5))
+            log = cmeta["gains"]
+        layer = apply_adjustments(layer, streaks, frame=data, gains=gains, global_mode=opts.colour_mode,
+                                  pad=opts.pad, extend=opts.extend, feather=opts.feather)
+    return layer, cmeta, log
+
+
+def shared_stretch(sb: np.ndarray, opts: "ExportOptions", C: int) -> dict:
+    """The one stretch of an export, judged on `sb` (the base picture or the reference)."""
+    neu = neutralize_params(sb) if opts.neutral else None
+    auto = auto_stretch_params(sb, neutral=neu)
+    black = opts.black
+    if black is None:
+        black = auto["black"]
+    elif np.isscalar(black):
+        black = [float(black)] * C
+    black = [float(b) for b in black]
+    if len(black) == 1 and C > 1:
+        black = black * C
+    s = float(opts.stretch) if opts.stretch else auto["stretch"]
+    return {"black": black, "stretch": s, "neutral": bool(neu),
+            "gains": neu["gains"] if neu else None,
+            "neutral_source": f"{neu['stars']} stars" if neu and neu["source"] == "stars" else "the sky only",
+            "sky": neu["sky"] if neu else None}
+
+
+def screen_blend(st: np.ndarray, pic: np.ndarray) -> np.ndarray:
+    """1 - (1 - st) * (1 - pic), worked out in `st`; `pic` is inverted in place."""
+    np.subtract(1.0, st, out=st)
+    np.subtract(1.0, pic, out=pic)
+    st *= pic
+    np.subtract(1.0, st, out=st)
+    return st
+
+
 def run_export(frames: list[dict], reference: np.ndarray | tuple | None, out_dir: str | Path,
                options: Any, session=None, progress: Callable[[float, str], None] | None = None,
                cancel=None, fits: dict | None = None, ref_for: Callable[[dict], np.ndarray] | None = None,
@@ -1010,24 +1078,10 @@ def run_export(frames: list[dict], reference: np.ndarray | tuple | None, out_dir
     stretch: dict = {}
     if need_stretch:
         sb = base_arr if base_arr is not None else stretch_ref()
-        neu = neutralize_params(sb) if opts.neutral else None
-        auto = auto_stretch_params(sb, neutral=neu)
+        stretch = shared_stretch(sb, opts, C)
         del sb
-        black = opts.black
-        if black is None:
-            black = auto["black"]
-        elif np.isscalar(black):
-            black = [float(black)] * C
-        black = [float(b) for b in black]
-        if len(black) == 1 and C > 1:
-            black = black * C
-        s = float(opts.stretch) if opts.stretch else auto["stretch"]
-        stretch = {"black": black, "stretch": s, "neutral": bool(neu),
-                   "gains": neu["gains"] if neu else None,
-                   "neutral_source": f"{neu['stars']} stars" if neu and neu["source"] == "stars" else "the sky only",
-                   "sky": neu["sky"] if neu else None,
-                   "source": "user" if (opts.black is not None or opts.stretch) else
-                             "auto from " + ("the base image" if base_arr is not reference else "the reference")}
+        stretch["source"] = "user" if (opts.black is not None or opts.stretch) else \
+            "auto from " + ("the base image" if base_arr is not reference else "the reference")
     colour_on = opts.colour_mode != "none" or any(s.get("colour_mode") not in (None, "", "none")
                                                   for f in frames for s in _accepted(f))
     colour_ref = base_arr
@@ -1174,31 +1228,10 @@ def run_export(frames: list[dict], reference: np.ndarray | tuple | None, out_dir
                 write_registered(name, data, kws, streaks, _frame_time(fr, kws))
             template_kws = template_kws or kws
             lines = [_line(s) for s in streaks]
-            ref_f = reference_f
             m = (fits or {}).get(name) or (fits or {}).get(str(fr["path"]))
-            if m and m.get("scale") and len(m["scale"]) == C:
-                a = np.asarray(m["scale"], np.float32)[:, None, None]
-                b = np.asarray(m.get("offset") or [0.0] * C, np.float32)[:, None, None]
-                ref_f = np.where(reference_f != 0, a * reference_f + b, 0).astype(np.float32)
-            layer = meteor_layer(data, ref_f, lines, opts.pad, opts.extend, opts.feather)
-            ref_f = None
-            gains = None
-            cmeta: dict[str, Any] = {"mode": opts.colour_mode}
-            need_cal = colour_on and any((s.get("colour_mode") or opts.colour_mode) != "none" for s in streaks)
-            if need_cal:
-                try:
-                    g = colour_gains(data, colour_ref)
-                except Exception as e:
-                    g = None
-                    gains_log[name] = f"failed: {type(e).__name__}: {e}"
-                if g is None:
-                    gains_log.setdefault(name, "not enough stars to calibrate: colour calibration skipped")
-                else:
-                    gains = g["gains"]
-                    cmeta.update(gains=[round(x, 5) for x in gains], stars=g["stars"], rms=round(g["rms"], 5))
-                    gains_log[name] = cmeta["gains"]
-                layer = apply_adjustments(layer, streaks, frame=data, gains=gains, global_mode=opts.colour_mode,
-                                          pad=opts.pad, extend=opts.extend, feather=opts.feather)
+            layer, cmeta, log = meteor_sub_layer(data, reference_f, m, streaks, opts, colour_ref, colour_on)
+            if log is not None:
+                gains_log[name] = log
             settings = [{"id": s.get("id"), **describe_settings(s, opts.colour_mode)} for s in streaks]
             cmeta["streaks"] = settings
             colour_all += [{"frame": name, **x} for x in settings]
@@ -1313,11 +1346,8 @@ def run_export(frames: list[dict], reference: np.ndarray | tuple | None, out_dir
                     prog(0.93, "Blending the meteors onto the base picture")
                     st = arcsinh_stretch(total, 0.0, stretch["stretch"], gains=stretch.get("gains"))
                     del total
-                    np.subtract(1.0, st, out=st)
-                    np.subtract(1.0, pic, out=pic)
-                    st *= pic
-                    np.subtract(1.0, st, out=st)
-                    total = st
+                    total = screen_blend(st, pic)
+                    st = total
                 else:
                     total += pic
                     if opts.linear:

@@ -59,6 +59,22 @@ aside{background:var(--panel);overflow:auto;border-right:1px solid var(--line)}
 #cropWait{position:absolute;inset:0;display:flex;align-items:center;justify-content:center;text-align:center;padding:12px;color:var(--dim);pointer-events:none}
 .cropinfo{display:flex;flex-wrap:wrap;gap:4px 14px;padding:6px 12px 0;min-height:24px}#cropWarn{color:var(--cand)}
 .cropfoot{display:flex;flex-wrap:wrap;gap:6px;padding:8px 12px 10px}
+#metDlg{width:min(1300px,96vw);height:92vh;max-width:96vw;max-height:92vh;padding:0}
+#metDlg[open]{display:flex;flex-direction:column;overflow:auto}
+#metDlg .seg{flex:0 1 240px;margin:4px 0}
+#metCount{margin-left:auto;font-weight:600}
+.metbody{flex:1 1 0;min-height:420px;display:grid;grid-template-columns:minmax(0,1fr) 320px;grid-template-rows:minmax(0,1fr);gap:8px;margin:0 12px}
+#metStage{position:relative;min-height:0;background:#050607;border:1px solid var(--line);border-radius:4px;overflow:hidden}
+#metCv{position:absolute;inset:0;width:100%;height:100%;touch-action:none;user-select:none;cursor:grab}
+#metWait{position:absolute;inset:0;display:flex;align-items:center;justify-content:center;text-align:center;padding:12px;color:var(--dim);pointer-events:none}
+#metList{min-height:0;overflow:auto;border:1px solid var(--line);border-radius:4px;font-size:12px;outline:none}
+.cropfoot button:disabled,.croptools button:disabled{opacity:.45;cursor:default}
+.mr{display:grid;grid-template-columns:auto minmax(0,1fr) auto;gap:8px;align-items:center;padding:5px 10px;border-bottom:1px solid #20242b;cursor:pointer}
+.mr.hov{background:var(--panel2)}.mr.sel{background:#14303b}.mr input{margin:0;width:16px;height:16px;cursor:pointer}
+.mr .nm{font-family:var(--mono);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.mr .m{font-family:var(--mono);font-size:11px;color:var(--dim);text-align:right;white-space:nowrap}.mr div .m{text-align:left}
+.mr.out .nm,.mr.out .m{opacity:.45}
+@media (max-width:800px){.metbody{min-height:520px;grid-template-columns:minmax(0,1fr);grid-template-rows:minmax(260px,3fr) minmax(160px,2fr)}}
 .expgrp{margin:8px 0}.expgrp b{display:block;font-size:11px;color:var(--dim);font-weight:600;margin-bottom:2px}.expgrp label{display:block;color:var(--dim);margin:2px 0}
 .outlist div{display:flex;justify-content:space-between;gap:8px}
 #expBar{height:100%;width:0;background:var(--accent)}
@@ -260,6 +276,7 @@ kbd{font-family:var(--mono);font-size:10px;border:1px solid var(--line);border-r
         <canvas id="profCv" title="Brightness along the selected streak. Put the ends (dashed lines) where the curve drops into the shaded noise band (±2 sigma); outside that it is only noise."></canvas>
       </div>
       <div class="sortrow"><label>Sort</label><select class="sortSel" title="Order the list by time of capture or by score (brightness, length and fit to the radiant)"><option value="time">time</option><option value="score">score</option></select></div>
+      <div class="sec"><div class="row" style="margin:0"><button id="btnMet2" style="flex:1" title="See every meteor of the folder on one picture and choose which ones to export" disabled>All meteors&hellip;</button></div></div>
       <div id="list" title="Streaks in this frame: click one to select it, tick to accept or reject"></div>
       <details class="sec" id="remDet"><summary title="Paint accepted streaks out of the image, for a single sub or a stack that kept a trail">Remove streaks from this image</summary>
         <div class="hint">Replaces pixels under accepted streaks with local background and matching noise, for single subs or a stack that kept a trail. Anything underneath, stars included, is replaced too.</div>
@@ -321,6 +338,7 @@ kbd{font-family:var(--mono);font-size:10px;border:1px solid var(--line);border-r
           <div class="row" title="The picture the meteors are added onto for Base + meteors: your stacked master, your finished picture (any size, cropped or rotated, even a stretched JPEG/PNG: the meteors are lined up to it by its stars), or one chosen sub. Empty: the set's median reference"><input type="text" id="expBase" style="flex:1" placeholder="your finished picture, master or a sub (empty = the set's median reference)"><button id="btnBaseBrowse" title="Choose your stacked master as the base">Browse</button><button id="btnBaseSub" title="Use the sub-frame open in the viewer as the base instead of a master">Selected sub</button></div>
           <div class="msg" id="baseMsg" title="Any picture of the same sky works: another size, cropped, rotated, even a stretched JPEG or PNG. The meteors are lined up to it by its stars."></div>
         </div>
+        <div class="row"><button id="btnMet" title="See every meteor on your picture and choose which ones to export" disabled>All meteors&hellip;</button><span class="hint" id="metLeft" style="flex:1"></span></div>
         <div class="row" id="cropRow"><button id="btnCrop" title="Draw a box on the picture: the stretched pictures are cut to it. Your files are not changed">Crop&hellip;</button><span class="hint" id="cropText" style="flex:1">Full picture</span><button id="btnCropReset" title="Back to the full picture" disabled>Reset</button></div>
         <div id="cropLinRow" style="display:none;margin:0 0 6px"><label title="Off: only the stretched pictures are cropped. On: the linear files and the mask are cut to the same box"><input type="checkbox" id="expCropLin"> Crop the linear files too</label>
           <div class="hint">Leave this off if you will use them with a full-size master.</div></div>
@@ -437,6 +455,25 @@ kbd{font-family:var(--mono);font-size:10px;border:1px solid var(--line);border-r
   <div class="cropfoot"><button id="cropTrim" title="Cut away the empty edges">Trim edges</button><button id="cropFull" title="Back to the full picture">Reset</button><span style="flex:1"></span><button id="cropCancel" title="Close and keep the crop as it was (Esc)">Cancel</button><button class="primary" id="cropApply" title="Use this crop (Enter)">Apply</button></div>
 </dialog>
 
+<dialog id="metDlg" aria-label="All meteors">
+  <div class="crophead"><h2>All meteors</h2><span class="hint" id="metName"></span></div>
+  <div class="croptools">
+    <div class="seg" role="radiogroup" aria-label="How to show the meteors">
+      <label title="Where each meteor is"><input type="radio" name="metMode" value="lines" checked><span>Lines</span></label>
+      <label title="The meteors blended in as the export will write them"><input type="radio" name="metMode" value="real"><span>Real look</span></label>
+    </div>
+    <button id="metFit" title="Show the whole picture">Fit</button>
+    <span class="hint" id="metStatus"></span>
+    <span id="metCount"></span>
+  </div>
+  <div class="metbody">
+    <div id="metStage"><canvas id="metCv" aria-label="Picture with the meteors. Click a meteor to leave it out or take it in. Scroll to zoom, drag to move."></canvas><div id="metWait">Loading the picture&hellip;</div></div>
+    <div id="metList" tabindex="0" aria-label="Meteors. Up and Down move, Space ticks or unticks."></div>
+  </div>
+  <div class="cropinfo"><span class="hint">Click a meteor or its tick to leave it out of the export. Scroll to zoom, drag to move.</span><span id="metNote" style="color:var(--cand)"></span></div>
+  <div class="cropfoot"><button id="metAll" title="Export every meteor">All</button><button id="metNone" title="Leave every meteor out of the export">None</button><button id="metOpen" title="Open the sub of the selected meteor" disabled>Open sub</button><span style="flex:1"></span><button class="primary" id="metClose" title="Close (Esc). Your choices are already saved">Close</button></div>
+</dialog>
+
 <dialog id="ask" style="width:520px">
   <div class="sec"><h3 id="askTitle"></h3><div id="askText" class="hint" style="display:none;margin-top:6px;font-size:13px;line-height:1.45"></div><div class="row" id="askRow" style="margin-top:6px"><input type="text" id="askVal" style="flex:1"><button id="askBrowse" title="Choose a folder">Browse</button></div></div>
   <div class="sec" style="display:flex;justify-content:flex-end;gap:6px;border:0"><button class="primary" id="askOk">OK</button><button id="askAlt" style="display:none">Alt</button><button id="askCancel">Cancel</button></div>
@@ -479,6 +516,8 @@ kbd{font-family:var(--mono);font-size:10px;border:1px solid var(--line);border-r
     </ol>
     <h4>Crop</h4>
     <p style="margin:4px 0">In <b>Export</b>, press <b>Crop&hellip;</b> and drag the box, its sides or corners. Pick a shape if you like, or press <b>Trim edges</b> to cut away empty borders. Arrow keys move the box (with Shift: 1 pixel), <kbd>Enter</kbd> applies, <kbd>Esc</kbd> cancels. The stretched pictures are cut to the box; your own files are not changed. Linear files stay full size, so they fit a full-size master: tick <b>Crop the linear files too</b> if you want them cut as well.</p>
+    <h4>All meteors</h4>
+    <p style="margin:4px 0">In <b>Export</b> or <b>Meteors</b>, press <b>All meteors&hellip;</b> to see every accepted meteor on your picture. Click a meteor, or its tick in the list, to leave it out of the export; click again to take it back. It stays accepted, and your choice is remembered for the folder. <b>Real look</b> shows the meteors as the export will write them. Scroll or pinch to zoom, drag to move, <b>Fit</b> to see it all. <kbd>&uarr;</kbd><kbd>&darr;</kbd> move in the list, <kbd>Space</kbd> ticks, <kbd>Esc</kbd> closes. <b>Open sub</b> takes you to that sub.</p>
     <h4>What the files are</h4>
     <ul>
       <li><b>Meteor layers</b>: one meteor-only picture per sub, on black.</li>
@@ -696,7 +735,7 @@ function renderFrames(){
     st.pendingStreaks = f.streaks.map(t => ({...t}));
     openPath(f.path);
   });
-  renderSession(); renderCrop();
+  renderSession(); renderCrop(); renderLeft();
 }
 function renderSession(){
   const S_ = st.sess;
@@ -804,15 +843,21 @@ function queueSave(){
   if (!folder){ setSaveInd('Not saved: open this folder in the Batch tab to keep edits', 'bad'); return; }
   saveSnap = {folder, name: curName(), streaks: JSON.parse(JSON.stringify(st.streaks))};
   const f = curFrame(); if (f){ f.edited = true; }
+  // a left-out meteor that is now rejected or deleted starts included if it comes back: say so at once
+  const kept = f && f.left_out ? f.left_out.filter(id => st.streaks.some(t => t.id === id && t.accepted)) : null;
+  const dropped = !!kept && kept.length < f.left_out.length;
+  if (dropped){ f.left_out = kept; renderLeft(); }
   setSaveInd('Unsaved…', 'pend');
-  clearTimeout(saveTimer); saveTimer = setTimeout(flushSave, 500);
+  clearTimeout(saveTimer); saveTimer = setTimeout(flushSave, dropped ? 0 : 500);
 }
 async function flushSave(){
   clearTimeout(saveTimer);
   if (!saveSnap) return;
   const snap = saveSnap; saveSnap = null;
   try {
-    await api('/api/session/frame', snap);
+    const r = await api('/api/session/frame', snap);
+    const f = st.batch && (st.batch.frames || []).find(x => x.name === snap.name);
+    if (f && r.left_out){ f.left_out = r.left_out; renderLeft(); }
     if (!saveSnap) setSaveInd('Saved ' + new Date().toLocaleTimeString(), 'ok');
   } catch(e){ if (!saveSnap) saveSnap = snap; setSaveInd('Save failed: ' + e.message, 'bad'); }
 }
@@ -1086,7 +1131,14 @@ function syncBaseOpt(){
   $('#oBaseLbl').title = off ? 'Off for a rolling-median scan: the subs are not registered and there is no master, so there is no common picture to add the meteors to. Export the layers and the meteors combined, or give a base file to turn it on.' : '';
   $('#oBaseLbl').style.opacity = off ? 0.45 : '';
 }
-function refreshEst(){ syncBaseOpt(); applyChoice(); renderCrop(); clearTimeout(estTimer); estTimer = setTimeout(doEst, 300); }
+function renderLeft(){
+  const fr = (st.batch && st.batch.frames) || [];
+  const n = fr.reduce((a, f) => a + (f.left_out || []).length, 0);
+  $('#metLeft').textContent = n ? `${n} meteor${n === 1 ? '' : 's'} left out` : '';
+  const off = !(st.batch && st.batch.reference && st.batch.state !== 'running' && st.sess && fr.some(f => f.accepted));
+  $('#btnMet').disabled = $('#btnMet2').disabled = off;
+}
+function refreshEst(){ syncBaseOpt(); applyChoice(); renderCrop(); renderLeft(); clearTimeout(estTimer); estTimer = setTimeout(doEst, 300); }
 async function doEst(){
   const fr = st.batch && st.batch.frames ? st.batch.frames.filter(f => f.accepted) : [];
   if (!fr.length){ $('#expEst').textContent = ''; $('#expList').innerHTML = ''; return; }
@@ -1094,7 +1146,7 @@ async function doEst(){
     const r = await api('/api/export_estimate', {frames: expFrames(fr), out_dir: $('#expDir').value, folder: st.sess ? st.sess.folder : '', options: expOptions()});
     lastEst = r;
     $('#expList').innerHTML = r.breakdown.map(b => `<div><span>${esc(b.name)}</span><span>${gb(b.bytes)}</span></div>`).join('') +
-      (r.notes || []).map(n => `<div style="color:#f2a33e">${esc(n)}</div>`).join('');
+      (r.message ? [r.message] : []).concat(r.notes || []).map(n => `<div style="color:#f2a33e">${esc(n)}</div>`).join('');
     $('#expEst').innerHTML = `${r.files} files, about <b>${gb(r.bytes_estimate)}</b>, ${gb(r.free_bytes)} free` +
       (!r.ok ? ' <span style="color:#f2766b">not enough space</span>' : r.warn ? ' <span style="color:#f2a33e">more than 80% of the free space</span>' : '') +
       (r.clashes ? ` <span style="color:#f2a33e">· ${r.clashes} file(s) already exist</span>` : '');
@@ -1384,6 +1436,261 @@ $('#btnCrop').onclick = async () => {
     $('#cropWait').style.display = 'none'; ready(true); $('#cropTrim').disabled = !r.trim; cropDraw();
   } catch(e){ if (CR.token === token) $('#cropWait').textContent = e.message; }
 };
+// ---- "All meteors": every accepted meteor on the picture; tick the ones to export
+const MV = {on:false};
+const metDlg = $('#metDlg'), metCv = $('#metCv'), metList = $('#metList');
+const metColor = n => getComputedStyle(document.documentElement).getPropertyValue(n).trim();
+function metFitView(){
+  const r = metCv.getBoundingClientRect(), m = 14;
+  const s = Math.max(1e-6, Math.min((r.width - 2*m)/MV.W, (r.height - 2*m)/MV.H));
+  MV.view = {s, ox: (r.width - MV.W*s)/2, oy: (r.height - MV.H*s)/2}; MV.fitted = true; metDraw();
+}
+function metZoom(k, px, py){      // keeps the point under the pointer
+  const r = metCv.getBoundingClientRect(), v = MV.view;
+  const min = Math.min((r.width - 28)/MV.W, (r.height - 28)/MV.H), s = clampN(v.s*k, min, Math.max(8, min));
+  k = s/v.s; MV.view = {s, ox: px - (px - v.ox)*k, oy: py - (py - v.oy)*k}; MV.fitted = false; metKeep(); metDraw();
+}
+function metKeep(){      // never lose the picture off the edge
+  const r = metCv.getBoundingClientRect(), v = MV.view;
+  v.ox = clampN(v.ox, r.width/2 - MV.W*v.s, r.width/2); v.oy = clampN(v.oy, r.height/2 - MV.H*v.s, r.height/2);
+}
+const metScreen = m => { const v = MV.view, l = m.line; return [v.ox + l[0]*v.s, v.oy + l[1]*v.s, v.ox + l[2]*v.s, v.oy + l[3]*v.s]; };
+function metDraw(){
+  if (!MV.on || !MV.img) return;
+  const r = metCv.getBoundingClientRect(), d = devicePixelRatio || 1, g = metCv.getContext('2d'), v = MV.view;
+  metCv.width = Math.round(r.width*d); metCv.height = Math.round(r.height*d); g.setTransform(d,0,0,d,0,0);
+  const real = MV.mode === 'real' && MV.look, img = real ? MV.look : MV.img;
+  g.imageSmoothingEnabled = v.s*MV.W < img.width*2;
+  g.drawImage(img, v.ox, v.oy, MV.W*v.s, MV.H*v.s);
+  const c = curCrop();
+  if (c && c.width === MV.W && c.height === MV.H){
+    g.strokeStyle = 'rgba(255,255,255,.75)'; g.lineWidth = 1; g.setLineDash([3,3]);
+    g.strokeRect(v.ox + c.x*v.s, v.oy + c.y*v.s, c.w*v.s, c.h*v.s);
+  }
+  g.lineCap = 'round';
+  const accent = metColor('--accent'), hi = metColor('--sel');
+  const line = (a, col, w, dash) => { g.strokeStyle = col; g.lineWidth = w; g.setLineDash(dash || []); g.beginPath(); g.moveTo(a[0], a[1]); g.lineTo(a[2], a[3]); g.stroke(); };
+  const lit = i => i === MV.sel || i === MV.hover;
+  if (!real) MV.meteors.forEach((m, i) => { if (!lit(i)) line(metScreen(m), m.included ? accent : 'rgba(200,200,200,.6)', m.included ? 2 : 1.5, m.included ? [] : [5,5]); });
+  MV.meteors.forEach((m, i) => {
+    if (!lit(i)) return;
+    const a = metScreen(m), dx = a[2]-a[0], dy = a[3]-a[1], L = Math.hypot(dx, dy) || 1;
+    if (!real){ line(a, hi, 4, m.included ? [] : [6,6]); return; }
+    const nx = -dy/L*9, ny = dx/L*9;          // beside the meteor, so it stays in view
+    for (const k of [-1, 1]) line([a[0]+k*nx, a[1]+k*ny, a[2]+k*nx, a[3]+k*ny], hi, 1.5, m.included ? [] : [5,5]);
+  });
+  g.setLineDash([]);
+}
+function metDist(m, px, py){
+  const a = metScreen(m), dx = a[2]-a[0], dy = a[3]-a[1];
+  const t = clampN(((px-a[0])*dx + (py-a[1])*dy) / (dx*dx + dy*dy || 1), 0, 1);
+  return Math.hypot(px - a[0] - t*dx, py - a[1] - t*dy);
+}
+function metHit(px, py, touch){
+  let best = -1, bd = touch ? 26 : 14;
+  MV.meteors.forEach((m, i) => { const d = metDist(m, px, py); if (d <= bd){ bd = d; best = i; } });
+  return best;
+}
+const metRow = i => metList.children[i];
+function metRowClass(i){ const e = metRow(i); if (!e) return; const m = MV.meteors[i];
+  e.className = 'mr' + (m.included ? '' : ' out') + (i === MV.sel ? ' sel' : '') + (i === MV.hover ? ' hov' : ''); e.firstElementChild.checked = m.included; }
+function metHover(i){ if (i === MV.hover) return; const old = MV.hover; MV.hover = i; metRowClass(old); metRowClass(i); metDraw(); }
+function metSelect(i, show){
+  const old = MV.sel; MV.sel = i; metRowClass(old); metRowClass(i);
+  $('#metOpen').disabled = i < 0;
+  if (i >= 0){
+    metRow(i).scrollIntoView({block:'nearest'});
+    if (show && !MV.fitted){        // zoomed in: bring it into view
+      const r = metCv.getBoundingClientRect(), a = metScreen(MV.meteors[i]), x = (a[0]+a[2])/2, y = (a[1]+a[3])/2;
+      if (x < 0 || y < 0 || x > r.width || y > r.height){ MV.view.ox += r.width/2 - x; MV.view.oy += r.height/2 - y; metKeep(); }
+    }
+  }
+  metDraw();
+}
+function metCount(){
+  const n = MV.meteors.length, k = MV.meteors.filter(m => m.included).length, s = n === 1 ? '' : 's';
+  $('#metCount').textContent = !n ? '' : !k ? `None of the ${n} meteor${s} will be exported` : `${k} of ${n} meteor${s} will be exported`;
+  $('#metAll').disabled = !n || k === n; $('#metNone').disabled = !k;
+}
+function metSet(list, inc){       // list: positions in MV.meteors
+  list = list.filter(i => MV.meteors[i].included !== inc);
+  if (!list.length) return;
+  const folder = MV.body.folder, items = list.map(i => ({name: MV.meteors[i].name, id: MV.meteors[i].id}));
+  list.forEach(i => { MV.meteors[i].included = inc; metRowClass(i); });
+  metCount(); metDraw();
+  const token = MV.token;
+  MV.saving = MV.saving.then(async () => {
+    try {
+      const r = await api('/api/session/left_out', {folder, items, out: !inc});
+      ((st.batch && st.batch.frames) || []).forEach(f => { if (r.left_out[f.name]) f.left_out = r.left_out[f.name]; });
+      renderLeft(); if (st.streaks.length) renderList(); refreshEst();
+      if (MV.on && MV.token === token && MV.job) metImage();
+    } catch(e){ if (MV.token === token) $('#metStatus').textContent = 'Not saved: ' + e.message; }
+  });
+}
+const metToggle = i => metSet([i], !MV.meteors[i].included);
+// ---- real look: the server reads each sub once in the background
+function metProgress(S){
+  $('#metStatus').textContent = S.state === 'error' ? S.message
+    : S.state === 'running' && (S.done < S.total || !MV.look) ? (S.total ? `Preparing the real look: ${S.done} of ${S.total}` : 'Preparing the real look\u2026')
+    : Object.keys(S.failed || {}).length ? `Not shown (cannot be read): ${Object.keys(S.failed).join(', ')}` : '';
+}
+async function metImage(){
+  if (MV.imgBusy){ MV.imgAgain = true; return; }
+  MV.imgBusy = true; const token = MV.token;
+  try {
+    do {
+      MV.imgAgain = false;
+      const r = await api('/api/look/image?id=' + MV.job);
+      if (!r.image) break;
+      const img = await loadImg(r.image);
+      if (MV.token !== token) return;
+      MV.look = img; metProgress(r); metDraw();
+      if (r.pending && !MV.polling) metPoll();
+    } while (MV.imgAgain);
+  } catch(e){ if (MV.token === token){ $('#metStatus').textContent = 'Real look: ' + e.message; MV.job = 0; } }
+  finally { if (MV.token === token) MV.imgBusy = false; }
+}
+async function metPoll(){
+  const token = MV.token, job = MV.job; let seen = -1;
+  MV.polling = true;
+  try {
+    while (MV.token === token && MV.job === job && job){
+      const S = await api('/api/look?id=' + job);
+      metProgress(S);
+      if (S.done !== seen || S.state !== 'running'){ seen = S.done; if (S.state !== 'error') await metImage(); }
+      if (S.state !== 'running') break;
+      await new Promise(res => setTimeout(res, 500));
+    }
+  } catch(e){ if (MV.token === token){ $('#metStatus').textContent = 'Real look: ' + e.message; MV.job = 0; } }
+  finally { if (MV.token === token) MV.polling = false; }
+}
+async function metReal(){
+  if (MV.job || MV.starting || !MV.img){ if (MV.job) metImage(); return; }
+  const token = MV.token; MV.starting = true;
+  $('#metStatus').textContent = 'Preparing the real look\u2026';
+  try {
+    const r = await api('/api/look/start', MV.body);
+    if (MV.token !== token){ if (!MV.on) api('/api/look/stop', {}); return; }
+    MV.job = r.id; metPoll();
+  } catch(e){ if (MV.token === token) $('#metStatus').textContent = e.message; }
+  finally { if (MV.token === token) MV.starting = false; }
+}
+document.querySelectorAll('input[name=metMode]').forEach(e => e.addEventListener('change', () => {
+  MV.mode = e.value; if (MV.mode === 'real') metReal(); else $('#metStatus').textContent = ''; metDraw();
+}));
+// ---- open and close
+async function openMet(){
+  if (MV.on || !st.sess) return;
+  await flushSave();
+  const token = {};
+  Object.assign(MV, {on:true, token, img:null, look:null, meteors:[], sel:-1, hover:-1, mode:'lines', job:0, polling:false,
+    starting:false, imgBusy:false, saving: Promise.resolve(), drag:null, fingers: new Map(), W:1, H:1, view:{s:1, ox:0, oy:0}});
+  const g = metCv.getContext('2d'); g.setTransform(1,0,0,1,0,0); g.clearRect(0, 0, metCv.width, metCv.height);
+  document.querySelector('input[name=metMode][value=lines]').checked = true;
+  $('#metWait').style.display = ''; $('#metWait').textContent = 'Loading the picture\u2026';
+  ['#metName','#metStatus','#metCount','#metNote'].forEach(k => $(k).textContent = '');
+  metList.innerHTML = ''; ['#metAll','#metNone','#metOpen','#metFit'].forEach(k => $(k).disabled = true);
+  metDlg.showModal(); metList.focus({preventScroll:true});
+  try {
+    try { await histP; } catch(e){}
+    const fr = ((st.batch && st.batch.frames) || []).filter(f => f.accepted);
+    MV.body = {frames: expFrames(fr), out_dir: $('#expDir').value, folder: st.sess.folder, options: expOptions()};
+    const r = await api('/api/meteors_view', MV.body);
+    const img = await loadImg(r.image);
+    if (MV.token !== token) return;
+    Object.assign(MV, {img, W: r.width, H: r.height, meteors: r.meteors});
+    $('#metName').textContent = `${r.name} \u00b7 ${r.width} \u00d7 ${r.height} px` + (r.note ? ' \u00b7 ' + r.note : '');
+    $('#metNote').textContent = r.approximate ? 'Rolling median scan: the places of the meteors on this picture are only approximate.' : '';
+    const clock = t => (String(t).match(/T(\d\d:\d\d:\d\d)/) || [])[1] || '';
+    metList.innerHTML = r.meteors.map((m, i) => `<div class="mr" data-i="${i}"><input type="checkbox" tabindex="-1" aria-label="Export this meteor">
+      <div><div class="nm" title="${esc(m.name)}">${esc(m.name.replace(/\.[A-Za-z]+$/, ''))}</div><div class="m">${clock(m.time)} #${m.id}</div></div>
+      <div class="m">${m.length} px<br>${m.snr ? 'SNR ' + m.snr : 'by hand'}</div></div>`).join('') || '<div class="sec hint">No accepted meteors.</div>';
+    r.meteors.forEach((m, i) => metRowClass(i));
+    $('#metWait').style.display = 'none'; $('#metFit').disabled = false; metCount(); metFitView();
+  } catch(e){ if (MV.token === token) $('#metWait').textContent = e.message; }
+}
+$('#btnMet').onclick = openMet; $('#btnMet2').onclick = openMet;
+metDlg.addEventListener('close', () => {
+  const had = MV.job || MV.starting;
+  MV.on = false; MV.token = null; MV.img = MV.look = null; MV.drag = null; MV.job = 0;
+  if (had) api('/api/look/stop', {}).catch(() => {});
+});
+$('#metClose').onclick = () => metDlg.close();
+$('#metFit').onclick = () => { if (MV.img) metFitView(); };
+$('#metAll').onclick = () => metSet(MV.meteors.map((m,i) => i), true);
+$('#metNone').onclick = () => metSet(MV.meteors.map((m,i) => i), false);
+$('#metOpen').onclick = async () => {
+  const m = MV.meteors[MV.sel]; if (!m) return;
+  const f = ((st.batch && st.batch.frames) || []).find(x => x.name === m.name); if (!f) return;
+  const saved = MV.saving; metDlg.close(); await saved; await flushSave();
+  st.pendingStreaks = f.streaks.map(t => ({...t})); st.openSel = m.id;
+  openPath(f.path);
+};
+// ---- list
+metList.addEventListener('click', e => {
+  const row = e.target.closest('.mr'); if (!row) return;
+  const i = +row.dataset.i;
+  if (e.target.tagName === 'INPUT') metSet([i], e.target.checked);
+  metSelect(i, true); metList.focus({preventScroll:true});
+});
+metList.addEventListener('mouseover', e => { const row = e.target.closest('.mr'); if (row) metHover(+row.dataset.i); });
+metList.addEventListener('mouseleave', () => metHover(-1));
+// ---- picture: wheel / pinch zoom, drag to move, click a meteor to tick it
+const metPos = e => { const r = metCv.getBoundingClientRect(); return [e.clientX - r.left, e.clientY - r.top]; };
+metCv.addEventListener('wheel', e => {
+  if (!MV.img) return;
+  e.preventDefault();
+  const dy = e.deltaY * (e.deltaMode === 1 ? 16 : 1);
+  metZoom(Math.exp(-dy * (e.ctrlKey ? 0.01 : 0.0015)), ...metPos(e));
+}, {passive:false});
+metCv.addEventListener('gesturestart', e => { e.preventDefault(); MV.gesture = 1; });      // trackpad pinch in Safari / the app window
+metCv.addEventListener('gesturechange', e => { e.preventDefault(); if (!MV.img) return; metZoom(e.scale / MV.gesture, ...metPos(e)); MV.gesture = e.scale; });
+metCv.addEventListener('pointerdown', e => {
+  if (!MV.img || e.button > 0) return;
+  e.preventDefault(); metCv.setPointerCapture(e.pointerId); metList.focus({preventScroll:true});
+  const [x,y] = metPos(e); MV.fingers.set(e.pointerId, [x,y]);
+  if (MV.fingers.size === 1) MV.drag = {x, y, ox: MV.view.ox, oy: MV.view.oy, moved: false};
+  else if (MV.drag) MV.drag.moved = true;        // two fingers: never a click
+});
+metCv.addEventListener('pointermove', e => {
+  if (!MV.img) return;
+  const [x,y] = metPos(e), was = MV.fingers.get(e.pointerId);
+  if (!was){ const i = metHit(x, y, false); metCv.style.cursor = i >= 0 ? 'pointer' : 'grab'; metHover(i); return; }
+  if (MV.fingers.size === 2){
+    const other = [...MV.fingers].find(([id]) => id !== e.pointerId)[1];
+    const a = Math.hypot(was[0]-other[0], was[1]-other[1]), b = Math.hypot(x-other[0], y-other[1]);
+    MV.fingers.set(e.pointerId, [x,y]); if (a > 0) metZoom(b/a, (x+other[0])/2, (y+other[1])/2);
+    return;
+  }
+  MV.fingers.set(e.pointerId, [x,y]);
+  const D = MV.drag; if (!D) return;
+  if (!D.moved && Math.hypot(x-D.x, y-D.y) < 4) return;
+  D.moved = true; metCv.style.cursor = 'grabbing';
+  MV.view.ox = D.ox + x - D.x; MV.view.oy = D.oy + y - D.y; MV.fitted = false; metKeep(); metDraw();
+});
+['pointerup','pointercancel'].forEach(n => metCv.addEventListener(n, e => {
+  if (!MV.fingers || !MV.fingers.delete(e.pointerId)) return;
+  const D = MV.drag; if (MV.fingers.size) return; MV.drag = null;
+  if (n !== 'pointerup' || !D || D.moved) return;
+  const [x,y] = metPos(e), i = metHit(x, y, e.pointerType !== 'mouse');
+  if (i >= 0){ metToggle(i); metSelect(i, false); }
+}));
+metCv.addEventListener('pointerleave', () => { if (MV.on && !MV.drag) metHover(-1); });
+// its own keys only: nothing typed here reaches the app's shortcuts
+metDlg.addEventListener('keydown', e => {
+  e.stopPropagation();
+  if (e.key === 'Escape'){ e.preventDefault(); metDlg.close(); return; }
+  const n = MV.meteors ? MV.meteors.length : 0;
+  if (e.key === 'ArrowDown' || e.key === 'ArrowUp'){
+    e.preventDefault();
+    if (n) metSelect(MV.sel < 0 ? 0 : clampN(MV.sel + (e.key === 'ArrowDown' ? 1 : -1), 0, n-1), true);
+  } else if (e.key === ' ' && e.target.tagName !== 'BUTTON'){
+    e.preventDefault();
+    if (n){ if (MV.sel < 0) metSelect(0, true); else metToggle(MV.sel); }
+  }
+});
+new ResizeObserver(() => { if (MV.on && MV.img){ if (MV.fitted) metFitView(); else metDraw(); } }).observe($('#metStage'));
 $('#btnBaseSub').onclick = () => { if (st.info){ $('#expBase').value = st.info.path; $('#expBase').dispatchEvent(new Event('change')); } };
 let fbTarget = null;
 let fbDir = false, fbCur = '';   // fbDir: folder-picking mode (a "Choose this folder" button, files are not selectable)
@@ -1499,6 +1806,7 @@ async function selectImage(i){
   await loadPreview();
   if (first || !st.preview) fit();
   draw();
+  if (st.openSel != null){ const k = st.streaks.findIndex(t => t.id === st.openSel); st.openSel = null; if (k >= 0) focusStreak(k); }
 }
 // Export-stretch mode of the viewer: the shared stretch controls drive the image shown.
 function expQuery(){
@@ -2027,10 +2335,11 @@ function renderList(){
   $('#nAcc').textContent = acc; $('#nCand').textContent = vs.length - acc;
   const ord = st.streaks.map((t,i)=>i).filter(i => !isHid(st.streaks[i], mm));
   if (st.sortBy === 'score') ord.sort((a,b) => (st.streaks[b].score||0) - (st.streaks[a].score||0));
+  const lo = (curFrame() || {}).left_out || [];
   $('#list').innerHTML = ord.map(i => { const t = st.streaks[i], lk = isLocked(t, mm); return `
     <div class="st ${i===st.sel?'sel':''} ${t.accepted&&!lk?'':'rej'} ${lk?'locked':''}" data-i="${i}">
       <div class="id">#${t.id}</div>
-      <div><div class="main"><span class="dot" style="background:${t.accepted?'var(--accent)':'var(--cand)'}"></span>${swatchHtml(t)}${Math.round(t.length)} px @ ${Math.round(((t.angle%180)+180)%180)}°${t.manual?' <span class="tag">manual</span>':''}${lk?(isMsk(t)?' <span class="tag mis" title="Inside the foreground mask: not accepted, not exported">masked</span>':' <span class="tag mis" title="This sub does not line up with the reference: not accepted, not exported">misaligned</span>'):''}${t.edited?' <span class="tag ed" title="Endpoints dragged by hand: a rescan will not move this streak">edited</span>':''}${streakTags(t)}${t.colour_mode?` <span class="tag col" title="Per-meteor colour mode: ${esc(t.colour_mode)}">colour: ${esc(t.colour_mode)}</span>`:''}${t.score?` <span class="tag" title="Score: brightness, length and radiant fit">score ${Math.round(t.score)}</span>`:''}</div>
+      <div><div class="main"><span class="dot" style="background:${t.accepted?'var(--accent)':'var(--cand)'}"></span>${swatchHtml(t)}${Math.round(t.length)} px @ ${Math.round(((t.angle%180)+180)%180)}°${t.manual?' <span class="tag">manual</span>':''}${lk?(isMsk(t)?' <span class="tag mis" title="Inside the foreground mask: not accepted, not exported">masked</span>':' <span class="tag mis" title="This sub does not line up with the reference: not accepted, not exported">misaligned</span>'):''}${t.edited?' <span class="tag ed" title="Endpoints dragged by hand: a rescan will not move this streak">edited</span>':''}${streakTags(t)}${t.accepted&&!lk&&lo.includes(t.id)?' <span class="tag" title="Accepted, but left out of the export (All meteors window)">not exported</span>':''}${t.colour_mode?` <span class="tag col" title="Per-meteor colour mode: ${esc(t.colour_mode)}">colour: ${esc(t.colour_mode)}</span>`:''}${t.score?` <span class="tag" title="Score: brightness, length and radiant fit">score ${Math.round(t.score)}</span>`:''}</div>
         <div class="m">(${Math.round(t.x1)}, ${Math.round(t.y1)}) → (${Math.round(t.x2)}, ${Math.round(t.y2)})${t.manual?'':` · SNR ${t.line_snr.toFixed(0)}`}</div>${t.note?`<div class="note">${t.note}</div>`:''}</div>
       <button class="chk ${t.accepted&&!lk?'yes':''}" data-a="${i}" title="${lk?'Cannot be accepted: '+(isMsk(t)?'inside the foreground mask':'this sub does not line up with the reference'):'Accept or reject this streak (A / R)'}">${t.accepted&&!lk?'✓':''}</button>
     </div>`; }).join('') || `<div class="sec hint">${mm ? 'No streaks shown. Press D and drag on the image to mark one by hand.' : 'No streaks yet. Run detection, or press D and drag on the image to mark one by hand.'}</div>`;
@@ -2173,7 +2482,7 @@ window.addEventListener('keydown', e => {
     if (e.key === 'Enter'){ fgClose(); return; }
   }
   if (e.key === 'Escape' && st.pickMode && !$('#fb').open && !$('#help').open && !$('#settings').open){ setPick(false); return; }
-  if (['INPUT','SELECT','TEXTAREA'].includes(document.activeElement.tagName) || $('#fb').open || $('#help').open || $('#settings').open || $('#cropDlg').open) return;
+  if (['INPUT','SELECT','TEXTAREA'].includes(document.activeElement.tagName) || $('#fb').open || $('#help').open || $('#settings').open || $('#cropDlg').open || $('#metDlg').open) return;
   if (e.key === '?'){ e.preventDefault(); $('#help').showModal(); return; }
   if ((e.metaKey || e.ctrlKey) && !e.altKey){
     const k = e.key.toLowerCase();

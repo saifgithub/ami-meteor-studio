@@ -8,6 +8,7 @@ from __future__ import annotations
 import base64
 import hashlib
 import io
+import itertools
 import json
 import re
 import os
@@ -39,6 +40,7 @@ from meteor_layer import meteor_layer
 from xisf import FITSKeyword, XISFFile, open_xisf
 import align as align_mod
 import colour as colour_mod
+import meteor_view
 import export as export_mod
 
 warnings.filterwarnings("ignore", category=RuntimeWarning)
@@ -842,6 +844,7 @@ def _set_registry(entries: dict):
             return
         if S.export.get("state") == "running" and any(entries.get(k) != v for k, v in old.items()):
             raise ValueError("An export is running: wait until it finishes")
+        _look_stop()
         register.set_registry(entries)
         for c in (HIST_CACHE, NEU_CACHE, EXP_AUTO, PREV_CACHE, PROFILE_CACHE, align_mod._CACHE):
             c.clear()
@@ -1025,6 +1028,7 @@ def _batch_run(folder: Path, req: BatchReq):
         res = scan_mod.run_scan(folder, files, sess, master=master, workers=req.workers, progress=prog,
                                 cancel=BATCH_CANCEL, force=force, radiant=rad, flip=flip,
                                 rolling=rolling_mode, registration=reg)
+        sess.prune_left_out()
         S.ref = S.ref_info = S.roll = None
         loaded = _load_reference(folder, files, sess)
         note = (f"{res['scanned']} scanned, {res['skipped']} already done" if res.get("skipped") or force
@@ -1070,6 +1074,7 @@ def batch_start(req: BatchReq):
     if S.export.get("state") == "running" and register.active():
         raise HTTPException(409, "An export is running: wait until it finishes")
     BATCH_CANCEL.clear()
+    _look_stop()
     S.batch = {"state": "running", "folder": str(folder), "progress": 0.0, "message": "Reading headers",
                "total": 0, "files": [], "started": time.time()}
     threading.Thread(target=_batch_run, args=(folder, req), daemon=True).start()
@@ -1216,6 +1221,7 @@ def session_rescore(req: RescoreReq):
         raise HTTPException(400, "Give both radiant x and y, or neither")
     rad = (req.radiant_x, req.radiant_y) if req.radiant_x is not None else None
     res = scan_mod.rescore(sess, radiant=rad, names=names)
+    sess.prune_left_out()
     S.batch["frames_rev"] = S.batch.get("frames_rev", 0) + 1
     summ = scan_mod.summarize(sess, files or [Path(n) for n in sess.scan])
     return {"result": _json_safe(res), "counts": summ, "summary": sess.summary(),
@@ -1234,7 +1240,29 @@ def session_frame(req: FrameDecision):
     sess = get_session(f)
     sess.set_decision(req.name, req.streaks)
     streaks, edited = sess.frame_streaks(req.name)
-    return {"ok": True, "saved": sess.data.get("saved"), "dir": str(sess.dir), "fallback": sess.fallback}
+    shown = [t for t in streaks if t.get("accepted")]
+    left = [shown[i].get("id") for i in sorted(sess.left_out_indices(req.name, shown))]
+    return {"ok": True, "saved": sess.data.get("saved"), "dir": str(sess.dir), "fallback": sess.fallback,
+            "left_out": left}
+
+
+class LeftOutReq(BaseModel):
+    folder: str
+    items: list[dict]        # [{name, id}]
+    out: bool
+
+
+@app.post("/api/session/left_out")
+def session_left_out(req: LeftOutReq):
+    """Leave meteors out of the export (they stay accepted), or take them in again."""
+    sess = get_session(_folder_of(req.folder))
+    try:
+        sess.set_left_out(req.items, req.out)
+    except (KeyError, TypeError) as e:
+        raise HTTPException(400, f"Bad list: {e}")
+    names = {i["name"] for i in req.items}
+    files = [Path(x) for x in S.batch.get("files", [])] if S.batch.get("folder") == str(sess.folder) else None
+    return {"left_out": {f["name"]: f["left_out"] for f in sess.frames(files) if f["name"] in names}}
 
 
 class FolderReq(BaseModel):
@@ -1341,12 +1369,40 @@ def _export_options(req: ExportReq) -> dict:
 
 
 def _export_frames(req: ExportReq) -> list[dict]:
-    """Frames to export. A sub that does not line up with the reference has star residues, not
-    meteors: whatever the client sends, only streaks drawn by hand survive for such a frame."""
+    """The frames to export: _export_candidates without the meteors you left out.  Export, estimate,
+    "This frame" and the crop window all go through here."""
+    out = _export_candidates(req)
+    sess = _req_session(req)
+    if sess is None or not sess.data.get("left_out"):
+        return out
+    for f in out:
+        if sess.left_out(f["name"]):
+            acc = export_mod._accepted(f)
+            drop = sess.left_out_indices(f["name"], acc)
+            f["left_out"] = len(drop)
+            f["streaks"] = [s for i, s in enumerate(acc) if i not in drop]
+    return out
+
+
+def _none_to_export(frames: list[dict]) -> str:
+    n = sum(f.get("left_out", 0) for f in frames)
+    if not n:
+        return "No accepted streaks to export"
+    what = "The meteor here is" if n == 1 else f"All {n} meteors here are"
+    return f"{what} left out of the export. Tick at least one in All meteors\u2026"
+
+
+def _req_session(req: ExportReq) -> Session | None:
     try:
-        sess = get_session(req.folder or str(Path(req.frames[0].path).parent)) if req.frames else None
+        return get_session(req.folder or str(Path(req.frames[0].path).parent)) if req.frames else None
     except Exception:
-        sess = None
+        return None
+
+
+def _export_candidates(req: ExportReq) -> list[dict]:
+    """Every meteor an export could write. A sub that does not line up with the reference has star residues, not
+    meteors: whatever the client sends, only streaks drawn by hand survive for such a frame."""
+    sess = _req_session(req)
     order = {Path(x).name: i for i, x in enumerate(S.batch.get("files", []))} if sess is not None and S.batch.get("folder") == str(sess.folder) else {}
     out = []
     for i, f in enumerate(req.frames):
@@ -1488,9 +1544,10 @@ def export_start(req: ExportReq):
         out_dir = Path(req.out_dir).expanduser()
         if not out_dir.is_absolute():
             raise export_mod.ExportError(f"Give the output folder as a full path, e.g. {paths.EXAMPLE_ABS_DIR}")
-        fr = [f for f in _export_frames(req) if export_mod._accepted(f)]
+        frames = _export_frames(req)
+        fr = [f for f in frames if export_mod._accepted(f)]
         if not fr:
-            raise export_mod.ExportError("No accepted streaks to export")
+            raise export_mod.ExportError(_none_to_export(frames))
         ctx = _base_own(o, _export_context(req, o))
         sources = {Path(f["path"]).resolve() for f in fr + list((ctx or {}).get("subs", []))}
         if o.base_path:
@@ -1510,6 +1567,7 @@ def export_start(req: ExportReq):
     except export_mod.ExportError as e:
         raise HTTPException(409 if e.code in ("exists", "space") else 400, str(e))
     EXPORT_CANCEL.clear()
+    _look_stop()
     S.export = {"state": "running", "progress": 0.0, "message": "Starting", "out_dir": str(out_dir),
                 "started": time.time(), "estimate": est}
     threading.Thread(target=_export_run, args=(req, opts, S.ref, _export_fits(req), S.roll, _align_ref_id(), ctx), daemon=True).start()
@@ -1542,6 +1600,8 @@ def export_estimate(req: ExportReq):
         est["plan"] = [{"kind": k, "name": str(p.relative_to(out)) if out in p.parents else str(p), "exists": p.exists()}
                        for k, p in export_mod.plan_outputs(frames, o, out, ctx)]
         est["clashes"] = sum(1 for x in est["plan"] if x["exists"])
+        if not est["frames"]:
+            est["message"] = _none_to_export(frames)
         return est
     except export_mod.ExportError as e:
         raise HTTPException(400, str(e))
@@ -1583,8 +1643,50 @@ def crop_view(req: ExportReq):
         o = export_mod.ExportOptions.from_dict({**_export_options(req), "crop": None})
     except export_mod.ExportError as e:
         raise HTTPException(400, str(e))
-    ref = _stretch_ref()
+    view = _view_picture(o, CROP_PREVIEW)
+    ref, pic, al, src, H, W = (view[k] for k in ("ref", "pic", "al", "src", "H", "W"))
     fh, fw = ref.shape[-2:]
+    own = al is not None and not al.aligned
+
+    # --- the meteors, in the picture's pixels
+    lines = []
+    M = al.M() if own else None
+    for f in _export_frames(req):
+        for s in export_mod._accepted(f):
+            lines.append(_picture_line(s, M))
+
+    # --- trim edges
+    limit = 2.5 / 255 if al is not None and al.stretched else 0.0
+    blank = src[0] <= limit
+    for c in range(1, src.shape[0]):
+        blank &= src[c] <= limit
+    trim = export_mod.trim_box(blank, None if own else _covered((fh, fw)), cell=max(1, -(-max(H, W) // 1400)))
+    return {"image": view["image"],
+            "width": int(W), "height": int(H), "lines": lines, "own": own, "stretched": bool(al is not None and al.stretched),
+            "name": view["name"], "note": view["note"], "trim": dict(zip("xywh", trim)) if trim else None}
+
+
+def _picture_line(s: dict, M=None) -> list[float]:
+    """A streak's ends [x1, y1, x2, y2] in the pixels of the picture shown (M: a base with its own framing)."""
+    a, b = np.array([s["x1"], s["y1"]], float), np.array([s["x2"], s["y2"]], float)
+    if M is not None:
+        a, b = M[:, :2] @ a + M[:, 2], M[:, :2] @ b + M[:, 2]
+    return [round(float(v), 1) for v in (*a, *b)]
+
+
+def _jpeg_url(arr: np.ndarray, quality: int, **kw) -> str:
+    """A stretched (C, H, W) picture as a data: URL."""
+    u = np.rint(np.clip(arr, 0, 1) * 255).astype(np.uint8)
+    img = Image.fromarray(u[0], "L") if u.shape[0] == 1 else Image.fromarray(np.ascontiguousarray(u[:3].transpose(1, 2, 0)), "RGB")
+    buf = io.BytesIO()
+    img.save(buf, "JPEG", quality=quality, **kw)
+    return "data:image/jpeg;base64," + base64.b64encode(buf.getvalue()).decode()
+
+
+def _view_picture(o, max_px: int) -> dict:
+    """The picture the crop window and "All meteors" show: the base picture if given, else the scan's
+    reference, small and with the shared stretch."""
+    ref = _stretch_ref()
     pic, al, note, name = None, None, "", "the picture from your scan"
     if o.base_path:
         p = Path(o.base_path).expanduser()
@@ -1601,12 +1703,11 @@ def crop_view(req: ExportReq):
             note = "Your base picture could not be lined up, so this shows the picture from your scan."
         else:
             name = p.name
-    own = al is not None and not al.aligned
     src = pic if pic is not None else ref
     H, W = src.shape[-2:]
 
     # --- the picture, small
-    step = max(1, -(-max(H, W) // CROP_PREVIEW))
+    step = max(1, -(-max(H, W) // max_px))
     hh, ww = H // step, W // step
     small = np.empty((src.shape[0], hh, ww), np.float32)
     for c in range(src.shape[0]):
@@ -1620,30 +1721,173 @@ def crop_view(req: ExportReq):
             if np.size(black) in (1, small.shape[0]) else np.asarray(auto["black"], np.float32)
         gains = neu["gains"] if neu and len(neu["gains"]) == small.shape[0] else None
         small = colour_mod.arcsinh_stretch(small, black, float(o.stretch or auto["stretch"]), gains=gains)
-    u = np.rint(np.clip(small, 0, 1) * 255).astype(np.uint8)
-    img = Image.fromarray(u[0], "L") if u.shape[0] == 1 else Image.fromarray(np.ascontiguousarray(u[:3].transpose(1, 2, 0)), "RGB")
-    buf = io.BytesIO()
-    img.save(buf, "JPEG", quality=85)
+    return {"image": _jpeg_url(small, 85), "ref": ref, "pic": pic, "al": al, "src": src, "H": H, "W": W,
+            "name": name, "note": note}
 
-    # --- the meteors, in the picture's pixels
-    lines = []
-    M = al.M() if own else None
-    for f in _export_frames(req):
-        for s in export_mod._accepted(f):
-            a, b = np.array([s["x1"], s["y1"]], float), np.array([s["x2"], s["y2"]], float)
-            if M is not None:
-                a, b = M[:, :2] @ a + M[:, 2], M[:, :2] @ b + M[:, 2]
-            lines.append([round(float(v), 1) for v in (*a, *b)])
 
-    # --- trim edges
-    limit = 2.5 / 255 if al is not None and al.stretched else 0.0
-    blank = src[0] <= limit
-    for c in range(1, src.shape[0]):
-        blank &= src[c] <= limit
-    trim = export_mod.trim_box(blank, None if own else _covered((fh, fw)), cell=max(1, -(-max(H, W) // 1400)))
-    return {"image": "data:image/jpeg;base64," + base64.b64encode(buf.getvalue()).decode(),
-            "width": int(W), "height": int(H), "lines": lines, "own": own, "stretched": bool(al is not None and al.stretched), "name": name, "note": note,
-            "trim": dict(zip("xywh", trim)) if trim else None}
+# ---------------------------------------------------------------- "All meteors" window
+METEORS_PREVIEW = 2000
+
+
+def _window_subs(req: ExportReq) -> list[tuple]:
+    """[(frame, its meteors, those not left out)] for every sub with a meteor an export could write."""
+    sess = _req_session(req)
+    out = []
+    for f in _export_candidates(req):
+        acc = export_mod._accepted(f)
+        if acc:
+            drop = sess.left_out_indices(f["name"], acc) if sess is not None else set()
+            out.append((f, acc, [s for i, s in enumerate(acc) if i not in drop]))
+    return out
+
+
+@app.post("/api/meteors_view")
+def meteors_view(req: ExportReq):
+    """The picture of the "All meteors" window and every meteor on it, left out or not."""
+    if not _have_ref():
+        raise HTTPException(400, "No picture yet: scan the subs folder first (Batch tab)")
+    try:
+        o = export_mod.ExportOptions.from_dict({**_export_options(req), "crop": None})
+    except export_mod.ExportError as e:
+        raise HTTPException(400, str(e))
+    view = _view_picture(o, METEORS_PREVIEW)
+    al = view["al"]
+    M = al.M() if al is not None and not al.aligned else None
+    meteors = []
+    for f, acc, inc in _window_subs(req):
+        for s in acc:
+            meteors.append({"name": f["name"], "path": f["path"], "id": s.get("id"), "time": f["time"],
+                            "length": round(float(np.hypot(s["x2"] - s["x1"], s["y2"] - s["y1"]))),
+                            "snr": round(float(s.get("line_snr") or 0)), "line": _picture_line(s, M),
+                            "included": any(s is t for t in inc)})
+    return {"image": view["image"], "width": int(view["W"]), "height": int(view["H"]), "name": view["name"],
+            "note": view["note"], "approximate": S.roll is not None, "meteors": meteors}
+
+
+class LookJob:
+    """"Real look" for the window that is open: reads the subs in the background, one at a time."""
+
+    def __init__(self, req: ExportReq, ident: int):
+        self.req, self.id = req, ident
+        self.cancel = threading.Event()
+        self.look: meteor_view.Look | None = None
+        self.roll, self.reference = S.roll, S.ref
+        self.state, self.message, self.done, self.total = "running", "", 0, 0
+        self.failed: dict[str, str] = {}
+        self.thread = None
+
+    def status(self) -> dict:
+        return {"id": self.id, "state": self.state, "message": self.message, "done": self.done, "total": self.total,
+                "failed": self.failed}
+
+    def start(self):
+        self.state = "running"
+        self.thread = threading.Thread(target=self.run, daemon=True)
+        self.thread.start()
+
+    def run(self):
+        try:
+            if self.look is None:
+                req, roll = self.req, self.roll
+                opts = _export_options(req)
+                ref_id = _align_ref_id()
+                reference = None if roll is not None else self.reference
+                self.look = meteor_view.Look(
+                    opts, reference, _stretch_ref(roll) if roll is not None else reference, ref_id, _export_fits(req),
+                    bool(((getattr(_req_session(req), "data", None) or {}).get("setup", {}).get("ui") or {}).get("flip")),
+                    (lambda path: _roll_ref(roll, path)) if roll is not None else (lambda path: reference),
+                    METEORS_PREVIEW)
+            subs = _window_subs(self.req)
+            self.total, self.done = sum(len(acc) for _, acc, _ in subs), 0
+            for f, acc, _ in subs:
+                if self.cancel.is_set():
+                    break
+                if _busy_reason():
+                    raise RuntimeError(f"Stopped: {_busy_reason().lower()}. Try again when it has finished.")
+                inc = next((i for g, _, i in _window_subs(self.req) if g["name"] == f["name"]), [])   # as ticked now
+                try:
+                    why = self.look.extract(f, acc, inc)
+                except Exception as e:  # noqa: BLE001
+                    why = f"cannot read: {type(e).__name__}: {getattr(e, 'detail', e)}"
+                if why:
+                    self.failed[f["name"]] = why
+                self.done += len(acc)
+            self.state = "stopped" if self.cancel.is_set() else "ready"
+        except Exception as e:  # noqa: BLE001
+            import traceback
+            traceback.print_exc()
+            self.state, self.message = "error", str(getattr(e, "detail", e))
+
+
+LOOK: LookJob | None = None
+LOOK_IDS = itertools.count(1)
+
+
+def _look_stop():
+    global LOOK
+    job, LOOK = LOOK, None
+    if job is not None:
+        job.cancel.set()
+
+
+@app.post("/api/look/start")
+def look_start(req: ExportReq):
+    global LOOK
+    if not _have_ref():
+        raise HTTPException(400, "No picture yet: scan the subs folder first (Batch tab)")
+    if _busy_reason():
+        raise HTTPException(409, f"{_busy_reason()}: the real look waits until it has finished")
+    old = LOOK
+    _look_stop()
+    if old is not None and old.thread is not None:
+        old.thread.join(timeout=30)          # never two readers at once
+    LOOK = job = LookJob(req, next(LOOK_IDS))
+    job.start()
+    return job.status()
+
+
+def _look_job(ident: int) -> LookJob:
+    job = LOOK
+    if job is None or job.id != ident:
+        raise HTTPException(410, "Stopped")
+    return job
+
+
+@app.get("/api/look")
+def look_status(id: int):  # noqa: A002
+    return _look_job(id).status()
+
+
+@app.get("/api/look/image")
+def look_image(id: int):  # noqa: A002
+    """The preview with the meteors that are ticked now.  pending: subs still to be read for it."""
+    job = _look_job(id)
+    look = job.look
+    if look is None:
+        return {**job.status(), "image": None, "pending": 0}
+    patches, pending = [], 0
+    for f, acc, inc in _window_subs(job.req):
+        if not inc or f["name"] in job.failed:
+            continue
+        try:
+            p = look.patch(f, inc)
+        except OSError as e:
+            job.failed[f["name"]] = str(e)
+            continue
+        if p is None:
+            pending += 1
+            p = look.rough(f, acc, inc)
+        if p is not None:
+            patches.append(p)
+    if pending and job.state == "ready":      # a choice on a crowded sub that was not made yet
+        job.start()
+    return {**job.status(), "image": _jpeg_url(look.compose(patches), 95, subsampling=0), "pending": pending}
+
+
+@app.post("/api/look/stop")
+def look_stop():
+    _look_stop()
+    return {"ok": True}
 
 
 NEU_CACHE: dict = {}

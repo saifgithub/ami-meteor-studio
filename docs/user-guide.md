@@ -75,6 +75,18 @@ The base can be any picture of the same sky, not only the registered master: you
 
 Limits: the picture must show the same stars as the frames (the same part of the sky, roughly the same field), and needs about a dozen stars the app can pick out. A very small crop of empty sky, or a picture with the stars removed, will fail. Lens distortion is not corrected beyond a straight stretch/shear fit, so a heavily distorted picture may be off at its edges. In a rolling-median scan the frames are not registered to each other, so the meteors are placed by the middle sub of the scan: meteors from the start or the end of the night may sit off from the true star positions by the drift of the night. A 16-bit colour PNG is read as 8 bit by the PNG reader the app uses.
 
+## All meteors
+
+Press **All meteors…** (in **Export** or in **Meteors**) to see every accepted meteor of the folder on one picture: your base picture if you gave one, else the one from your scan. The list beside it shows each meteor's sub, time, length and strength (SNR).
+
+- Click a meteor on the picture, or its tick in the list, to **leave it out of the export**. Click again to take it back. **All** and **None** tick or untick everything.
+- A meteor you leave out stays accepted in your review. It is only missing from the files you export. The Export tab says how many are left out.
+- Your choice is saved for the folder. A meteor you reject and later accept again starts as included.
+- **Lines** shows where the meteors are. **Real look** shows them blended in as the export will write them. The first time, the app reads each sub once; you can see how far it is.
+- Scroll or pinch to zoom, drag to move, **Fit** to see the whole picture. A dashed box shows your crop.
+- **Open sub** opens the sub of the selected meteor. Up and Down move in the list, Space ticks or unticks, Esc closes.
+- After a rolling median scan the places on the picture are only approximate.
+
 ## Crop
 
 In **Export**, press **Crop…** to cut the stretched pictures to a box. The window shows the picture the finished one is based on (your base picture if you gave one, else the one from your scan) with the meteors marked. Drag the box, a side or a corner; drag outside to draw a new one. Shapes: *Free*, *Original*, *3:2*, *16:9*, *4:5* and *Square*, and a button to swap portrait and landscape. A warning appears when a meteor is cut or falls outside. **Trim edges** cuts away empty borders; if the app lined your subs up, also the edges that only a few subs cover. Arrow keys move the box by 1% (Shift: 1 pixel), Enter applies, Esc cancels.
