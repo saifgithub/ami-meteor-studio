@@ -23,12 +23,13 @@ import uvicorn
 from fastapi import FastAPI, HTTPException
 from fastapi.responses import FileResponse, JSONResponse, Response
 from PIL import Image
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 from scipy import ndimage as ndi
 
 from detect import DetectParams, Streak, detect, radiant, reference_params, streak_mask
 from formats import BASE_EXTS, IMAGE_EXTS, check_orientation, open_image, read_base_picture
-from reference import _key as ref_key, build_reference, build_rolling_reference, neighbour_indices
+from reference import _key as ref_key, build_reference, build_rolling_reference, neighbour_indices, own_master_path
+import register
 import scan as scan_mod
 from session import (DIRNAME, Session, file_id, misaligned_reason, params_key, rebuild_from_exports,
                      streak_masked)
@@ -656,6 +657,9 @@ def save(req: SaveReq):
             raise HTTPException(409, f"{out.name} already exists")
         if out.resolve() == doc.path.resolve():
             raise HTTPException(409, "Refusing to overwrite the open source file; choose a new name")
+        if register.get(doc.path) and out.exists() and (register.get(out) or out.parent.resolve() == doc.path.parent.resolve()):
+            raise HTTPException(409, "This sub is shown lined up: saving it over a file of the subs folder would "
+                                     "change your original. Choose a new name")
         idx = req.images if req.images else list(range(len(doc.images)))
         imgs = [doc.images[i] for i in idx]
         extra = None
@@ -694,6 +698,8 @@ def export_mask(req: MaskReq):
                    f'<Image geometry="{im.width}:{im.height}:1" sampleFormat="Float32" bounds="0:1" colorSpace="Gray" '
                    f'location="attachment:4096:{data.nbytes}"/></xisf>').encode()
             out = out.with_suffix(".xisf")
+            if register.get(out):
+                raise HTTPException(409, "Refusing to write the mask over one of your subs; choose a new name")
             with open(out, "wb") as f:
                 f.write(SIGNATURE + struct.pack("<I", len(xml)) + b"\0" * 4 + xml)
                 f.write(b"\0" * (4096 - f.tell()))
@@ -717,6 +723,8 @@ class BatchReq(BaseModel):
     flip: bool = False          # read FITS/TIFF frames flipped vertically
     radiant_x: float | None = None
     radiant_y: float | None = None
+    # "register" in requests: line up the subs, auto (when their stars say they are not) | on | off
+    lineup: str = Field("auto", alias="register")
 
 
 def _frame_set(folder: Path, pattern: str) -> list[Path]:
@@ -730,7 +738,7 @@ def _frame_set(folder: Path, pattern: str) -> list[Path]:
     bad: list[str] = []
     for f in files:
         try:
-            im = open_image(f).images[0]
+            im = open_image(f, registered=False).images[0]
             geo[f] = (im.width, im.height, im.channels)
         except Exception as e:
             bad.append(f"{f.name} ({e})")
@@ -793,12 +801,55 @@ def _json_safe(o):
     return json.loads(json.dumps(o, default=lambda v: v.item() if hasattr(v, "item") else str(v)))
 
 
+# ---- lined-up subs (register.py)
+def _set_registry(entries: dict):
+    """Change which files are read lined up, and drop everything worked out from the other pixels."""
+    with LOCK:
+        old = register.entries()
+        if old == entries:
+            return
+        if S.export.get("state") == "running" and any(entries.get(k) != v for k, v in old.items()):
+            raise ValueError("An export is running: wait until it finishes")
+        register.set_registry(entries)
+        for c in (HIST_CACHE, NEU_CACHE, EXP_AUTO, PREV_CACHE, PROFILE_CACHE, align_mod._CACHE):
+            c.clear()
+        if S.doc is not None:
+            k = str(Path(S.doc.path).resolve())
+            if old.get(k) != entries.get(k):      # the open picture is one of them: read it again
+                try:
+                    S.doc = open_image(S.doc.path)
+                except Exception:
+                    S.doc = None
+                S.stretch, S.originals, S.dirty = {}, {}, set()
+
+
+def _restore_registration(folder: Path, sess: Session) -> dict | None:
+    """Put the line-up of this folder's last scan back (nothing when it had none): afterwards the viewer,
+    previews and export see the same pixels as the scan did. Returns the registration or None."""
+    info = sess.data.get("setup", {}).get("registration")
+    reg = register.load(sess.dir) if info and info.get("active") else None
+    entries = {}
+    if reg and register.identity_of(reg) == info.get("id"):
+        for name, stamp in reg["files"].items():
+            try:
+                if register.file_stamp(folder / name) != stamp:      # the file changed: its transform is stale
+                    reg["records"].pop(name, None)
+            except OSError:
+                reg["records"].pop(name, None)
+        entries = register.entries_for(reg, folder)
+    else:
+        reg = None
+    _set_registry(entries)
+    return reg
+
+
 def _load_reference(folder: Path, files: list[Path], sess: Session) -> bool:
     """Put the reference the last scan used into S.ref (median or master) so export, the
     histogram and colour measurement use the same one. Returns True if one was loaded."""
     setup = sess.data.get("setup", {})
     ui = setup.get("ui") or {}
     flip = bool(ui.get("flip"))
+    reg = _restore_registration(folder, sess)
     S.roll = None
     ROLL_CACHE.clear()
     if setup.get("mode") == "rolling":      # one reference per sub, none kept: remember the scan's file order
@@ -824,7 +875,12 @@ def _load_reference(folder: Path, files: list[Path], sess: Session) -> bool:
     cands = []
     if setup.get("reference_file"):
         cands.append(Path(setup["reference_file"]))
-    if len(files) >= 3:
+    if reg is not None:       # a cached plain median is of the subs as they are on disk: not these pixels
+        if str(setup.get("reference_ident", "")).startswith("own:"):
+            ok = [f for f in files if reg["records"].get(f.name, {}).get("ok")]
+            if len(ok) >= 3:
+                cands.append(own_master_path(ok, flip or None))
+    elif len(files) >= 3:
         cands.append(cache_dir() / f"refc_{ref_key(files, flip)}.npy")
     for c in cands:
         if c.exists():
@@ -860,12 +916,50 @@ def _batch_run(folder: Path, req: BatchReq):
                              + ("" if master_mode else " subs (or choose a master)" if rolling_mode else " registered subs (or choose a master)"))
         sess = get_session(folder)
         ui = {"mode": "master" if master_mode else ("rolling" if rolling_mode else "median"), "master": str(master) if master else "",
-              "workers": req.workers, "flip": bool(req.flip), "pattern": pattern}
+              "workers": req.workers, "flip": bool(req.flip), "pattern": pattern, "register": req.lineup}
         B.update(total=len(files), files=[str(f) for f in files], message="Preparing the reference", ui=ui,
                  using=f"{len(files)} files like {files[0].name}")
         sess.set_setup(ui=ui, pattern=pattern)
         flip = bool(req.flip)
-        if master_mode:
+
+        # ---- line the subs up first, when they are not (never for a rolling median)
+        reg = None
+        done_before = 0.0              # share of the progress bar used before the scan
+        _set_registry({})
+        if not rolling_mode and req.lineup != "off":
+            saved = register.load(sess.dir)
+            usable = register.reusable(saved, files, master, flip)
+            line_up = req.lineup == "on"
+            if not line_up:
+                B.update(message="Checking whether the subs are lined up")
+                chk = register.check_registered(files, master, flip, cancel=BATCH_CANCEL.is_set)
+                B["lined_up"] = chk
+                line_up = chk["register"] or (chk["lined_up"] is None and usable)
+            if line_up:
+                if usable:
+                    reg = saved
+                else:
+                    def reg_prog(f, m):
+                        B.update(progress=round(0.3 * float(f), 4), message=m)
+                    reg = register.compute_registration(files, target=master, flip=flip, progress=reg_prog,
+                                                        cancel=BATCH_CANCEL)
+                    register.save(sess.dir, reg)
+                    done_before = 0.3
+                n_ok = sum(1 for r in reg["records"].values() if r.get("ok"))
+                if n_ok < (1 if master_mode else 3):
+                    why = next((r["reason"] for r in reg["records"].values() if not r.get("ok")), "")
+                    raise ValueError(f"Only {n_ok} of {len(files)} subs could be lined up, too few to go on"
+                                     + (f" ({why})" if why else "")
+                                     + ". If they are lined up already, switch 'Line up the subs' off.")
+                _set_registry(register.entries_for(reg, folder))
+
+        if master_mode and reg is not None:
+            mim = open_image(master).images[0]
+            first = next(f for f in files if reg["records"].get(f.name, {}).get("ok"))
+            fim = open_image(first, True if flip else None).images[0]
+            if mim.channels != fim.channels:
+                raise ValueError(f"Master has {mim.channels} channels but the frames have {fim.channels}")
+        elif master_mode:
             B.update(message="Checking the master against the frames")
             mim = open_image(master).images[0]
             fim = open_image(files[0], True if flip else None).images[0]
@@ -889,7 +983,7 @@ def _batch_run(folder: Path, req: BatchReq):
                     B["orientation_note"] = f"Could not confirm the orientation ({chk.get('reason') or 'no match'})"
 
         def prog(f, m):
-            B.update(progress=round(float(f), 4), message=m)
+            B.update(progress=round(done_before + (1 - done_before) * float(f), 4), message=m)
 
         if req.reset_decisions:
             n, keep = sess.reset_decisions()
@@ -898,7 +992,7 @@ def _batch_run(folder: Path, req: BatchReq):
         rad = (req.radiant_x, req.radiant_y) if req.radiant_x is not None and req.radiant_y is not None else None
         res = scan_mod.run_scan(folder, files, sess, master=master, workers=req.workers, progress=prog,
                                 cancel=BATCH_CANCEL, force=force, radiant=rad, flip=flip,
-                                rolling=rolling_mode)
+                                rolling=rolling_mode, registration=reg)
         S.ref = S.ref_info = S.roll = None
         loaded = _load_reference(folder, files, sess)
         note = (f"{res['scanned']} scanned, {res['skipped']} already done" if res.get("skipped") or force
@@ -911,6 +1005,7 @@ def _batch_run(folder: Path, req: BatchReq):
         else:
             B.update(state="done", progress=1.0,
                      message=f"Done: {len(files)} frames ({note}); {res['accepted']} accepted"
+                     + (f"; {res['left_out']} sub{'' if res['left_out'] == 1 else 's'} left out (see the list)" if res.get("left_out") else "")
                      + (f"; {res['misaligned']} subs do not line up with the reference" if res.get("misaligned") else "")
                      + ("" if loaded else "; reference not loaded"))
     except _NeedFlip as e:
@@ -938,6 +1033,10 @@ def batch_start(req: BatchReq):
         raise HTTPException(400, "reference must be 'median', 'rolling' or 'master'")
     if req.reference == "master" and not req.master:
         raise HTTPException(400, "Choose the master file")
+    if req.lineup not in ("auto", "on", "off"):
+        raise HTTPException(400, "register must be 'auto', 'on' or 'off'")
+    if S.export.get("state") == "running" and register.active():
+        raise HTTPException(409, "An export is running: wait until it finishes")
     BATCH_CANCEL.clear()
     S.batch = {"state": "running", "folder": str(folder), "progress": 0.0, "message": "Reading headers",
                "total": 0, "files": [], "started": time.time()}
@@ -967,6 +1066,39 @@ def batch_status():
     return JSONResponse(out)
 
 
+CHECK_LOCK = threading.Lock()
+CHECK_GEN = [0]
+
+
+@app.get("/api/registration_check")
+def registration_check(folder: str, pattern: str = "", master: str = "", flip: bool = False):
+    """Are the subs of a folder lined up? Looks at a few of them; writes nothing. Runs off the UI thread;
+    a newer request makes an older one give up ({stale: true})."""
+    CHECK_GEN[0] += 1
+    gen = CHECK_GEN[0]
+    f = _folder_of(folder)
+    stale = lambda: gen != CHECK_GEN[0]  # noqa: E731
+    with CHECK_LOCK:
+        if stale():
+            return {"stale": True}
+        if S.batch.get("state") == "running":
+            return {"message": ""}
+        try:
+            cand = sorted(f.glob(pattern)) if pattern else sorted(f.iterdir())
+            m = Path(master).expanduser() if master.strip() else None
+            if m is not None and not (m.is_file() and m.suffix.lower() in IMAGE_EXTS):
+                m = None
+            files = [x for x in cand if x.is_file() and not x.name.startswith(".") and x.suffix.lower() in IMAGE_EXTS
+                     and (m is None or x.resolve() != m.resolve())]
+            if len(files) < (1 if m else 2):
+                return {"message": ""}
+            return register.check_registered(files, m, flip, cancel=stale)
+        except InterruptedError:
+            return {"stale": True}
+        except Exception as e:  # noqa: BLE001
+            return {"message": "", "error": f"{type(e).__name__}: {e}"}
+
+
 @app.post("/api/batch/precheck")
 def batch_precheck(req: BatchReq):
     """Before a scan: how many frames you edited in this folder's session, and whether the
@@ -985,7 +1117,9 @@ def batch_precheck(req: BatchReq):
         elif req.reference == "rolling":
             changed = not str(setup["reference_ident"]).startswith("rolling")
         else:
-            changed = not str(setup["reference_ident"]).startswith("median")
+            changed = not str(setup["reference_ident"]).startswith(("median", "own"))
+    if sess.scan and setup.get("registration") and req.lineup == "off":
+        changed = True            # edits were made on lined-up pixels
     return {"edited": len(sess.data["decisions"]), "reference_changed": changed}
 
 
@@ -1007,6 +1141,9 @@ def session_open(folder: str, pattern: str = "", only_existing: bool = False):
         raise HTTPException(409, "A batch is running")
     sess = get_session(f)
     pattern = pattern or sess.data.get("setup", {}).get("pattern", "")
+    if S.export.get("state") == "running" and register.active():
+        raise HTTPException(409, "An export is running: wait until it finishes")
+    _set_registry({})          # another folder: its line-up must not carry over
     try:
         files = _frame_set(f, pattern)
     except ValueError as e:
@@ -1181,7 +1318,9 @@ def _export_frames(req: ExportReq) -> list[dict]:
     for i, f in enumerate(req.frames):
         name = f.name or Path(f.path).name
         st = f.streaks
-        if sess is not None and misaligned_reason(sess.scan.get(name)):
+        if sess is not None and (sess.scan.get(name) or {}).get("status") == "left_out":
+            st = []                                    # not lined up: nothing on it can be placed
+        elif sess is not None and misaligned_reason(sess.scan.get(name)):
             st = [s for s in st if s.get("manual")]
         elif sess is not None and sess.fg_mask():      # detections inside the foreground mask: never exported
             poly, mg = sess.fg_poly(name, order.get(name, i))
@@ -1216,6 +1355,8 @@ def _export_run(req: ExportReq, opts: dict, ref: np.ndarray | None, fits: dict |
 
     try:
         extra = {"ref_id": ref_id}
+        if sess is not None and str(sess.data.get("setup", {}).get("reference_ident", "")).startswith("own:"):
+            extra["ref_label"] = "our own stacked master"
         if roll is not None:      # a reference per sub, built one at a time
             extra = {"ref_for": lambda fr: _roll_ref(roll, fr["path"]), "stretch_ref": lambda: _stretch_ref(roll),
                      "shape": tuple(roll["shape"])}

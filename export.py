@@ -459,7 +459,7 @@ def run_export(frames: list[dict], reference: np.ndarray | tuple | None, out_dir
                options: Any, session=None, progress: Callable[[float, str], None] | None = None,
                cancel=None, fits: dict | None = None, ref_for: Callable[[dict], np.ndarray] | None = None,
                stretch_ref: Callable[[], np.ndarray] | None = None, shape: tuple | None = None,
-               ref_id=None) -> dict:
+               ref_id=None, ref_label: str = "") -> dict:
     """Write the selected outputs. frames = [{path, name, streaks, time}]; only accepted streaks
     are exported.  `reference` is the (C,H,W) array used for differencing (median or master);
     a tuple (array, info) is accepted too.  `fits` ({frame name: scan 'match' dict}) is for a
@@ -468,7 +468,8 @@ def run_export(frames: list[dict], reference: np.ndarray | tuple | None, out_dir
     gives each frame's own reference (built one at a time), `stretch_ref()` the array the shared stretch
     is judged on when there is no base file, `shape` the (C, H, W) of the frames.  A base picture of any
     size / crop / rotation of the same sky is lined up to the frames by its stars (align.py; `ref_id` is a
-    hashable identity of the reference, used to cache the match).  Returns the summary dict."""
+    hashable identity of the reference, used to cache the match).  ref_label names the reference in the
+    descriptions when it is not a median (our own stacked master).  Returns the summary dict."""
     t0 = time.time()
     opts = ExportOptions.from_dict(options)
     if isinstance(reference, tuple):
@@ -703,7 +704,7 @@ def run_export(frames: list[dict], reference: np.ndarray | tuple | None, out_dir
             n_ok += 1
             if opts.layers:
                 p = out_dir / "linear" / (_stem(fr) + "_meteor" + lext)
-                desc = (f"{name} minus the reference ({'master' if base_path else 'median of its neighbours' if ref_for is not None else 'per-pixel median'}), inside the accepted "
+                desc = (f"{name} minus the reference ({ref_label or ('master' if base_path else 'median of its neighbours' if ref_for is not None else 'per-pixel median')}), inside the accepted "
                         f"trails only (zero elsewhere). Add onto a registered linear master (PixelMath $T + layer).")
                 _write_linear(p, layer, opts.linear_format, opts.compress_layers, kws,
                               {"frame": name, "time": tstr, "streaks": streaks, "colour": cmeta,
@@ -741,7 +742,7 @@ def run_export(frames: list[dict], reference: np.ndarray | tuple | None, out_dir
             if _is_cancelled(cancel):
                 raise ExportCancelled
             prog(0.91, "Adding meteors onto the base")
-            dpath = f"Base ({base_path.name if base_path else 'median reference'}) plus the {opts.combine} of {n_ok} meteor layers"
+            dpath = f"Base ({base_path.name if base_path else ref_label or 'median reference'}) plus the {opts.combine} of {n_ok} meteor layers"
             st = None
             if pic is None:
                 total = base_arr + combo
@@ -809,7 +810,7 @@ def run_export(frames: list[dict], reference: np.ndarray | tuple | None, out_dir
             p = ex / "meteor_sheet.jpg"
             _make_sheet(p, thumbs)
             note("sheet", p)
-        summary_partial = {"frames": n_ok, "meteors": len(all_streaks), "base": base_label,
+        summary_partial = {"frames": n_ok, "meteors": len(all_streaks), "base": base_label or (f"({ref_label}, not a file)" if ref_label else ""),
                            "align_note": (al.summary() if al is not None and (al.stretched or not al.aligned) else "")}
         if opts.recipe:
             p = ex / "pixelmath_recipe.txt"

@@ -38,6 +38,7 @@ from typing import Iterable, Sequence
 
 import numpy as np
 
+import register
 import xisf
 from xisf import FITSKeyword, XISFFile, XISFImage
 
@@ -89,12 +90,23 @@ class ImageDoc:
                                         compression=compression)
 
 
-def open_image(path: str | Path, flip: bool | None = None):
+def open_image(path: str | Path, flip: bool | None = None, registered: bool = True):
     """Open an XISF, FITS or TIFF file.
 
     ``flip``: ``None`` = automatic (FITS: honour ROWORDER, else assume bottom-up; TIFF: top-down),
     ``True`` = flip rows vertically, ``False`` = never flip. Ignored for XISF.
+
+    A file in the line-up registry (register.py) is returned lined up: its first image has the
+    reference's size and is resampled when read; ``registered=False`` gives the file as it is.
     """
+    if registered and register.active():
+        entry = register.get(path)
+        if entry is not None:      # the transform was fitted with this row order
+            return register.apply_to_doc(_open_file(path, True if entry.get("flip") else None), entry)
+    return _open_file(path, flip)
+
+
+def _open_file(path: str | Path, flip: bool | None = None):
     p = Path(path)
     ext = p.suffix.lower()
     if ext == ".xisf":

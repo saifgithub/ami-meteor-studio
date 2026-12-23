@@ -27,7 +27,7 @@ ami-meteor-studio = "desktop:main"
 
 [tool.setuptools]
 py-modules = ["align", "app", "desktop", "paths", "colour", "detect", "export", "formats", "meteor_layer",
-              "reference", "scan", "session", "xisf"]
+              "reference", "register", "scan", "session", "xisf"]
 packages = ["static"]
 
 [tool.setuptools.package-data]

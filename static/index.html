@@ -259,15 +259,17 @@ kbd{font-family:var(--mono);font-size:10px;border:1px solid var(--line);border-r
 
     <div class="tab on" id="t-batch">
       <div class="sec">
-        <h3>Scan a folder of registered subs</h3>
-        <div class="hint">Compares every sub with a reference (the median of the subs, a rolling median of each sub's neighbours, or your stacked master), so stars, nebulosity and gradients cancel and only moving things such as meteors are left. Much more sensitive than single-frame detection. For best results the subs should be calibrated, debayered (colour/OSC cameras) and registered. Median references are cached, so a second scan of the same folder is quicker.</div>
-        <div class="row" style="margin-top:8px"><input type="text" id="batchDir" style="flex:1" placeholder="/path/to/registered" title="Folder holding your registered (aligned) sub-frames"><button id="btnBatchBrowse" title="Choose the folder of registered subs">Browse</button></div>
+        <h3>Scan a folder of subs</h3>
+        <div class="hint">Compares every sub with a reference (the median of the subs, a rolling median of each sub's neighbours, or your stacked master), so stars, nebulosity and gradients cancel and only moving things such as meteors are left. Much more sensitive than single-frame detection. For best results the subs should be calibrated and debayered (colour/OSC cameras). If they are not lined up (registered), the app lines them up itself. Median references are cached, so a second scan of the same folder is quicker.</div>
+        <div class="row" style="margin-top:8px"><input type="text" id="batchDir" style="flex:1" placeholder="/path/to/subs" title="Folder holding your sub-frames, registered (lined up) or not"><button id="btnBatchBrowse" title="Choose the folder of subs">Browse</button></div>
         <div class="row" title="What each frame is compared with: the median of the subs, the median of its nearest neighbours, or your stacked master"><label>Reference</label>
           <label style="flex:none" title="Per-pixel median of the subs themselves (up to 40 frames; for bigger sets 25 frames sampled evenly across the night). Most sensitive; first scan builds it, later scans reuse the cache."><input type="radio" name="refMode" id="refMedian" value="median" title="Per-pixel median of the subs themselves (up to 40 frames; for bigger sets 25 frames sampled evenly across the night). Most sensitive; first scan builds it, later scans reuse the cache."> Median</label>
           <label style="flex:none" title="Your stacked master, registered to the subs. Quicker to start on a big set; its own star mask is used."><input type="radio" name="refMode" id="refMaster" value="master" checked title="Your stacked master, registered to the subs. Quicker to start on a big set; its own star mask is used."> Master</label>
           <label style="flex:none" title="Each sub is compared with the median of the nearest 8 subs in time (4 before, 4 after). For subs that are not registered (tracker) or nights where the sky changes. Slower, since each sub reads its neighbours."><input type="radio" name="refMode" id="refRolling" value="rolling" title="Each sub is compared with the median of the nearest 8 subs in time (4 before, 4 after). For subs that are not registered (tracker) or nights where the sky changes. Slower, since each sub reads its neighbours."> Rolling median</label></div>
         <div class="row" id="masterRow"><input type="text" id="batchMaster" style="flex:1" placeholder="master file (XISF, FITS, TIFF)" title="Your stacked master image, registered to the subs"><button id="btnMasterBrowse" title="Choose your stacked master file">Browse</button></div>
         <div class="row" id="flipRow" title="Flip the subs upside down before comparing. Needed when FITS or TIFF subs are stored bottom-up compared with the master (FITS and TIFF only)."><label>Flip frames</label><input type="checkbox" id="batchFlip"></div>
+        <div id="lineBox" style="display:none"><div class="hint" id="lineMsg" style="margin:6px 0 0"></div>
+          <div class="row" id="lineRow" title="Lets the app line the subs up by their stars before it compares them. Your files are not changed. Switch off to use the subs exactly as they are."><label>Line up the subs</label><input type="checkbox" id="lineUp" checked></div></div>
         <div id="orient"><span id="orientTxt"></span> <button id="btnFlipScan" style="display:none" title="Flip the frames vertically and start the scan again">Flip and scan</button></div>
         <div class="row" title="Leave empty for automatic"><label>Workers</label><input type="number" id="batchWorkers" min="1" max="64" style="width:90px" placeholder="auto" title="Number of frames processed at once. Empty = automatic; lower it if the computer runs out of memory."><span class="hint" id="workersHint"></span></div>
         <div class="row" title="Leave empty to use every image file in the folder; otherwise a pattern such as *.xisf"><label>Files</label><input type="text" id="batchPat" style="width:170px" title="Optional file pattern, for example *.fits or light_*.xisf" placeholder="all images, or e.g. *.fits"></div>
@@ -284,6 +286,7 @@ kbd{font-family:var(--mono);font-size:10px;border:1px solid var(--line);border-r
         <div class="hint" style="margin-top:6px">Click a frame to open it with its streaks. Yellow counts are candidates to review.</div></div>
       <div class="misbox" id="misBox" style="display:none"></div>
       <div class="misbox" id="fgBox" style="display:none"></div>
+      <div class="misbox" id="leftBox" style="display:none"></div>
       <div class="sortrow"><label>Sort</label><select class="sortSel" title="Order the list by time of capture or by score (brightness, length and fit to the radiant)"><option value="time">time</option><option value="score">score</option></select></div>
       <div id="frames" title="One row per frame: accepted count and candidates still to review. Click to open it."></div>
     </div>
@@ -590,6 +593,14 @@ function renderFgBox(fr){
   box.innerHTML = `${n} detection${n===1?'':'s'} in ${subs} sub${subs===1?'':'s'} hidden by the foreground mask (not accepted, not exported).`;
   box.style.display = '';
 }
+function renderLeftBox(fr){
+  const box = $('#leftBox'), left = fr.filter(f => f.status === 'left_out');
+  if (!left.length){ box.style.display = 'none'; return; }
+  const why = {}; left.forEach(f => (why[f.error] = why[f.error] || []).push(f.name.replace(/\.[^.]+$/, '')));
+  box.innerHTML = `${left.length} sub${left.length===1?' was':'s were'} left out because ${left.length===1?'it':'they'} could not be lined up:<br>` +
+    Object.entries(why).map(([w, n]) => `${esc(n.slice(0,3).join(', '))}${n.length > 3 ? ` and ${n.length-3} more` : ''}: ${esc(w)}`).join('<br>');
+  box.style.display = '';
+}
 function frameTags(f){
   const fl = f.flags || {}; let h = '';
   const fg = fgOf();
@@ -620,10 +631,10 @@ function renderFrames(){
   if (st.sortBy === 'score') order.sort((a,b) => frScore(fr[b]) - frScore(fr[a]));
   $('#frames').innerHTML = order.map(i => { const f = fr[i]; return `<div class="fr ${f.name===cur?'cur':''}" data-i="${i}">
       <div class="nm">${esc(f.name.replace(/\.xisf$/i,''))}</div>
-      <div>${f.stale?'<span class="tag stale" title="File changed since it was scanned: a scan will redo it, your decisions are kept">changed</span>':''}${f.edited?'<span class="tag ed" title="You edited this frame">edited</span>':''}${f.status==='error'?`<span class="tag err" title="${esc(f.error||'')}">error</span>`:''}${f.status==='pending'?'<span class="tag">not scanned</span>':''}${frameTags(f)}</div>
+      <div>${f.stale?'<span class="tag stale" title="File changed since it was scanned: a scan will redo it, your decisions are kept">changed</span>':''}${f.edited?'<span class="tag ed" title="You edited this frame">edited</span>':''}${f.status==='error'?`<span class="tag err" title="${esc(f.error||'')}">error</span>`:''}${f.status==='pending'?'<span class="tag">not scanned</span>':''}${f.status==='left_out'?`<span class="tag mis" title="Left out: ${esc(f.error||'')}">left out</span>`:''}${frameTags(f)}</div>
       <div class="${f.accepted?'':'n0'}" style="${f.accepted?'color:var(--accent)':''}">${f.misaligned && !f.accepted ? '–' : f.accepted+' ✓'}</div>
       <div class="${f.candidates?'':'n0'}" style="${f.candidates?'color:var(--cand)':''}">${f.misaligned && !f.candidates ? '–' : f.candidates+' ?'}</div></div>`; }).join('');
-  renderMisBox(fr); renderFgBox(fr);
+  renderMisBox(fr); renderFgBox(fr); renderLeftBox(fr);
   document.querySelectorAll('.fr').forEach(e => e.onclick = async () => {
     await flushSave();
     const f = st.batch.frames[+e.dataset.i];
@@ -644,6 +655,7 @@ function restoreUi(sum){
   const u = (sum.setup || {}).ui; if (!u) return;
   (u.mode === 'master' ? $('#refMaster') : u.mode === 'rolling' ? $('#refRolling') : $('#refMedian')).checked = true;
   $('#batchMaster').value = u.master || ''; $('#batchWorkers').value = u.workers || ''; $('#batchFlip').checked = !!u.flip;
+  if (u.register !== undefined) $('#lineUp').checked = u.register !== 'off';
   if (u.pattern !== undefined && !$('#batchPat').value) $('#batchPat').value = u.pattern || '';
   syncRefUi();
 }
@@ -842,8 +854,37 @@ function batchBody(extra){
   savePrefs();
   return {folder: $('#batchDir').value, pattern: $('#batchPat').value.trim(), force: $('#batchForce').checked,
     reference: refMode(), master: refMode()==='master' ? $('#batchMaster').value.trim() : '', workers: w > 0 ? w : null,
-    flip: $('#batchFlip').checked, ...(extra||{})};
+    flip: $('#batchFlip').checked, register: $('#lineUp').checked ? 'auto' : 'off', ...(extra||{})};
 }
+// ---- one line under the reference choice: are the subs of this folder lined up?
+let lineKey = '', lineSeen = '', lineRes = null;
+function renderLineUp(){
+  const box = $('#lineBox'), r = lineRes, rolling = refMode() === 'rolling', sw = $('#lineUp');
+  if (!r || !r.message){ box.style.display = 'none'; return; }
+  box.style.display = '';
+  sw.disabled = rolling; $('#lineRow').style.opacity = rolling ? .5 : '';
+  let t = r.message;
+  if (rolling) t = 'Rolling median compares each sub with its neighbours as they are, so the app does not line them up.';
+  else if (r.register && !sw.checked) t = t.replace(/ The app will line them up( to it)?\./, '') + ' They will be used as they are.';
+  else if (r.register && refMode() === 'median') t += ' It then stacks them into our own master (meteors left out) to compare with.';
+  $('#lineMsg').textContent = t;
+}
+async function checkLineUp(){
+  const q = new URLSearchParams({folder: $('#batchDir').value.trim(), pattern: $('#batchPat').value.trim(),
+    master: refMode() === 'master' ? $('#batchMaster').value.trim() : '', flip: $('#batchFlip').checked});
+  const key = q.toString();
+  if (key !== lineSeen){ lineSeen = key; if (key !== lineKey){ lineRes = null; renderLineUp(); } return; }   // wait until it stops changing
+  if (key === lineKey || !$('#batchDir').value.trim() || (st.batch && st.batch.state === 'running')) return;
+  lineKey = key; lineRes = {message: 'Checking whether the subs are lined up…'}; renderLineUp();
+  let r = null;
+  try { r = await api('/api/registration_check?' + key); } catch(e){}
+  if (key !== lineKey) return;      // another folder meanwhile: this answer is old
+  if (r && r.stale){ lineKey = ''; r = null; }
+  lineRes = r; renderLineUp();
+}
+setInterval(checkLineUp, 600);
+$('#lineUp').addEventListener('change', renderLineUp);
+document.querySelectorAll('input[name=refMode]').forEach(e => e.addEventListener('change', renderLineUp));
 // A rescan keeps your per-frame edits. If there are some and the scan would redo the frames
 // (Rescan all) or uses another reference, ask whether to start fresh.
 async function askAboutEdits(){

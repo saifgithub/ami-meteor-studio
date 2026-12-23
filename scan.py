@@ -56,6 +56,7 @@ except ImportError:  # pragma: no cover
     from xisf import open_xisf as open_image
 
 import reference as _ref
+import register
 from paths import cache_dir, set_runtime_cache_dir
 from detect import (DetectParams, _block_mean, _robust_sigma, _star_mask, detect,
                     radiant as _radiant, reference_params)
@@ -524,6 +525,8 @@ def _init_worker(cfg: dict):
     os.environ.setdefault("OMP_NUM_THREADS", "1")
     global _FLIP
     _FLIP = bool(cfg.get("flip"))
+    register.set_registry(cfg.get("warps"))       # which subs are read lined up
+    register.THREADS = int(cfg.get("warp_threads") or 2)
     _W["cfg"] = cfg
     set_runtime_cache_dir(cfg.get("cache_dir"))   # same folder as the parent process
     _W["dp"] = DetectParams(**cfg["dp"])
@@ -816,7 +819,7 @@ def _interruptible(fn, stop_check, *a):
 
 
 def _prepare_reference(files: list[Path], master, opts: ScanOpts, progress, stop_check=lambda: None,
-                       rolling: bool = False):
+                       rolling: bool = False, lineup: str = ""):
     """Decide the reference and write it where workers can mmap it.
 
     Returns (cfg_part, description, identity)."""
@@ -835,6 +838,13 @@ def _prepare_reference(files: list[Path], master, opts: ScanOpts, progress, stop
         ident = "master:" + _ident(Path(master))
         desc = f"master {Path(master).name}"
         src = lambda: (open_image(Path(master), True) if _FLIP else open_image(Path(master))).images[0].normalized()  # noqa: E731
+        mode = "master"
+    elif lineup:       # subs we lined up ourselves: stack them into our own master
+        if len(files) < 3:
+            raise ValueError(f"Only {len(files)} subs could be lined up; at least 3 are needed (or choose a master)")
+        ident = "own:" + hashlib.sha1("\n".join([lineup] + sorted(_ident(f) for f in files)).encode()).hexdigest()[:16]
+        desc = f"our own stacked master of {len(files)} subs"
+        src = lambda: _ref.own_master(files, lambda f, m: progress(0.1 * f, m), flip=_FLIP or None)  # noqa: E731
         mode = "master"
     elif len(files) <= opts.median_max_frames:
         if len(files) < 3:
@@ -928,14 +938,16 @@ def _kill_pool(pool, immediate: bool):
 
 def run_scan(folder, files, session: Session, master=None, params: dict | None = None, workers: int | None = None,
              progress=None, cancel: threading.Event | None = None, force: bool = False, radiant=None,
-             flip: bool = False, rolling: bool = False) -> dict:
+             flip: bool = False, rolling: bool = False, registration: dict | None = None) -> dict:
     """Scan `files` (Paths) into `session`. See the module docstring.
 
     params: flat dict of overrides for DetectParams and ScanOpts fields (see master_params()).
     radiant: optional (x, y) pixel position to rank trails against.
     flip: read FITS/TIFF frames flipped vertically (XISF is never flipped).
     rolling: no master; each sub is compared with the median of its nearest neighbours in the whole
-    `files` list (name/time order), also when only some of the subs need scanning."""
+    `files` list (name/time order), also when only some of the subs need scanning.
+    registration: result of register.compute_registration for these files (not with rolling): subs are
+    read lined up, those it left out are recorded with their reason and not scanned."""
     global _FLIP
     _FLIP = bool(flip)
     t_start = time.time()
@@ -973,7 +985,16 @@ def run_scan(folder, files, session: Session, master=None, params: dict | None =
     if not files:
         return {**summary, "seconds": 0.0, "workers": 0, "reference": None}
 
-    cfg_ref, desc, ident = _prepare_reference(files, master, opts, progress, stop_check, rolling=rolling and master is None)
+    every, left, lineup = files, [], ""
+    if registration is not None:
+        register.set_registry(register.entries_for(registration, folder))
+        lineup = register.identity_of(registration)
+        records = registration["records"]
+        left = [f for f in files if not records.get(f.name, {}).get("ok")]
+        files = [f for f in files if records.get(f.name, {}).get("ok")]
+        summary["left_out"] = len(left)
+    cfg_ref, desc, ident = _prepare_reference(files, master, opts, progress, stop_check, rolling=rolling and master is None,
+                                              lineup=lineup)
     mode = cfg_ref["mode"]
     use_dp = dp if mode == "master" else dp_median
     scan_fields = {k: v for k, v in asdict(opts).items() if not k.startswith(("recur_", "cont_"))}
@@ -983,13 +1004,25 @@ def run_scan(folder, files, session: Session, master=None, params: dict | None =
           "engine": ENGINE_VERSION}
     if flip:
         kd["flip"] = True
+    if lineup:                      # only when lining up, so earlier sessions keep their key
+        kd["registration"] = lineup
     key = params_key(kd)
     todo = [f for f in files if force or session.needs_scan(f, key) is not None]
     summary["skipped"] = len(files) - len(todo)
-    nw = max(1, min(workers or default_workers(), len(todo))) if todo else 0
-    cfg = {**cfg_ref, "dp": asdict(use_dp), "opts": asdict(opts), "key": key, "flip": bool(flip), "cache_dir": str(cache_dir())}
+    for f in left:                  # listed with the reason; not scanned and not an error
+        why = registration["records"].get(f.name, {}).get("reason", "not lined up")
+        session.add_scan({"path": str(f), "name": f.name, **file_id(f), "status": "left_out", "error": why, "key": key,
+                          "streaks": [], "flags": {}, "match": None, "epoch": infos[f]["epoch"], "time": infos[f]["time"]})
+    auto = default_workers()
+    if lineup:          # lining a sub up as it is read needs about 1 GB more per worker
+        auto = max(1, min(auto, int(_free_ram() / 3e9)))
+    nw = max(1, min(workers or auto, len(todo))) if todo else 0
+    cfg = {**cfg_ref, "dp": asdict(use_dp), "opts": asdict(opts), "key": key, "flip": bool(flip), "cache_dir": str(cache_dir()),
+           "warps": register.entries() if lineup else {},
+           "warp_threads": 1 if nw >= 4 else 2}
     session.set_setup(reference=desc, reference_ident=ident, mode=mode, engine=ENGINE_VERSION, key=key,
-                      master=str(master) if master else None, files=len(files), flip=bool(flip),
+                      master=str(master) if master else None, files=len(every), flip=bool(flip),
+                      registration={"active": True, "id": lineup} if lineup else None,
                       reference_file=cfg_ref.get("master"),
                       **({"order": [f.name for f in files]} if mode == "rolling" else {}))   # neighbours for export and previews
     rss = 0.0
@@ -1049,7 +1082,7 @@ def run_scan(folder, files, session: Session, master=None, params: dict | None =
         _progress(0.96, "Cross-frame pass: recurrence, continuation, radiant")
         cross = rescore(session, radiant=radiant, opts=opts, names={f.name for f in files})
         _progress(1.0, "Done")
-    summary.update(summarize(session, files))
+    summary.update(summarize(session, every))
     summary.update({"seconds": round(time.time() - t_start, 1), "workers": nw, "reference": desc, "mode": mode,
                     "sec_per_frame": round(float(np.mean(sec)), 2) if sec else None,
                     "peak_rss_mb_per_worker": rss, "cross": cross, "key": key})
