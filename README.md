@@ -2,7 +2,7 @@
 
 Find, review and extract meteors from a night of astrophotography subs.
 
-AMI Meteor Studio compares each registered sub against a reference (your stacked master, or a median of the subs), finds the streaks, and lets you accept or reject each one, trim its ends and adjust its colour. It then exports meteor-only layers to add onto your master in any image editor, plus a combined composite, masks, a contact sheet and stretched preview pictures.
+AMI Meteor Studio lines up your subs, compares each one with a reference (your stacked master, or one it makes from the subs), finds the streaks, and lets you accept or reject each one, trim its ends and adjust its colour. It then exports meteor-only layers to add onto your master in any image editor, plus a combined composite, masks, a contact sheet and stretched preview pictures.
 
 ![AMI Meteor Studio reviewing a Geminid meteor](docs/images/hero.jpg)
 
@@ -31,7 +31,7 @@ ami-meteor
 
 ## Using it
 
-Your subs should be calibrated, debayered (for colour cameras) and registered. XISF, FITS and TIFF files are accepted (PixInsight friendly).
+Point it at a folder of subs: camera raw files (ARW, CR2, CR3, NEF, DNG, RAF, ORF, RW2), XISF, FITS or TIFF. If they are not registered, the app lines them up by their stars and stacks its own master. Calibrated, debayered subs from PixInsight or Siril give a cleaner result.
 
 1. **Batch:** choose the folder of subs and a reference, then press **Scan folder**.
 2. **Meteors:** go through each frame and accept or reject its streaks.

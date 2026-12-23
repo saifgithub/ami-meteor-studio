@@ -165,7 +165,7 @@ kbd{font-family:var(--mono);font-size:10px;border:1px solid var(--line);border-r
   </header>
 
   <aside id="left">
-    <div class="sec"><h3>Images in file</h3><div id="images" class="hint" title="The images stored in the open file: click one to view it">Open an .xisf file</div></div>
+    <div class="sec"><h3>Images in file</h3><div id="images" class="hint" title="The images stored in the open file: click one to view it">No file open</div></div>
     <div class="sec"><h3>Display</h3>
       <div class="row" title="Screen display only: your files are not changed"><label>Stretch</label><select id="stretch" title="How the picture is brightened on screen only. Auto (STF) suits most linear data; this never changes your files."><option value="auto" title="Automatic screen stretch, like PixInsight's auto-stretch">Auto (STF)</option><option value="linear" title="Raw values with no stretch: usually very dark">Linear</option><option value="export" title="Previews the shared export stretch on the frame shown. The stretched export itself is base + meteors; this is the displayed frame with the same black, sky brightness and white balance.">Export stretch</option></select></div>
       <div class="row"><label>Channel</label><select id="channel" title="Which colour channel to show. Luminance is the brightness of all three combined."><option value="rgb">RGB</option><option value="lum">Luminance</option><option value="r">R</option><option value="g">G</option><option value="b">B</option></select></div>
@@ -263,11 +263,11 @@ kbd{font-family:var(--mono);font-size:10px;border:1px solid var(--line);border-r
     <div class="tab on" id="t-batch">
       <div class="sec">
         <h3>Scan a folder of subs</h3>
-        <div class="hint">Compares every sub with a reference (the median of the subs, a rolling median of each sub's neighbours, or your stacked master), so stars, nebulosity and gradients cancel and only moving things such as meteors are left. Much more sensitive than single-frame detection. For best results the subs should be calibrated and debayered (colour/OSC cameras). If they are not lined up (registered), the app lines them up itself. Median references are cached, so a second scan of the same folder is quicker.</div>
+        <div class="hint">Compares every sub with a reference (the median of the subs, a rolling median of each sub's neighbours, or your stacked master), so stars, nebulosity and gradients cancel and only moving things such as meteors are left. Much more sensitive than single-frame detection. Camera raw files work too. If the subs are not lined up (registered), the app does it. A second scan of the same folder is quicker.</div>
         <div class="row" style="margin-top:8px"><input type="text" id="batchDir" style="flex:1" placeholder="/path/to/subs" title="Folder holding your sub-frames, registered (lined up) or not"><button id="btnBatchBrowse" title="Choose the folder of subs">Browse</button></div>
         <div class="row" title="What each frame is compared with: the median of the subs, the median of its nearest neighbours, or your stacked master"><label>Reference</label>
-          <label style="flex:none" title="Per-pixel median of the subs themselves (up to 40 frames; for bigger sets 25 frames sampled evenly across the night). Most sensitive; first scan builds it, later scans reuse the cache."><input type="radio" name="refMode" id="refMedian" value="median" title="Per-pixel median of the subs themselves (up to 40 frames; for bigger sets 25 frames sampled evenly across the night). Most sensitive; first scan builds it, later scans reuse the cache."> Median</label>
-          <label style="flex:none" title="Your stacked master, registered to the subs. Quicker to start on a big set; its own star mask is used."><input type="radio" name="refMode" id="refMaster" value="master" checked title="Your stacked master, registered to the subs. Quicker to start on a big set; its own star mask is used."> Master</label>
+          <label style="flex:none" title="No master needed: the app makes the reference from your subs. If it has to line them up first, it stacks all of them into its own master, meteors left out. The first scan builds it, later scans reuse it."><input type="radio" name="refMode" id="refMedian" value="median" checked title="No master needed: the app makes the reference from your subs. If it has to line them up first, it stacks all of them into its own master, meteors left out. The first scan builds it, later scans reuse it."> Median</label>
+          <label style="flex:none" title="Your own stacked master. Quicker to start on a big set. Subs that are not lined up with it are lined up to it."><input type="radio" name="refMode" id="refMaster" value="master" title="Your own stacked master. Quicker to start on a big set. Subs that are not lined up with it are lined up to it."> Master</label>
           <label style="flex:none" title="Each sub is compared with the median of the nearest 8 subs in time (4 before, 4 after). For subs that are not registered (tracker) or nights where the sky changes. Slower, since each sub reads its neighbours."><input type="radio" name="refMode" id="refRolling" value="rolling" title="Each sub is compared with the median of the nearest 8 subs in time (4 before, 4 after). For subs that are not registered (tracker) or nights where the sky changes. Slower, since each sub reads its neighbours."> Rolling median</label></div>
         <div class="row" id="masterRow"><input type="text" id="batchMaster" style="flex:1" placeholder="master file (XISF, FITS, TIFF)" title="Your stacked master image, registered to the subs"><button id="btnMasterBrowse" title="Choose your stacked master file">Browse</button></div>
         <div class="row" id="flipRow" title="Flip the subs upside down before comparing. Needed when FITS or TIFF subs are stored bottom-up compared with the master (FITS and TIFF only)."><label>Flip frames</label><input type="checkbox" id="batchFlip"></div>
@@ -308,7 +308,7 @@ kbd{font-family:var(--mono);font-size:10px;border:1px solid var(--line);border-r
         <div class="hint" id="choiceDesc"></div>
         <div class="sec" id="mopBox" style="border:1px solid var(--line,#2a2f36);border-radius:6px;padding:8px;margin:8px 0">
           <b>Meteors on your picture</b>
-          <div class="hint">Adds all accepted meteors onto a clean picture of the same frame: your stacked master or one sub.</div>
+          <div class="hint">Leave this empty to use the master from your scan. Or give another picture of the same sky, for example your finished PixInsight picture, and the meteors go onto that.</div>
           <div class="row" title="The picture the meteors are added onto for Base + meteors: your stacked master, your finished picture (any size, cropped or rotated, even a stretched JPEG/PNG: the meteors are lined up to it by its stars), or one chosen sub. Empty: the set's median reference"><input type="text" id="expBase" style="flex:1" placeholder="your finished picture, master or a sub (empty = the set's median reference)"><button id="btnBaseBrowse" title="Choose your stacked master as the base">Browse</button><button id="btnBaseSub" title="Use the sub-frame open in the viewer as the base instead of a master">Selected sub</button></div>
           <div class="msg" id="baseMsg" title="Any picture of the same sky works: another size, cropped, rotated, even a stretched JPEG or PNG. The meteors are lined up to it by its stars."></div>
         </div>
@@ -432,24 +432,24 @@ kbd{font-family:var(--mono);font-size:10px;border:1px solid var(--line);border-r
   <div class="sec" style="display:flex;align-items:center;gap:6px"><h2 style="flex:1">AMI Meteor Studio: getting started</h2><button id="helpClose" title="Close the help (Esc)">Close</button></div>
   <div class="body">
     <h4>Before you start</h4>
-    <p>The app works on <b>subs</b>: the individual exposures of your session (sub-frames, lights). For best results they should be:</p>
+    <p>The app works on <b>subs</b>: the individual exposures of your session (sub-frames, lights). They can be:</p>
     <ul>
-      <li><b>Calibrated</b> with darks, flats and bias/dark-flats, so hot pixels, dust shadows and vignetting don't show up as differences.</li>
-      <li><b>Debayered</b> if they come from a colour (OSC) camera, so they are RGB images. Mono subs are used as they are.</li>
-      <li><b>Registered</b> (aligned) to each other, and to your master if you use one, so stars cancel and the meteor positions match across files.</li>
+      <li><b>Camera raw files</b> straight from the camera: the app lines them up and makes its own master. No darks or flats are used.</li>
+      <li><b>Calibrated and debayered</b> subs from PixInsight or Siril: cleaner. The app lines them up if they are not registered yet.</li>
+      <li><b>Registered</b> subs: used as they are, with your master if you have one.</li>
     </ul>
     <p>XISF, FITS, TIFF and camera raw files (ARW, CR2, CR3, NEF, DNG, RAF, ORF, RW2) are accepted; raw subs are lined up by the app, and stay untouched. In PixInsight's WBPP, the registered output (for example the <code>_c_d_r</code> files) is what you want; any file names work.</p>
     <h4>Getting started</h4>
     <ol>
-      <li><b>Batch.</b> <i>Browse</i> to the folder of registered subs. Choose the <b>Reference</b>: <b>Master</b> (then <i>Browse</i> to your stacked master) or <b>Median</b> (built from the subs themselves). Press <b>Scan folder</b>, or <b>Open folder</b> to reload a saved scan.</li>
+      <li><b>Batch.</b> <i>Browse</i> to the folder of subs. Choose the <b>Reference</b>: <b>Median</b> (the app makes it from your subs) or <b>Master</b> (your own stacked master). Press <b>Scan folder</b>, or <b>Open folder</b> to reload a saved scan.</li>
       <li><b>Review.</b> Click a frame in the list. In <b>Meteors</b>, go through each streak: <kbd>A</kbd> accept, <kbd>R</kbd> reject, drag the round end handles or press <kbd>E</kbd> to fit the ends, <kbd>D</kbd> to draw one that was missed. The profile shows brightness along the line: put the ends where the curve drops into the shaded noise band.</li>
       <li><b>Colour (optional).</b> Open the <b>Colour</b> panel for the selected meteor. Choose <i>Manual</i> for sliders; the before/after preview shows the effect.</li>
       <li><b>Export.</b> Choose the output folder and what you want: <b>Finished picture</b>, <b>For editing</b> or <b>Everything</b> (single items are under <b>Advanced</b>). The base picture can be your master or a <i>Selected sub</i>. Set the <b>Shared stretch</b>: <i>Black</i> (use <i>Pick</i> on an empty patch of sky) and the <i>Sky brightness</i> slider; the viewer shows the result live. Then <b>Export all frames</b>.</li>
     </ol>
     <h4>What the files are</h4>
     <ul>
-      <li><b>Layers</b>: one linear, meteor-only image per frame. Add them onto your master in PixelMath.</li>
-      <li><b>Meteors composite</b>: all frames combined into <code>meteors_combined</code>. In PixelMath: <code>$T + meteors_combined</code>.</li>
+      <li><b>Meteor layers</b>: one meteor-only picture per sub, on black.</li>
+      <li><b>Meteors only, combined</b>: the meteors of all subs in <code>meteors_combined</code>. In PixelMath: <code>$T + meteors_combined</code>.</li>
       <li><b>Base + meteors</b>: your master with the meteors already added.</li>
       <li><b>Clean master</b>: your sky without any meteor. <b>Lined-up subs</b> (registered subs): the whole picture of each sub with the stars in the same place.</li>
       <li><b>Stretched pictures</b>: ready-to-view JPEG/PNG/TIFF made with the Shared stretch.</li>

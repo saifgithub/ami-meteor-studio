@@ -1,31 +1,62 @@
 # AMI Meteor Studio: user guide
 
-## Before you start
+## The quick way: from camera files to a finished picture
 
-The app works on **subs**: the individual exposures of your session (sub-frames, lights). For best results they should be:
+1. In **Batch**, press *Browse* and pick the folder with your night's raw files (ARW, CR2, CR3, NEF, DNG, RAF, ORF or RW2).
+2. Leave the reference on **Median** and press **Scan folder**. The app lines the subs up by their stars, stacks them into a master without meteors, and looks for meteors in every sub.
+3. Click through the meteors it found and accept (`A`) or reject (`R`) them.
+4. In **Export**, choose an output folder, leave **Finished picture** selected and press **Export all frames**.
 
-- **Calibrated** with darks, flats and bias/dark-flats, so hot pixels, dust shadows and vignetting don't show up as differences.
-- **Debayered** if they come from a colour (OSC) camera, so they are RGB images. Mono subs are used as they are.
-- **Registered** (aligned) to each other, and to your master if you use one, so stars cancel and the meteor positions match across files.
+You don't need PixInsight or Siril for this. If you want the best possible picture, process your stack there as you always have, then give the result to the app as the base picture (see *Meteors on your picture*).
 
-XISF, FITS and TIFF are accepted. In PixInsight's WBPP, the registered output (for example the `_c_d_r` files) is what you want; any file names work.
+## What subs you can use
+
+XISF, FITS, TIFF and camera raw files. Any file names work.
+
+- **Camera raw files** are used as they are. The app removes single hot pixels, but it does not use darks or flats, so dark corners stay dark. If a folder holds both raw files and XISF/FITS/TIFF files, the app uses the kind there are more of; type `*.arw` (for example) in *Files* to choose. There is no raw support on Intel Macs. Pictures stay the way round the sensor sees them, so upright shots come out sideways.
+- **Calibrated and debayered subs** from PixInsight or Siril give a cleaner result. In PixInsight's WBPP, the registered output is the best choice, but the debayered files work too.
+
+## Lining up the subs
+
+The stars must sit in the same place in every sub, so that they cancel and only the meteors are left. When you choose a folder, the app looks at a few subs and says what it found:
+
+- **"These subs are already lined up."** Nothing more is done.
+- **"These subs are not lined up."** The app lines them up when you press *Scan folder*. With *Master* it lines them up to your master; otherwise to a sub from the middle of the night, and then stacks its own master.
+
+Your files are never changed: the app remembers how each sub has to be moved and applies it when reading. It also corrects for lens distortion, and it handles a camera that was turned upside down by the mount or aimed somewhere else during the night, as long as the pictures overlap. Subs it cannot line up (clouds, another part of the sky) are left out and listed with the reason.
+
+Switch **Line up the subs** off to use the subs exactly as they are. *Rolling median* never lines subs up.
+
+- **Time:** the first scan takes roughly 10 to 15 seconds per 20-megapixel sub. The result is saved, so later scans are much quicker.
+- **Fixed tripod:** the stars are lined up, so the ground moves from sub to sub and is blurred in the master. Use the *Foreground mask* to hide false detections there.
+- **With your own master and subs that are not lined up**, more meteors may be marked *check* for you to accept. Letting the app make its own master avoids this.
 
 ## Getting started
 
-1. **Batch.** Click *Browse* to pick the folder of registered subs. Choose the **Reference**: **Master** (then *Browse* to your stacked master), **Median** (built from the subs themselves) or **Rolling median** (a separate median for each sub, built from its neighbours in time). Press **Scan folder**, or **Open folder** to reload a saved scan.
-   - *Median*: per-pixel median of the subs themselves (up to 40 frames; for bigger sets 25 frames sampled evenly across the night). Most sensitive; the first scan builds it, later scans reuse the cache.
+1. **Batch.** Click *Browse* to pick the folder of subs. Choose the **Reference**: **Master** (then *Browse* to your stacked master), **Median** (built from the subs themselves) or **Rolling median** (a separate median for each sub, built from its neighbours in time). Press **Scan folder**, or **Open folder** to reload a saved scan.
+   - *Median*: needs no master. If the app has to line the subs up, it stacks all of them into its own master, with meteors, planes and satellites left out. If they are already lined up, it uses the per-pixel median of the subs themselves (up to 40 frames; for bigger sets 25 frames sampled evenly across the night). Most sensitive; the first scan builds it, later scans reuse the cache.
    - *Rolling median*: each sub is compared with the median of the 8 subs nearest to it in time (4 before and 4 after; at the start and end of the night, 8 from the one side). Use it for subs that are not registered (for example tracker subs whose stars drift slowly across the night) or nights when the sky changes. It only works when the stars move less than about half a pixel from one sub to the next; with a fixed tripod they move too far and every star shows up as a difference. It is slower than Median because every sub reads its 8 neighbours, and nothing is cached. Needs at least 4 subs. Export, the colour previews and the *Subtract set reference* option work after a rolling scan too: each sub then uses its own neighbours' median as its reference, built when needed (a few seconds per sub on full-size frames). The shared stretch and white balance are judged on the reference of the middle sub, and *Base + meteors* is greyed out: the subs don't line up with each other and there is no master, so there is no common picture to add the meteors to. Export the layers and the meteors composite instead. If you do have a picture to use, type it or choose it in the *base* box in the Export tab (or press *Selected sub*) and the option comes back.
    - *Master*: your stacked master, registered to the subs. Quicker to start on a big set; its own star mask is used.
 2. **Review.** Click a frame in the list. In the **Meteors** tab, go through each streak: `A` accept, `R` reject, drag the round end handles or press `E` to fit the ends, `D` to draw one that was missed. The profile shows brightness along the line: put the ends where the curve drops into the shaded noise band.
 3. **Colour (optional).** Open the **Colour** panel for the selected meteor. Choose *Manual* for sliders; the before/after preview shows the effect.
-4. **Export.** Choose the output folder. In **Meteors on your picture**, give the base (your finished picture, your master, or *Selected sub*) and tick *Base + meteors*. Under **Write as**, choose *Linear*, *Stretched* or both. Then tick the other outputs. Set the **Shared stretch**: *Black* (use *Pick* on an empty patch of sky) and the *Sky brightness* slider; the viewer shows the result live (Display > Stretch > Export stretch). Then press **Export all frames**.
+4. **Export.** Choose the output folder and one of the three choices (see *What the files are*). To put the meteors on another picture, give it under **Meteors on your picture** (your finished picture, your master, or *Selected sub*). Set the **Shared stretch**: *Black* (use *Pick* on an empty patch of sky) and the *Sky brightness* slider; the viewer shows the result live (Display > Stretch > Export stretch). Then press **Export all frames**.
 
 ## What the files are
 
-- **Layers**: one linear, meteor-only image per frame. Add them onto your master in PixelMath.
-- **Meteors composite**: all frames combined into `meteors_combined`. In PixelMath: `$T + meteors_combined`.
-- **Base + meteors**: your picture with the meteors already added. It is written in the formats you choose under *Write as*. The box *Meteors on your picture* in the Export tab holds this option. Choosing a base ticks it for you. See below.
-- **Stretched pictures**: ready-to-view JPEG / PNG / TIFF made with the Shared stretch. *Stretched* is on by default, so you get a picture that looks right in any viewer. Linear files are never stretched.
+The three choices at the top of the Export tab:
+
+- **Finished picture**: your picture with all the meteors, ready to share, and a sheet showing each meteor.
+- **For editing**: the clean master, the meteors alone, the picture with meteors, the mask, and the lined-up subs that have a meteor.
+- **Everything**: all of it, plus the layers, the CSV list and the PixelMath recipe. Only *All lined-up subs* stays off, because of its size.
+
+Single items are under **Advanced**; the size of each is shown before you export. Every picture can be written **Linear** (never stretched, for PixInsight or Siril) and **Stretched** (ready to view; JPEG, PNG or TIFF). All stretched files use the same *Shared stretch*, so they match each other.
+
+- **Base + meteors**: your picture with the meteors already added. See below.
+- **Meteors only, combined**: the meteors of all subs on black. Add the linear one to a linear master (PixelMath: `$T + meteors_combined`); lay the stretched one over a stretched picture with *Screen* blending in Photoshop or GIMP.
+- **Clean master**: your sky without any meteor, stacked from your subs. Needs at least 3 subs.
+- **Meteor layers**: one picture per sub with only its meteors, on black. Use them like the combined one, but pick the meteors you want.
+- **Lined-up subs with meteors** (registered subs): the whole picture of each sub that has a meteor, background kept, for masking a meteor in by hand. If your subs were already lined up, only stretched copies are written, because linear ones would be copies of your own files.
+- **All lined-up subs**: the same for every sub, for stacking in other software. Big: about 120 MB for each 20-megapixel sub in 16-bit.
 - **Mask**: black and white mask of the accepted trails.
 - **Recipe**: a text file with PixelMath instructions to rebuild the base + meteors image.
 - **Sheet**: one picture showing every accepted meteor.
