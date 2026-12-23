@@ -55,6 +55,7 @@ try:
 except ImportError:  # pragma: no cover
     from xisf import open_xisf as open_image
 
+import raw
 import reference as _ref
 import register
 from paths import cache_dir, set_runtime_cache_dir
@@ -507,8 +508,14 @@ def median_alignment(data: np.ndarray, ref: np.ndarray, opts: ScanOpts, cache: d
             "star_resid_bad": round(float((rel > 0.25).mean()), 3)}
 
 
-def judge_match(m: dict, opts: ScanOpts) -> bool:
-    return bool(m["sky_ratio"] > opts.poor_sky_ratio or m["star_resid_bad"] > opts.poor_star_resid
+# demosaicing makes neighbouring pixels share their noise, so the pixel-to-pixel noise that sky_ratio
+# divides by comes out low: 1.7 for two camera raw subs one after the other, 1.2 for the same two
+# debayered by PixInsight
+RAW_SKY_RATIO = 1.4
+
+
+def judge_match(m: dict, opts: ScanOpts, from_raw: bool = False) -> bool:
+    return bool(m["sky_ratio"] > opts.poor_sky_ratio * (RAW_SKY_RATIO if from_raw else 1.0) or m["star_resid_bad"] > opts.poor_star_resid
                 or m["n_stars"] < opts.poor_min_stars)
 
 
@@ -565,7 +572,7 @@ def scan_frame(path: str, cfg: dict | None = None) -> dict:
                                  f"{ref.shape[2]}x{ref.shape[1]}x{ref.shape[0]}: not registered to the same frame?")
             streaks, neg, match = analyse_frame(data, _W["pack"], opts, dp, p.name)
             match["mode"] = "master"
-            poor = judge_match(match, opts)
+            poor = judge_match(match, opts, raw.is_raw(p))
         else:
             rolling = mode == "rolling"
             if rolling:       # this sub's own reference: median of its neighbours, built in strips
@@ -802,7 +809,8 @@ def default_workers() -> int:
 
 def _ident(p: Path) -> str:
     st = Path(p).stat()
-    return f"{Path(p).resolve()}|{st.st_size}|{int(st.st_mtime)}"
+    ver = f"|{raw.VERSION}" if raw.is_raw(p) else ""       # pixels also depend on how raw is read
+    return f"{Path(p).resolve()}|{st.st_size}|{int(st.st_mtime)}{ver}"
 
 
 def _interruptible(fn, stop_check, *a):
@@ -1082,6 +1090,7 @@ def run_scan(folder, files, session: Session, master=None, params: dict | None =
         _progress(0.96, "Cross-frame pass: recurrence, continuation, radiant")
         cross = rescore(session, radiant=radiant, opts=opts, names={f.name for f in files})
         _progress(1.0, "Done")
+    raw.clear_tmp()          # decoded copies of raw subs (median references)
     summary.update(summarize(session, every))
     summary.update({"seconds": round(time.time() - t_start, 1), "workers": nw, "reference": desc, "mode": mode,
                     "sec_per_frame": round(float(np.mean(sec)), 2) if sec else None,

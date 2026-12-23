@@ -154,7 +154,7 @@ kbd{font-family:var(--mono);font-size:10px;border:1px solid var(--line);border-r
 <div id="app">
   <header>
     <div class="brand">AMI <span>Meteor</span> Studio</div>
-    <button id="btnOpen" title="Open a single image (XISF, FITS or TIFF) to look at it or hunt for streaks in it">Open…</button>
+    <button id="btnOpen" title="Open a single image (XISF, FITS, TIFF or camera raw) to look at it or hunt for streaks in it">Open…</button>
     <div id="path" title="The file currently shown in the viewer">No file open</div>
     <span id="hdrScan" class="hint" style="display:none"></span><button class="danger" id="hdrStop" title="Stop the running scan right now. Frames already finished are kept.">Stop scan</button>
     <button id="btnSettings" title="Settings: where the cache of references and star masks is kept">Settings</button>
@@ -417,7 +417,7 @@ kbd{font-family:var(--mono);font-size:10px;border:1px solid var(--line);border-r
       <li><b>Debayered</b> if they come from a colour (OSC) camera, so they are RGB images. Mono subs are used as they are.</li>
       <li><b>Registered</b> (aligned) to each other, and to your master if you use one, so stars cancel and the meteor positions match across files.</li>
     </ul>
-    <p>XISF, FITS and TIFF are accepted. In PixInsight's WBPP, the registered output (for example the <code>_c_d_r</code> files) is what you want; any file names work.</p>
+    <p>XISF, FITS, TIFF and camera raw files (ARW, CR2, CR3, NEF, DNG, RAF, ORF, RW2) are accepted; raw subs are lined up by the app, and stay untouched. In PixInsight's WBPP, the registered output (for example the <code>_c_d_r</code> files) is what you want; any file names work.</p>
     <h4>Getting started</h4>
     <ol>
       <li><b>Batch.</b> <i>Browse</i> to the folder of registered subs. Choose the <b>Reference</b>: <b>Master</b> (then <i>Browse</i> to your stacked master) or <b>Median</b> (built from the subs themselves). Press <b>Scan folder</b>, or <b>Open folder</b> to reload a saved scan.</li>
@@ -485,7 +485,7 @@ function loadInfo(info){
   $('#detSrc').innerHTML = opts; $('#detSrc').value = rej >= 0 ? rej : 0;
   $('#remImg').innerHTML = opts;
   $('#btnDetect').disabled = false;
-  const base = info.path.replace(/\.xisf$/i,'');
+  const base = info.path.replace(/\.(xisf|arw|cr2|cr3|nef|dng|raf|orf|rw2)$/i,'');
   $('#savePath').value = base + '_meteors.xisf';
   $('#maskPath').value = base + '_meteor_mask.png';
   $('#saveImgs').innerHTML = info.images.map(i => `<div class="row"><label>${i.id||i.index} <span class="hint">${i.imageType||''}</span></label><input type="checkbox" class="saveImg" value="${i.index}" ${i.rejection?'':'checked'}></div>`).join('');
@@ -1240,7 +1240,7 @@ async function browse(p, missing){
   } catch(e){ $('#fbMsg').textContent = e.message }
 }
 $('#btnOpen').onclick = () => openFb(null, false, st.info ? st.info.path : '');
-$('#fbGo').onclick = () => { const p = $('#fbPath').value.trim(); if (!fbDir && (fbTarget === 'expBase' ? /\.(xisf|fits?|fts|tiff?|jpe?g|png)$/i : /\.(xisf|fits?|fts|tiff?)$/i).test(p)){ $('#fb').close(); if (fbTarget){ $('#'+fbTarget).value = p; $('#'+fbTarget).dispatchEvent(new Event('change')); fbTarget = null; } else openPath(p); } else browse(p); };
+$('#fbGo').onclick = () => { const p = $('#fbPath').value.trim(); if (!fbDir && (fbTarget === 'expBase' ? /\.(xisf|fits?|fts|tiff?|jpe?g|png|arw|cr2|cr3|nef|dng|raf|orf|rw2)$/i : /\.(xisf|fits?|fts|tiff?|arw|cr2|cr3|nef|dng|raf|orf|rw2)$/i).test(p)){ $('#fb').close(); if (fbTarget){ $('#'+fbTarget).value = p; $('#'+fbTarget).dispatchEvent(new Event('change')); fbTarget = null; } else openPath(p); } else browse(p); };
 $('#fbPath').onkeydown = e => { if (e.key==='Enter') $('#fbGo').click(); };
 $('#fbClose').onclick = () => { fbTarget = null; $('#fb').close(); };
 
@@ -1929,7 +1929,7 @@ async function saveBlob(name, blob){
   const a = document.createElement('a'); a.href = URL.createObjectURL(blob); a.download = name; a.click();
 }
 function download(name, text, type){ return saveBlob(name, new Blob([text], {type})); }
-const baseName = () => baseOf(st.info.path).replace(/\.xisf$/i,'');
+const baseName = () => baseOf(st.info.path).replace(/\.(xisf|arw|cr2|cr3|nef|dng|raf|orf|rw2)$/i,'');
 $('#btnCsv').onclick = () => {
   const cols = ['id','accepted','manual','edited','x1','y1','x2','y2','length','angle','width','line_snr','coverage','source'];
   download(baseName()+'_streaks.csv', [cols.join(',')].concat(st.streaks.map(t => cols.map(c => t[c] ?? '').join(','))).join('\n'), 'text/csv');

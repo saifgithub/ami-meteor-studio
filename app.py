@@ -27,7 +27,8 @@ from pydantic import BaseModel, Field
 from scipy import ndimage as ndi
 
 from detect import DetectParams, Streak, detect, radiant, reference_params, streak_mask
-from formats import BASE_EXTS, IMAGE_EXTS, check_orientation, open_image, read_base_picture
+from formats import BASE_EXTS, IMAGE_EXTS, SUB_EXTS, check_orientation, open_image, pick_subs, read_base_picture
+import raw
 from reference import _key as ref_key, build_reference, build_rolling_reference, neighbour_indices, own_master_path
 import register
 import scan as scan_mod
@@ -243,7 +244,7 @@ def browse(path: str = "", pictures: bool = False):
             try:
                 if e.is_dir():
                     dirs.append(e.name)
-                elif e.suffix.lower() in (BASE_EXTS if pictures else IMAGE_EXTS):
+                elif e.suffix.lower() in (BASE_EXTS if pictures else SUB_EXTS):
                     files.append({"name": e.name, "size": e.stat().st_size})
             except OSError:
                 continue
@@ -264,6 +265,8 @@ def open_file(req: OpenReq):
     with LOCK:
         try:
             doc = open_image(Path(req.path).expanduser())
+            if raw.is_raw(doc.path):
+                doc.images[0].data          # decode now, so a damaged file is reported here
         except Exception as e:
             raise HTTPException(400, f"Cannot open: {e}")
         S.doc, S.stretch, S.originals, S.dirty = doc, {}, {}, set()
@@ -728,12 +731,17 @@ class BatchReq(BaseModel):
 
 
 def _frame_set(folder: Path, pattern: str) -> list[Path]:
-    """The frames the user asked for, taken at face value: every image file in the folder
-    (formats.IMAGE_EXTS), or the files matching `pattern`. No guessing from file names.
+    """The frames the user asked for, taken at face value: every image or camera raw file in the folder
+    (formats.SUB_EXTS), or the files matching `pattern`. No guessing from file names. Without a
+    pattern a folder holding both raw and other files gives one of the two kinds (formats.pick_subs).
     All frames must have the same size; if they don't, say so rather than drop files."""
     cand = sorted(folder.glob(pattern)) if pattern else sorted(folder.iterdir())
     files = [f for f in cand if f.is_file() and not f.name.startswith(".")
-             and f.suffix.lower() in IMAGE_EXTS]
+             and f.suffix.lower() in SUB_EXTS]
+    if not pattern:
+        files = pick_subs(files)[0]
+    if any(raw.is_raw(f) for f in files) and not raw.available():
+        raise ValueError(raw.MISSING)
     geo: dict[Path, tuple] = {}
     bad: list[str] = []
     for f in files:
@@ -753,6 +761,16 @@ def _frame_set(folder: Path, pattern: str) -> list[Path]:
         raise ValueError(f"The selected files are not all the same size: {desc}. "
                          "Use the Files pattern to pick one set of registered frames.")
     return list(geo)
+
+
+def _left_aside(folder: Path, pattern: str, files: list[Path]) -> str:
+    """Words for the files of the other kind that a mixed raw folder has."""
+    if pattern or not any(raw.is_raw(f) for f in folder.iterdir()):
+        return ""
+    cand = [f for f in folder.iterdir() if f.is_file() and not f.name.startswith(".") and f.suffix.lower() in SUB_EXTS]
+    n = len(cand) - len(files)
+    what = "other image" if raw.is_raw(files[0]) else "raw"
+    return f" ({n} {what} file{'' if n == 1 else 's'} not used; set Files to choose them)" if n else ""
 
 
 # ---- sessions (results and edits saved next to the frames)
@@ -918,7 +936,7 @@ def _batch_run(folder: Path, req: BatchReq):
         ui = {"mode": "master" if master_mode else ("rolling" if rolling_mode else "median"), "master": str(master) if master else "",
               "workers": req.workers, "flip": bool(req.flip), "pattern": pattern, "register": req.lineup}
         B.update(total=len(files), files=[str(f) for f in files], message="Preparing the reference", ui=ui,
-                 using=f"{len(files)} files like {files[0].name}")
+                 using=f"{len(files)} files like {files[0].name}" + _left_aside(folder, pattern, files))
         sess.set_setup(ui=ui, pattern=pattern)
         flip = bool(req.flip)
 
@@ -1088,8 +1106,10 @@ def registration_check(folder: str, pattern: str = "", master: str = "", flip: b
             m = Path(master).expanduser() if master.strip() else None
             if m is not None and not (m.is_file() and m.suffix.lower() in IMAGE_EXTS):
                 m = None
-            files = [x for x in cand if x.is_file() and not x.name.startswith(".") and x.suffix.lower() in IMAGE_EXTS
+            files = [x for x in cand if x.is_file() and not x.name.startswith(".") and x.suffix.lower() in SUB_EXTS
                      and (m is None or x.resolve() != m.resolve())]
+            if not pattern:
+                files = pick_subs(files)[0]
             if len(files) < (1 if m else 2):
                 return {"message": ""}
             return register.check_registered(files, m, flip, cancel=stale)

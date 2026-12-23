@@ -131,6 +131,9 @@ _CACHE_GLOBS = ("refc_*.npy", "refc_*.tmp.npy")
 _SCAN_GLOBS = ("master_*.npy", "mask_*.npy", "stars_*.npz", "master_*.tmp.npy", "mask_*.tmp.npy", "stars_*.tmp.npz")
 
 
+_RAWTMP_GLOBS = ("*.npy",)     # rawtmp/: decoded copies of camera raw subs (raw.py)
+
+
 def _own_files(root: Path, include_sessions: bool):
     """Yield (path, size) of the app's own files under root, never following symlinks."""
     def plain(p: Path) -> bool:
@@ -139,6 +142,12 @@ def _own_files(root: Path, include_sessions: bool):
         for f in root.glob(g):
             if plain(f):
                 yield f
+    rd = root / "rawtmp"
+    if rd.is_dir() and not rd.is_symlink():
+        for g in _RAWTMP_GLOBS:
+            for f in rd.glob(g):
+                if plain(f):
+                    yield f
     sd = root / "scan"
     if sd.is_dir() and not sd.is_symlink():
         for g in _SCAN_GLOBS:
@@ -199,7 +208,7 @@ def clear_cache(root: Path) -> int:
             n += 1
         except OSError:
             pass
-    _prune(root, ["scan"])
+    _prune(root, ["scan", "rawtmp"])
     return n
 
 
@@ -218,7 +227,7 @@ def move_cache(src: Path, dst: Path) -> int:
         else:
             shutil.move(str(f), str(t))
         n += 1
-    rels = ["scan"]
+    rels = ["scan", "rawtmp"]
     if (src / "sessions").is_dir():
         rels += [f"sessions/{d.name}" for d in (src / "sessions").iterdir() if d.is_dir()] + ["sessions"]
     _prune(src, rels)
