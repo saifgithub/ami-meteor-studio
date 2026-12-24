@@ -1,0 +1,5 @@
+blank_issues_enabled: true
+contact_links:
+  - name: Read the user guide
+    url: https://github.com/saifgithub/ami-meteor-studio/blob/main/docs/user-guide.md
+    about: How each part of the app works. Your answer may already be here.

@@ -1,0 +1,83 @@
+name: Report a problem
+description: Something went wrong, looks wrong, or is confusing.
+labels: ["bug"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thank you for testing. Only the first four questions are required. Short answers are fine.
+
+        **Everything here is public, including pictures.** Photos straight from a camera or phone can contain the place where they were taken. A screenshot is safer. Please hide names and folder paths you don't want others to see.
+  - type: textarea
+    id: what
+    attributes:
+      label: What happened?
+      description: What did you see, and what did you expect? If there was a message, please copy it word for word.
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: What were you doing just before?
+      placeholder: |
+        1. I chose a folder in Batch
+        2. I pressed Scan folder
+        3. ...
+    validations:
+      required: true
+  - type: dropdown
+    id: computer
+    attributes:
+      label: Your computer
+      options:
+        - Mac, Apple Silicon (M1 or later)
+        - Mac, Intel
+        - Windows
+        - Something else, or not sure
+    validations:
+      required: true
+  - type: input
+    id: version
+    attributes:
+      label: App version
+      description: The number in the name of the file you downloaded. On a Mac you can also select the app in Finder and choose File > Get Info.
+      placeholder: "0.3.0"
+    validations:
+      required: true
+  - type: dropdown
+    id: where
+    attributes:
+      label: Where in the app?
+      options:
+        - Installing or opening the app
+        - Batch (scanning a folder)
+        - Lining up or stacking the subs
+        - Meteors (accept, reject, draw)
+        - Select Meteors, Crop or Finishing touches
+        - Export
+        - Substitute Background
+        - Create Composite
+        - Somewhere else, or not sure
+  - type: input
+    id: camera
+    attributes:
+      label: Camera and file type
+      placeholder: "Canon EOS R6, CR3 raw files"
+  - type: input
+    id: subs
+    attributes:
+      label: How many subs, and on what mount?
+      placeholder: "About 400, on a tracking mount (or a fixed tripod)"
+  - type: input
+    id: memory
+    attributes:
+      label: Computer memory
+      description: Useful if the app was slow, stopped or closed by itself.
+      placeholder: "16 GB"
+  - type: textarea
+    id: extra
+    attributes:
+      label: Screenshots or anything else
+      description: |
+        You can drag pictures in here.
+        On Windows, this log file may help: `%LOCALAPPDATA%\AMI Meteor Studio\Logs\ami-meteor-studio.log`. It can contain folder names, so please look through it first.

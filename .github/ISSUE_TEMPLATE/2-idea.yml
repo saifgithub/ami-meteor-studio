@@ -1,0 +1,26 @@
+name: Suggest an idea
+description: Something you wish the app could do, or do better.
+labels: ["enhancement"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thank you. Not every idea can be built, but every one is read.
+
+        **Everything here is public, including pictures.** Photos straight from a camera or phone can contain the place where they were taken.
+  - type: textarea
+    id: idea
+    attributes:
+      label: What would you like to do?
+      description: Tell us what you are trying to achieve, not only which button you would add.
+    validations:
+      required: true
+  - type: textarea
+    id: now
+    attributes:
+      label: How do you do it now?
+      description: In another program, by hand, or not at all?
+  - type: textarea
+    id: extra
+    attributes:
+      label: Examples or pictures
