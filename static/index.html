@@ -325,7 +325,7 @@ kbd{font-family:var(--mono);font-size:10px;border:1px solid var(--line);border-r
         <div class="row" title="Leave empty to use every image file in the folder; otherwise a pattern such as *.xisf"><label>Files</label><input type="text" id="batchPat" style="width:170px" title="Optional file pattern, for example *.fits or light_*.xisf" placeholder="all images, or e.g. *.fits"></div>
         <div class="row" title="Scan every frame again, even those already scanned with the same settings"><label>Rescan all</label><input type="checkbox" id="batchForce" title="Scan every frame again, even those already scanned with the same settings. If you edited frames, you are asked whether to keep those edits or start fresh."></div>
         <div class="row"><button class="primary" id="btnBatch" style="flex:1" title="Scan every frame in the folder for meteor streaks, using the chosen reference">Scan folder</button><button id="btnRescore" title="Re-rank and re-flag the saved scan with a radiant, without scanning again">Re-score</button><button id="btnBatchOpen" title="Load the saved session of this folder without scanning">Open folder</button><button class="danger" id="btnBatchStop" disabled title="Stop the running scan right now. Frames already finished are kept; frames being scanned are dropped.">Stop scan</button></div>
-        <div id="preBox" style="display:none;margin:0 0 6px"><div class="hint" id="preMsg"></div><div class="hint" id="preWarn" style="color:#f2a33e"></div>
+        <div id="preBox" style="display:none;margin:0 0 6px"><div class="hint" id="preMsg" title="A guide, worked out before anything is scanned. The app learns how fast this computer is, so it gets better with use"></div><div class="hint" id="preWarn" style="color:#f2a33e"></div>
           <div class="row" id="tryRow" style="margin:4px 0 0"><button id="btnTry"></button><span class="hint" id="tryHint" style="flex:1"></span></div></div>
         <div class="bar"><div id="batchBar"></div></div>
         <div class="msg" id="batchMsg"></div>
@@ -498,9 +498,9 @@ kbd{font-family:var(--mono);font-size:10px;border:1px solid var(--line);border-r
       <div class="msg" id="compWarn" style="color:var(--cand)"></div>
       <div class="hint" id="compInfo"></div>
       <h4>Light of the photo</h4>
-      <div class="row"><label>Brightness</label><input type="range" id="compBright" data-need min="-100" max="100" step="1" aria-label="Photo brightness"><span class="compval" id="compBrightN"></span></div>
-      <div class="row"><label>Warmth</label><input type="range" id="compWarm" data-need min="-100" max="100" step="1" aria-label="Photo warmth"><span class="compval" id="compWarmN"></span></div>
-      <div class="row"><label>Saturation</label><input type="range" id="compSat" data-need min="0" max="200" step="1" aria-label="Photo saturation"><span class="compval" id="compSatN"></span></div>
+      <div class="row" title="Make the photo darker (left) or brighter (right). The meteor picture does not change"><label>Brightness</label><input type="range" id="compBright" data-need min="-100" max="100" step="1" aria-label="Photo brightness"><span class="compval" id="compBrightN"></span></div>
+      <div class="row" title="Make the photo cooler and bluer (left) or warmer (right). The meteor picture does not change"><label>Warmth</label><input type="range" id="compWarm" data-need min="-100" max="100" step="1" aria-label="Photo warmth"><span class="compval" id="compWarmN"></span></div>
+      <div class="row" title="Colour strength of the photo: 0 is black and white, 100 is as it was. The meteor picture does not change"><label>Saturation</label><input type="range" id="compSat" data-need min="0" max="200" step="1" aria-label="Photo saturation"><span class="compval" id="compSatN"></span></div>
       <div class="row"><button id="compNight" data-need title="A darker, cooler look, as at night">Night</button><button id="compAsShot" data-need title="The photo's own light">As shot</button></div>
       <h4>Crop and save</h4>
       <div class="row"><button id="compCrop" data-need title="Cut the finished picture to a box">Crop&hellip;</button><span class="hint" id="compCropText" style="flex:1"></span><button id="compCropReset" data-need title="Back to the whole photo">Reset</button></div>
@@ -520,12 +520,12 @@ kbd{font-family:var(--mono);font-size:10px;border:1px solid var(--line);border-r
   <div class="crophead"><h2>Crop</h2><span class="hint" id="cropName"></span></div>
   <div class="croptools">
     <div class="seg" id="cropShapes" role="radiogroup" aria-label="Shape of the box">
-      <label><input type="radio" name="cropShape" value="free" checked><span>Free</span></label>
+      <label title="Any shape you draw"><input type="radio" name="cropShape" value="free" checked><span>Free</span></label>
       <label title="The shape of the picture"><input type="radio" name="cropShape" value="orig"><span>Original</span></label>
-      <label><input type="radio" name="cropShape" value="1.5"><span>3:2</span></label>
-      <label><input type="radio" name="cropShape" value="1.7777778"><span>16:9</span></label>
-      <label><input type="radio" name="cropShape" value="0.8"><span>4:5</span></label>
-      <label><input type="radio" name="cropShape" value="1"><span>Square</span></label>
+      <label title="3 wide by 2 high, like most camera photos"><input type="radio" name="cropShape" value="1.5"><span>3:2</span></label>
+      <label title="16 wide by 9 high, like a TV or computer screen"><input type="radio" name="cropShape" value="1.7777778"><span>16:9</span></label>
+      <label title="4 wide by 5 high, an upright picture for social media"><input type="radio" name="cropShape" value="0.8"><span>4:5</span></label>
+      <label title="As wide as it is high"><input type="radio" name="cropShape" value="1"><span>Square</span></label>
     </div>
     <button id="cropSwap" title="Turn the box between portrait and landscape">&#8646; Portrait / landscape</button>
   </div>
@@ -666,7 +666,7 @@ function loadInfo(info){
   const base = info.path.replace(/\.(xisf|arw|cr2|cr3|nef|dng|raf|orf|rw2)$/i,'');
   $('#savePath').value = base + '_meteors.xisf';
   $('#maskPath').value = base + '_meteor_mask.png';
-  $('#saveImgs').innerHTML = info.images.map(i => `<div class="row"><label>${i.id||i.index} <span class="hint">${i.imageType||''}</span></label><input type="checkbox" class="saveImg" value="${i.index}" ${i.rejection?'':'checked'}></div>`).join('');
+  $('#saveImgs').innerHTML = info.images.map(i => `<div class="row"><label>${i.id||i.index} <span class="hint">${i.imageType||''}</span></label><input type="checkbox" class="saveImg" title="Include this image in the saved file" value="${i.index}" ${i.rejection?'':'checked'}></div>`).join('');
   if (info.savedStreaks){ st.streaks = info.savedStreaks.map(s => ({...s, accepted:true})); msg('#detMsg', `Loaded ${st.streaks.length} streaks saved in this file.`, 'ok'); updateRadiant(); }
   else msg('#detMsg', rej>=0 ? 'This is a stacked master: meteors were rejected during integration, so detection runs on the rejection_high map.' : '');
   setRefAvailable(info.refMatch);
@@ -761,7 +761,7 @@ function renderFgBanner(){
   const n = f && st.streaks ? st.streaks.filter(isMsk).length : 0;
   if (!f || !n || curMisFrame()){ b.style.display = 'none'; return; }
   const m = maskMode();
-  b.innerHTML = `<b>${n} detection${n===1?'':'s'} inside the foreground mask</b> ${m===2?'shown below, never accepted or exported':'hidden'}. <br><button id="btnShowMask">${m===2?'Hide detections':'Show anyway'}</button>`;
+  b.innerHTML = `<b>${n} detection${n===1?'':'s'} inside the foreground mask</b> ${m===2?'shown below, never accepted or exported':'hidden'}. <br><button id="btnShowMask" title="Show or hide the detections inside the foreground mask">${m===2?'Hide detections':'Show anyway'}</button>`;
   b.style.display = '';
   $('#btnShowMask').onclick = () => { st.showMaskFor = m === 2 ? null : f.name; st.sel = -1; renderList(); draw(); };
 }
@@ -1050,8 +1050,8 @@ function renderPre(){
   $('#preMsg').innerHTML = r.lines.map(esc).join('<br>');
   $('#preWarn').textContent = (r.warnings || []).join(' ');
   $('#tryRow').style.display = r.try || r.trying ? '' : 'none';
-  if (r.try){ preOffer = r.try.n; $('#btnTry').textContent = `Try ${r.try.n} subs first`; $('#tryHint').textContent = 'From the middle of the set, to see if you like the result.'; }
-  if (r.trying){ $('#btnTry').textContent = `Use all ${r.trying.of.toLocaleString('en-US')} subs`; $('#tryHint').textContent = 'Scan folder now does the try only.'; }
+  if (r.try){ preOffer = r.try.n; $('#btnTry').textContent = `Try ${r.try.n} subs first`; $('#btnTry').title = `Sets Scan folder to do only ${r.try.n} subs in a row from the middle of the set, to see the result soon. It does not start the scan`; $('#tryHint').textContent = 'From the middle of the set, to see if you like the result.'; }
+  if (r.trying){ $('#btnTry').textContent = `Use all ${r.trying.of.toLocaleString('en-US')} subs`; $('#btnTry').title = 'Sets Scan folder back to the whole set. It does not start the scan'; $('#tryHint').textContent = 'Scan folder now does the try only.'; }
 }
 async function checkEstimate(){
   const d = $('#batchDir').value.trim(), running = st.batch && st.batch.state === 'running';
@@ -2360,7 +2360,7 @@ async function openMet(){
     $('#metName').textContent = `${r.name} \u00b7 ${r.width} \u00d7 ${r.height} px` + (r.note ? ' \u00b7 ' + r.note : '');
     $('#metNote').textContent = r.approximate ? 'Rolling median scan: the places of the meteors on this picture are only approximate.' : '';
     const clock = t => (String(t).match(/T(\d\d:\d\d:\d\d)/) || [])[1] || '';
-    metList.innerHTML = r.meteors.map((m, i) => `<div class="mr" data-i="${i}"><input type="checkbox" tabindex="-1" aria-label="Export this meteor">
+    metList.innerHTML = r.meteors.map((m, i) => `<div class="mr" data-i="${i}"><input type="checkbox" tabindex="-1" aria-label="Export this meteor" title="Ticked: this meteor is exported">
       <div><div class="nm" title="${esc(m.name)}">${esc(m.name.replace(/\.[A-Za-z]+$/, ''))}</div><div class="m">${clock(m.time)} #${m.id}</div></div>
       <div class="m">${m.length} px<br>${m.snr ? 'SNR ' + m.snr : 'by hand'}</div></div>`).join('') || '<div class="sec hint">No accepted meteors.</div>';
     r.meteors.forEach((m, i) => metRowClass(i));
@@ -2458,6 +2458,8 @@ const FIN_PRESETS = {
   gentle: ['Gentle contrast', [[0,0],[0.1,0.075],[0.22,0.2],[0.5,0.57],[0.8,0.86],[1,1]]],
   strong: ['Strong contrast', [[0,0],[0.1,0.05],[0.22,0.18],[0.5,0.64],[0.78,0.89],[1,1]]],
   faint:  ['Lift faint detail', [[0,0],[0.1,0.095],[0.2,0.225],[0.32,0.42],[0.55,0.68],[0.8,0.87],[1,1]]]};
+const FIN_TIPS = {none:'A straight line: brightness as it was', gentle:'A little darker in the shadows, a little brighter in the lights',
+  strong:'Much darker shadows and brighter lights', faint:'Brightens faint things such as the Milky Way, and keeps the darkest sky dark'};
 const FIN = {sel:-1, drag:null, sliding:false, before:false, hist:null, histKey:'', src:null, out:null, key:'', raf:0, open:{tab:false, win:false}};
 const finCopy = c => c.map(p => [p[0], p[1]]);
 const finDefault = () => ({on:true, saturation:1, curve:finCopy(FIN_PRESETS.none[1])});
@@ -2599,7 +2601,7 @@ finBox.innerHTML = `<summary title="Colour strength and a brightness curve for t
       <button data-fin="reset" title="Saturation and curve back to nothing">Reset</button></div>
     <div class="row" title="Colour strength: 1 leaves it as it is. The dark sky is changed only a little when you go up."><label style="flex:none">Saturation</label><input type="range" data-fin="sat" min="0" max="2" step="0.01" aria-label="Saturation"><input type="number" data-fin="satn" min="0" max="2" step="0.05" aria-label="Saturation number"></div>
     <canvas class="fincv" data-fin="cv" tabindex="0" aria-label="Brightness curve. Click to add a point, drag to move it, double-click or Delete to remove it, arrow keys nudge it." title="Brightness curve: click adds a point, drag moves it, double-click or Delete removes it, arrow keys nudge it"></canvas>
-    <div class="finpre">${Object.entries(FIN_PRESETS).map(([k, v]) => `<button data-p="${k}">${v[0]}</button>`).join('')}</div>
+    <div class="finpre">${Object.entries(FIN_PRESETS).map(([k, v]) => `<button data-p="${k}" title="${FIN_TIPS[k]}">${v[0]}</button>`).join('')}</div>
   </div>
   <button class="fin-tab" data-fin="see" style="width:100%;margin:2px 0 6px" title="Open Select Meteors with Real look, to watch the change">See it on the picture&hellip;</button>`;
 $('#finHome').appendChild(finBox);
