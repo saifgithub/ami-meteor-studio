@@ -8,7 +8,7 @@ import sys
 from pathlib import Path
 
 APP_NAME = "AMI Meteor Studio"
-APP_VERSION = "0.2.0"     # keep equal to pyproject.toml: saved half-done work is not carried over to another version
+APP_VERSION = "0.3.0"     # keep equal to pyproject.toml: saved half-done work is not carried over to another version
 
 
 EXAMPLE_ABS_DIR = r"D:\Astro\meteor_layers" if sys.platform.startswith("win") else "/Volumes/.../meteor_layers"
