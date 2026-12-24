@@ -6,6 +6,9 @@ AMI Meteor Studio lines up your subs, compares each one with a reference (your s
 
 ![AMI Meteor Studio reviewing a Geminid meteor](docs/images/hero.jpg)
 
+<p align="center"><img src="docs/images/composite.jpg" width="480" alt="A person making a heart shape with their hands under a starry sky with 16 meteors"></p>
+<p align="center"><em>16 meteors from one night, placed behind a separate photo. This composite was made entirely in AMI Meteor Studio, from 72 camera raw files.</em></p>
+
 ## Download
 
 Get the installer for your computer from the [Releases](../../releases) page:
