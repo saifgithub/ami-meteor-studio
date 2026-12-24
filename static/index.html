@@ -67,6 +67,10 @@ aside{background:var(--panel);overflow:auto;border-right:1px solid var(--line)}
 #compWait{position:absolute;inset:0;display:flex;align-items:center;justify-content:center;text-align:center;padding:12px;color:var(--dim);pointer-events:none}
 .compside{min-height:0;overflow:auto;padding-right:4px}.compside h4{margin:12px 0 4px;font-size:11px;text-transform:uppercase;letter-spacing:.8px;color:var(--accent)}.compside input[type=range]{flex:1;min-width:0}.compside .row label{flex:0 0 84px}.compside .row label:has(input){flex:1}
 .compval{width:40px;text-align:right;font:11px var(--mono);color:var(--dim)}
+  .metbtns{display:grid;grid-template-columns:auto 1fr 1fr;gap:6px;align-items:center;margin:0} .metbtns .wide{grid-column:2 / 4}
+  .metbtns .last{grid-column:1 / 4;display:flex;gap:6px} .metbtns .last button{flex:1} .metbtns button{padding-top:4px;padding-bottom:4px} .metbtns button:disabled{opacity:.4;cursor:default}
+  /* stays in sight while the panel scrolls down to the list */
+  #metBar{position:sticky;top:0;z-index:5;background:var(--panel)} #t-met .st{scroll-margin-top:190px}
 .compnums{display:grid;grid-template-columns:1fr 1fr;gap:4px 8px}.compnums label{display:flex;flex-direction:column;font-size:11px;color:var(--dim)}.compnums input{width:100%}
 .compside button:disabled,.compside input:disabled{opacity:.45;cursor:default}
 @media (max-width:800px){.compbody{display:flex;flex-direction:column;flex:0 0 auto}#compStage{flex:0 0 auto;height:50vh;min-height:260px}.compside{flex:0 0 auto;overflow:visible}}
@@ -277,10 +281,14 @@ kbd{font-family:var(--mono);font-size:10px;border:1px solid var(--line);border-r
       <div class="sec">
         <div class="stats" title="Accepted streaks go into the export; yellow candidates are waiting for your decision"><div><b id="nAcc">0</b> accepted</div><div><b id="nCand" style="color:var(--cand)">0</b> candidates</div></div>
         <div class="hint" id="radTxt" style="margin-top:6px"></div>
-        <div class="row" style="margin-top:6px">
-          <button id="btnAccAll" title="Accept every streak in this frame, including weak candidates">Accept all</button><button id="btnRejCand" title="Delete all candidates that are not accepted yet, keeping accepted streaks">Reject candidates</button><button id="btnDraw" title="Draw a missed streak: drag on the image from one end to the other (D)">Draw <kbd>D</kbd></button>
+      </div>
+      <div class="sec" id="metBar">
+        <div class="metbtns">
+          <span class="hint" id="metSel" title="Click a streak in the list or on the picture to select it">Selected</span><button id="btnAcc" disabled title="Accept the selected streak (A)">Accept <kbd>A</kbd></button><button id="btnRej" disabled title="Reject the selected streak (R). It stays in the list as a candidate, so you can accept it again">Reject <kbd>R</kbd></button>
+          <span class="hint">All in this sub</span><button id="btnAccAll" disabled title="Accept every streak in this sub, including weak candidates">Accept All</button><button id="btnRejAll" disabled title="Reject every streak in this sub. They stay in the list as candidates">Reject All</button>
+          <span class="hint">Tidy up</span><button id="btnRejCand" class="wide" disabled title="Take every streak that is not accepted off this sub's list, also the ones you rejected. Accepted streaks stay. Undo brings them back">Remove Candidates</button>
+          <div class="last"><button id="btnDraw" title="Draw a missed streak: drag on the image from one end to the other (D)">Draw <kbd>D</kbd></button><button id="btnUndo" disabled title="Undo the last change to this frame's streaks (Cmd/Ctrl+Z)">Undo</button><button id="btnRedo" disabled title="Redo (Cmd/Ctrl+Shift+Z or Ctrl+Y)">Redo</button></div>
         </div>
-        <div class="row" style="margin-top:6px"><button id="btnUndo" disabled title="Undo the last change to this frame's streaks (Cmd/Ctrl+Z)">Undo</button><button id="btnRedo" disabled title="Redo (Cmd/Ctrl+Shift+Z or Ctrl+Y)">Redo</button></div>
       </div>
       <details id="fgDet"><summary title="Hide detections on things that rise through the frame during the night (hill, building, telescope): draw their outline on one sub, then move it to fit a later sub">Foreground mask</summary>
         <div class="sec" id="fgBody">
@@ -590,7 +598,7 @@ kbd{font-family:var(--mono);font-size:10px;border:1px solid var(--line);border-r
     <h4>Getting started</h4>
     <ol>
       <li><b>Batch.</b> <i>Browse</i> to the folder of subs. Choose the <b>Reference</b>: <b>Median</b> (the app makes it from your subs) or <b>Master</b> (your own stacked master). Press <b>Scan folder</b>, or <b>Open folder</b> to reload a saved scan. The line under the buttons says how long it will take and what it needs. A stopped scan (Stop, quit, power cut) carries on where it was at the next <b>Scan folder</b>.</li>
-      <li><b>Review.</b> Click a frame in the list. In <b>Meteors</b>, go through each streak: <kbd>A</kbd> accept, <kbd>R</kbd> reject, drag the round end handles or press <kbd>E</kbd> to fit the ends, <kbd>D</kbd> to draw one that was missed. The profile shows brightness along the line: put the ends where the curve drops into the shaded noise band.</li>
+      <li><b>Review.</b> Click a frame in the list. In <b>Meteors</b>, go through each streak: click it, then <b>Accept</b> or <b>Reject</b> (or the keys <kbd>A</kbd> and <kbd>R</kbd>). A rejected streak stays in the list as a candidate; <b>Remove Candidates</b> clears those away. You can also drag the round end handles or press <kbd>E</kbd> to fit the ends, <kbd>D</kbd> to draw one that was missed. The profile shows brightness along the line: put the ends where the curve drops into the shaded noise band.</li>
       <li><b>Colour (optional).</b> Open the <b>Colour</b> panel for the selected meteor. Choose <i>Manual</i> for sliders; the before/after preview shows the effect.</li>
       <li><b>Export.</b> Choose the output folder and what you want: <b>Finished picture</b>, <b>For editing</b> or <b>Everything</b> (single items are under <b>Advanced</b>). To add the meteors to a picture you edited yourself, open <b>Substitute Background</b> (otherwise leave it closed). Set the <b>Shared stretch</b>: <i>Black</i> (use <i>Pick</i> on an empty patch of sky) and the <i>Sky brightness</i> slider; the viewer shows the result live. Then <b>Export all frames</b>.</li>
     </ol>
@@ -3392,6 +3400,7 @@ function renderList(){
   updateColourPanel();
   updateEditPanel();
   updateUndoBtns();
+  judgeButtons(mm);
 }
 // ---- per-meteor colour
 let colUndoT = 0, colUndoId = null;
@@ -3509,8 +3518,29 @@ $('#btnDetect').onclick = async () => {
     msg('#detMsg', `Found ${acc} streaks and ${r.streaks.length-acc} weaker candidates in ${r.info.seconds}s${r.info.reference?' (reference subtracted)':''}.`, 'ok');
   } catch(e){ msg('#detMsg', e.message, 'err') } finally { busy(false) }
 };
-$('#btnAccAll').onclick = () => { pushUndo(); const mm = misMode(); st.streaks.forEach(t=>{ if (!isLocked(t, mm)) t.accepted=true; }); updateRadiant(); renderList(); draw(); queueSave(); };
-$('#btnRejCand').onclick = () => { pushUndo(); { const mm = misMode(); st.streaks = st.streaks.filter(t=>t.accepted || isLocked(t, mm)); } st.sel=-1; renderList(); draw(); queueSave(); };
+// accept or reject: one streak (buttons, A and R), or all of this sub. Rejected ones stay in the list as candidates.
+function streaksChanged(){ updateRadiant(); renderList(); draw(); queueSave(); }
+function judgeSel(yes){
+  const t = st.streaks[st.sel]; if (!t) return;
+  if (yes && isLocked(t, misMode())){ toast(lockMsg(t)); return; }
+  if (!!t.accepted === yes) return;
+  pushUndo(); t.accepted = yes; streaksChanged();
+}
+function judgeAll(yes){
+  const mm = misMode(), ts = st.streaks.filter(t => !isLocked(t, mm) && !!t.accepted !== yes);
+  if (!ts.length) return;
+  pushUndo(); ts.forEach(t => { t.accepted = yes; }); streaksChanged();
+}
+function judgeButtons(mm){
+  const t = st.streaks[st.sel], open = st.streaks.filter(x => !isLocked(x, mm));
+  $('#metSel').textContent = t ? `Selected #${t.id}` : 'Selected';
+  $('#btnAcc').disabled = !t || (!!t.accepted && !isLocked(t, mm)); $('#btnRej').disabled = !t || !t.accepted;
+  $('#btnAccAll').disabled = !open.some(x => !x.accepted); $('#btnRejAll').disabled = !open.some(x => x.accepted);
+  $('#btnRejCand').disabled = !open.some(x => !x.accepted);
+}
+for (const [id, f] of [['btnAcc', () => judgeSel(true)], ['btnRej', () => judgeSel(false)], ['btnAccAll', () => judgeAll(true)], ['btnRejAll', () => judgeAll(false)]])
+  $('#'+id).onclick = e => { e.currentTarget.blur(); f(); };       // blur: the keys keep working when the button turns grey
+$('#btnRejCand').onclick = e => { e.currentTarget.blur(); pushUndo(); { const mm = misMode(); st.streaks = st.streaks.filter(t=>t.accepted || isLocked(t, mm)); } st.sel=-1; renderList(); draw(); queueSave(); };
 $('#btnDraw').onclick = () => setDraw(!st.drawMode);
 
 cv.addEventListener('dblclick', () => { if (st.fgDraw) fgClose(); });
@@ -3532,9 +3562,8 @@ window.addEventListener('keydown', e => {
   const at = vi.indexOf(st.sel);
   if (e.key==='n'||e.key==='N'||e.key==='ArrowDown'){ if(n){ focusStreak(vi[(at+1)%n]); e.preventDefault(); } }
   else if (e.key==='p'||e.key==='P'||e.key==='ArrowUp'){ if(n){ focusStreak(vi[(at-1+n)%n]); e.preventDefault(); } }
-  else if ((e.key==='a'||e.key==='A') && st.streaks[st.sel] && isLocked(st.streaks[st.sel], mm)){ toast(lockMsg(st.streaks[st.sel])); }
-  else if ((e.key==='a'||e.key==='A') && st.streaks[st.sel]){ pushUndo(); st.streaks[st.sel].accepted = true; updateRadiant(); renderList(); draw(); queueSave(); }
-  else if ((e.key==='r'||e.key==='R') && st.streaks[st.sel]){ pushUndo(); st.streaks[st.sel].accepted = false; updateRadiant(); renderList(); draw(); queueSave(); }
+  else if (e.key==='a'||e.key==='A') judgeSel(true);
+  else if (e.key==='r'||e.key==='R') judgeSel(false);
   else if ((e.key==='Backspace'||e.key==='Delete') && st.streaks[st.sel]){ pushUndo(); st.streaks.splice(st.sel,1); st.sel=-1; updateRadiant(); renderList(); draw(); queueSave(); }
   else if (e.key==='d'||e.key==='D') setDraw(!st.drawMode);
   else if (e.key==='e'||e.key==='E'){ if (st.streaks[st.sel]) fitEnds(); }

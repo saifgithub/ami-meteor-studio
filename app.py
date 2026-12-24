@@ -2557,9 +2557,9 @@ def api_measure_colour(req: MeasureReq):
     ref = _ref_for_frame(req.path)
     if data.shape != ref.shape:
         raise HTTPException(400, "Frame size does not match the reference")
-    line = colour_mod._line(req.streak)
-    layer = meteor_layer(data, ref, [line], req.pad, req.extend, req.feather)
-    m = colour_mod.measure_colour(layer, req.streak, data)
+    streak = {**req.streak, "accepted": True}       # candidates too, as in the preview
+    layer = meteor_layer(data, ref, [colour_mod._line(streak)], req.pad, req.extend, req.feather)
+    m = colour_mod.measure_colour(layer, streak, data)
     return m
 
 PREV_CACHE: dict = {}      # per-reference stretch params and per-frame colour gains for the live colour preview
